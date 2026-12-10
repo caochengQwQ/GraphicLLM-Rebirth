@@ -287,7 +287,9 @@ test('PDFium renders local PDFs, anchors region snapshots, rotates pages and per
   await page.screenshot({ path: 'test-results/pdf-workspace.png' });
   const exported = page.waitForEvent('download');
   await page.getByRole('button', { name: '导出', exact: true }).click();
-  await page.getByRole('button', { name: /工程文件 \(.gllm\)/ }).click();
+  const exportDialog = page.getByRole('dialog', { name: '导出', exact: true });
+  await exportDialog.getByRole('button', { name: '整个工作区', exact: true }).click();
+  await exportDialog.getByRole('button', { name: '导出', exact: true }).click();
   const bundle = await (await exported).path();
   await clearCanvas(page);
   await page.locator('input[type="file"][accept=".gllm,.json"]').setInputFiles(bundle!);
@@ -343,7 +345,9 @@ test('exports and restores a complete workspace bundle', async ({ page }) => {
   await pasteSource(page, 'Exported source', 'Persistent evidence');
   const downloadPromise = page.waitForEvent('download');
   await page.getByRole('button', { name: '导出', exact: true }).click();
-  await page.getByRole('button', { name: /工程文件 \(.gllm\)/ }).click();
+  const exportDialog = page.getByRole('dialog', { name: '导出', exact: true });
+  await exportDialog.getByRole('button', { name: '整个工作区', exact: true }).click();
+  await exportDialog.getByRole('button', { name: '导出', exact: true }).click();
   const download = await downloadPromise,
     file = await download.path();
   expect(file).toBeTruthy();

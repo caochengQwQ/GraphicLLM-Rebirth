@@ -30,6 +30,12 @@ declare global {
       deleteSecret: (id: string) => Promise<void>;
       onShortcut: (listener: (command: import('../core/shortcuts').AppShortcut) => void) => () => void;
       edit: (command: 'undo' | 'redo') => void;
+      openWorkspaceFile: () => Promise<
+        { token: string; name: string; bytes: Uint8Array<ArrayBuffer> } | undefined
+      >;
+      bindWorkspaceFile: (id: string, token?: string) => Promise<void>;
+      saveWorkspaceFile: (id: string, data: ArrayBuffer) => Promise<boolean>;
+      printPdf: (name: string) => Promise<void>;
     };
   }
 }

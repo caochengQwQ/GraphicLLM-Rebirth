@@ -48,7 +48,7 @@ let appKey = 0;
 let flushNow: () => Promise<void> = async () => {};
 function mountWorkspace(session: WorkspaceSession) {
   const persistence = createPersistence(reportError);
-  flushNow = session.readOnly ? async () => {} : persistence.flushNow;
+  flushNow = persistence.flushNow;
   initializeStore(new WorkspaceStore(session.records, session.readOnly, persistence.enqueue));
   root.render(
     <ErrorBoundary key={++appKey}>

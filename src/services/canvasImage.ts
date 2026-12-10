@@ -1,0 +1,160 @@
+import { displayRect, scrollBindings } from '../core/docking';
+import { bounds, curve } from '../core/geometry';
+import { visibleEdges } from '../core/graph';
+import { drawInk, inkGeometry, segments } from '../core/ink';
+import { REFERENCE_COLOR_COUNT } from '../core/references';
+import type { Canvas, GraphNode, Point, Rect } from '../core/types';
+import type { ExportPages } from './workspaceExport';
+
+export type CanvasBackground = 'paper' | 'white';
+const padding = 48;
+const scale = 2;
+const arrowhead = 'M 0 0 L 9 4.5 L 0 9 L 2.2 4.5 Z';
+
+function preview(node: GraphNode, pages: ExportPages) {
+  if (node.assetId) return pages.get(node.assetId)?.find((page) => page.text)?.text ?? '';
+  if (node.kind === 'document') return node.content;
+  return node.turns.map((turn) => `${turn.question}\n${turn.answer}`).join('\n');
+}
+
+function previewLines(context: CanvasRenderingContext2D, text: string, width: number, count: number) {
+  const lines: string[] = [];
+  let line = '';
+  const fragments = text.slice(0, 2400).match(/\n|[^\S\n]+|[^\s\p{Script=Han}]+|\p{Script=Han}/gu) ?? [];
+  for (const fragment of fragments) {
+    if (lines.length === count) break;
+    if (fragment === '\n' || context.measureText(line + fragment).width > width) {
+      lines.push(line.trimEnd());
+      line = fragment === '\n' ? '' : fragment.trimStart();
+    } else line += line ? fragment : fragment.trimStart();
+  }
+  if (line && lines.length < count) lines.push(line.trimEnd());
+  return lines;
+}
+
+export function encodeCanvasImage(
+  canvas: Canvas,
+  stage: HTMLElement,
+  pages: ExportPages,
+  background: CanvasBackground,
+  selected?: string[],
+) {
+  const selectedIds = selected && new Set(selected);
+  const nodes = canvas.nodes.filter(
+    (node) => !node.archivedAt && !node.collapsed && (!selectedIds || selectedIds.has(node.id)),
+  );
+  const bindings = scrollBindings(canvas);
+  const rects = new Map(nodes.map((node) => [node.id, displayRect(node, canvas.view, bindings)]));
+  const edges = visibleEdges(canvas).flatMap(({ from, to, reference, referenceIndex }) => {
+    const source = rects.get(from.id);
+    const target = rects.get(to.id);
+    if (!source || !target) return [];
+    const right = source.x + source.width / 2 <= target.x + target.width / 2;
+    const start = {
+      x: right ? source.x + source.width + 2 : source.x - 2,
+      y: source.y + Math.max(44, source.height / 2),
+    };
+    const end = {
+      x: right ? target.x - 2 : target.x + target.width + 2,
+      y: target.y + 56 + (referenceIndex % 3) * 16,
+    };
+    const route = reference.route && { ...reference.route, y: reference.route.y + target.y - to.y };
+    return [{ start, end, route, color: `--ref-${(referenceIndex % REFERENCE_COLOR_COUNT) + 1}` }];
+  });
+  const geometry = inkGeometry(stage, canvas);
+  const frame = stage.getBoundingClientRect();
+  const viewport = canvas.view.viewport;
+  const projected = canvas.ink.flatMap((stroke) => {
+    if (!stroke.anchor) return selectedIds ? [] : [{ stroke, paths: [stroke.points] }];
+    const sourceId = stroke.anchor.sourceId;
+    const target = rects.get(sourceId);
+    const article = stage.querySelector<HTMLElement>(`.node-window[data-node-id="${CSS.escape(sourceId)}"]`);
+    if (!target || !article) return [];
+    const view = article.getBoundingClientRect();
+    const paths = segments(stroke, geometry).map((points) =>
+      points.map((point) => ({
+        ...point,
+        x: target.x + ((frame.x + viewport.x + point.x * viewport.zoom - view.x) * target.width) / view.width,
+        y:
+          target.y +
+          ((frame.y + viewport.y + point.y * viewport.zoom - view.y) * target.height) / view.height,
+      })),
+    );
+    return [{ stroke, paths }];
+  });
+  const points: Point[] = [];
+  for (const rect of rects.values()) points.push(rect, { x: rect.x + rect.width, y: rect.y + rect.height });
+  for (const { start, end, route } of edges) {
+    points.push(start, end);
+    if (route) points.push(route);
+  }
+  for (const { stroke, paths } of projected) {
+    const radius = stroke.width / 2;
+    for (const path of paths)
+      for (const { x, y } of path)
+        points.push({ x: x - radius, y: y - radius }, { x: x + radius, y: y + radius });
+  }
+  const box = bounds(points);
+  const output = document.createElement('canvas');
+  output.width = Math.ceil((box.width + padding * 2) * scale);
+  output.height = Math.ceil((box.height + padding * 2) * scale);
+  const context = output.getContext('2d');
+  if (!context) throw new Error('Unable to draw the canvas image.');
+  const style = getComputedStyle(document.documentElement);
+  const token = (name: string) => style.getPropertyValue(name).trim();
+  context.fillStyle = token(background === 'paper' ? '--bg-canvas' : '--bg-surface');
+  context.fillRect(0, 0, output.width, output.height);
+  context.setTransform(scale, 0, 0, scale, (padding - box.x) * scale, (padding - box.y) * scale);
+  context.lineWidth = 1.75;
+  for (const { start, end, route, color } of edges) {
+    context.strokeStyle = context.fillStyle = token(color);
+    context.stroke(new Path2D(curve(start, end, route)));
+    context.save();
+    context.translate(end.x, end.y);
+    context.rotate(route ? Math.atan2(end.y - route.y, end.x - route.x) : start.x <= end.x ? 0 : Math.PI);
+    context.translate(-9, -4.5);
+    context.fill(new Path2D(arrowhead));
+    context.restore();
+  }
+  const cards = new Map(nodes.map((node) => [node.id, node]));
+  const drawCard = (node: GraphNode, { x, y, width, height }: Rect) => {
+    context.save();
+    context.lineWidth = 1;
+    context.beginPath();
+    context.roundRect(x, y, width, height, parseFloat(token('--radius-window')));
+    context.fillStyle = token('--bg-surface');
+    context.fill();
+    context.strokeStyle = token('--border-default');
+    context.stroke();
+    context.clip();
+    if (node.kind === 'dialog') {
+      context.fillStyle = token('--accent-primary');
+      context.fillRect(x, y, width, 2);
+    }
+    context.fillStyle = token('--border-subtle');
+    context.fillRect(x, y + 44, width, 1);
+    context.fillStyle = token('--text-primary');
+    context.font = `600 16px ${style.fontFamily}`;
+    context.fillText(node.title, x + 16, y + 28, width - 32);
+    context.fillStyle = token('--text-secondary');
+    context.font = `15px ${style.fontFamily}`;
+    context.beginPath();
+    context.rect(x + 16, y + 52, width - 32, height - 64);
+    context.clip();
+    const lines = previewLines(context, preview(node, pages), width - 32, Math.floor((height - 64) / 24));
+    for (const [i, line] of lines.entries()) context.fillText(line, x + 16, y + 72 + i * 24);
+    context.restore();
+  };
+  for (const [id, rect] of rects) {
+    const node = cards.get(id);
+    if (node) drawCard(node, rect);
+  }
+  for (const { stroke, paths } of projected)
+    for (const path of paths) drawInk(context, path, stroke.color, stroke.width);
+  return new Promise<Blob>((resolve, reject) =>
+    output.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error('Unable to encode the canvas image.'));
+    }, 'image/png'),
+  );
+}

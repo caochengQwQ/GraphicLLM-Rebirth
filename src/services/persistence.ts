@@ -6,6 +6,7 @@ import {
   type DocumentManifest,
   type DocumentPage,
   type WorkspaceData,
+  type WorkspaceMeta,
   type WorkspaceRecords,
 } from '../core/types';
 import type { StoreWrite } from '../core/store';
@@ -13,6 +14,12 @@ import type { CompressionCache, CompressionUnit } from '../core/compression';
 import { migrateV1ToV2, resetStreaming, type LegacyAsset } from './migrations';
 import { assert, validateLegacyWorkspace, validateRecords } from './workspaceRecords';
 import { isNativeApp, saveNativeFile } from './native';
+import {
+  planWorkspaceDeletion,
+  recordsFromBackup,
+  recordWrites,
+  type WorkspaceBackup,
+} from './workspaceManagement';
 
 const TABLES = {
   workspaces: 'id',
@@ -29,7 +36,6 @@ const TABLES = {
 };
 type Table = keyof typeof TABLES;
 const tables = Object.keys(TABLES) as Table[];
-type Backup = { id: string; createdAt: string; records: Omit<WorkspaceRecords, 'drafts'> };
 let connection: ReturnType<typeof openDB> | undefined;
 const db = () =>
   (connection ??= openDB('graphicllm-v2', 1, {
@@ -214,17 +220,6 @@ export async function readSavedWorkspace(): Promise<WorkspaceRecords | undefined
   return id ? readWorkspaceRecords(id) : undefined;
 }
 
-function recordWrites(records: WorkspaceRecords): StoreWrite[] {
-  return [
-    { table: 'workspaces', id: records.workspace.id, value: records.workspace },
-    ...records.canvases.map((value): StoreWrite => ({ table: 'canvases', id: value.id, value })),
-    ...records.nodes.map((value): StoreWrite => ({ table: 'nodes', id: value.id, value })),
-    ...records.ink.map((value): StoreWrite => ({ table: 'ink', id: value.id, value })),
-    ...records.drafts.map((value): StoreWrite => ({ table: 'drafts', id: value.nodeId, value })),
-    ...records.viewStates.map((value): StoreWrite => ({ table: 'view_state', id: value.canvasId, value })),
-  ];
-}
-
 async function writeRecords(writes: StoreWrite[]) {
   if (!writes.length) return;
   const transaction = (await db()).transaction([...new Set(writes.map(({ table }) => table))], 'readwrite');
@@ -284,10 +279,11 @@ export function createPersistence(reportError: (error?: Error) => void) {
       let viewChanged = false;
       for (const write of writes) {
         const id = key(write);
-        if (write.table === 'view_state') {
+        if (write.table === 'view_state' && write.value) {
           viewChanged = true;
           view.set(id, write);
         } else {
+          view.delete(id);
           graph.set(id, write);
           graphIds.push(id);
         }
@@ -314,29 +310,176 @@ export function createPersistence(reportError: (error?: Error) => void) {
 const startupLock = 'graphicllm-startup';
 const workspaceLock = 'graphicllm-ws-';
 const nativeWriter = () => isNativeApp() || Boolean(window.graphicllmDesktop);
-const exclusiveStartup = <T>(work: () => Promise<T>) =>
-  navigator.locks ? navigator.locks.request(startupLock, work) : work();
+const exclusiveStartup = async <T>(work: () => Promise<T>): Promise<T> =>
+  navigator.locks ? await navigator.locks.request(startupLock, work) : work();
 
 export interface WorkspaceSession {
   records: WorkspaceRecords;
   readOnly: boolean;
-  release: () => void;
+  release: () => Promise<void>;
 }
 
 async function lease(workspaceId: string): Promise<Omit<WorkspaceSession, 'records'>> {
-  if (nativeWriter()) return { readOnly: false, release: () => {} };
-  if (!navigator.locks) return { readOnly: true, release: () => {} };
-  let release = () => {};
+  if (nativeWriter() || !navigator.locks) return { readOnly: !nativeWriter(), release: async () => {} };
+  let unlock = () => {};
   const hold = new Promise<void>((resolve) => {
-    release = resolve;
+    unlock = resolve;
   });
   return new Promise((resolve, reject) => {
-    void navigator.locks
-      .request(workspaceLock + workspaceId, { ifAvailable: true, mode: 'exclusive' }, (lock) => {
-        resolve({ readOnly: !lock, release });
+    const request = navigator.locks.request(
+      workspaceLock + workspaceId,
+      { ifAvailable: true, mode: 'exclusive' },
+      (lock) => {
+        resolve({
+          readOnly: !lock,
+          release: async () => {
+            unlock();
+            await request;
+          },
+        });
         if (lock) return hold;
-      })
-      .catch(reject);
+      },
+    );
+    void request.catch(reject);
+  });
+}
+
+const requireWriter = (lock: { readOnly: boolean }) => assert(!lock.readOnly, '已在其他窗口打开');
+
+async function openedWorkspace(id: string, readOnly: boolean) {
+  const records = await readWorkspaceRecords(id);
+  const nodes = records.nodes.map(resetStreaming);
+  const writes = readOnly
+    ? []
+    : nodes.flatMap((value, index): StoreWrite[] =>
+        value === records.nodes[index] ? [] : [{ table: 'nodes', id: value.id, value }],
+      );
+  return { records: { ...records, nodes }, writes };
+}
+
+async function activateWorkspace(id: string, beforeWrite?: () => Promise<void>): Promise<WorkspaceSession> {
+  const lock = await lease(id);
+  try {
+    const { records, writes } = await openedWorkspace(id, lock.readOnly);
+    await beforeWrite?.();
+    await writeRecords(writes);
+    if (!lock.readOnly) localStorage.setItem(activeWorkspaceKey, id);
+    return { records, ...lock };
+  } catch (error) {
+    await lock.release();
+    throw error;
+  }
+}
+
+export function switchWorkspace(current: WorkspaceSession, id: string) {
+  return exclusiveStartup(async () => {
+    await current.release();
+    try {
+      return await activateWorkspace(id);
+    } catch (error) {
+      Object.assign(current, await lease(current.records.workspace.id));
+      throw error;
+    }
+  });
+}
+
+export interface WorkspaceSummary {
+  workspace: WorkspaceMeta;
+  canvasCount: number;
+  nodeCount: number;
+}
+
+export async function listWorkspaces(): Promise<WorkspaceSummary[]> {
+  const tx = (await db()).transaction(['workspaces', 'canvases', 'nodes']);
+  const all: WorkspaceMeta[] = await tx.objectStore('workspaces').getAll();
+  const summaries = await Promise.all(
+    all.map(async (workspace) => {
+      const canvasIds = await tx.objectStore('canvases').index('by_workspace').getAllKeys(workspace.id);
+      const counts = await Promise.all(
+        canvasIds.map((id) => tx.objectStore('nodes').index('by_canvas').count(id)),
+      );
+      return { workspace, canvasCount: canvasIds.length, nodeCount: counts.reduce((a, b) => a + b, 0) };
+    }),
+  );
+  await tx.done;
+  return summaries;
+}
+
+export async function listBackups() {
+  const backups: WorkspaceBackup[] = await (await db()).getAll('backups');
+  return backups
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 5)
+    .map(({ id, createdAt, records }) => ({ id, createdAt, name: records.workspace.name }));
+}
+
+export async function renameWorkspace(id: string, name: string) {
+  await exclusiveStartup(async () => {
+    const lock = await lease(id);
+    try {
+      requireWriter(lock);
+      const database = await db();
+      const workspace: WorkspaceMeta | undefined = await database.get('workspaces', id);
+      assert(workspace, '无法读取本地工作区');
+      await database.put('workspaces', { ...workspace, name, updatedAt: new Date().toISOString() });
+    } finally {
+      await lock.release();
+    }
+  });
+}
+
+export function deleteWorkspace(current: WorkspaceSession, id: string) {
+  return exclusiveStartup(async () => {
+    const active = current.records.workspace.id === id;
+    const target = active ? current : await lease(id);
+    let nextLock: Awaited<ReturnType<typeof lease>> | undefined;
+    try {
+      requireWriter(target);
+      const database = await db();
+      const deleted = await readWorkspaceRecords(id);
+      const plan = planWorkspaceDeletion(deleted, await database.getAll('workspaces'));
+      if (!active) {
+        await writeRecords(plan.writes);
+        return;
+      }
+      nextLock = await lease(plan.nextId);
+      const next = plan.replacement
+        ? { records: plan.replacement, writes: [] }
+        : await openedWorkspace(plan.nextId, nextLock.readOnly);
+      await writeRecords([...plan.writes, ...next.writes]);
+      localStorage.setItem(activeWorkspaceKey, plan.nextId);
+      await current.release();
+      return { records: next.records, ...nextLock };
+    } catch (error) {
+      await nextLock?.release();
+      throw error;
+    } finally {
+      if (!active) await target.release();
+    }
+  });
+}
+
+export function restoreWorkspaceBackup(current: WorkspaceSession, backupId: string) {
+  return exclusiveStartup(async () => {
+    const database = await db();
+    const backup: WorkspaceBackup | undefined = await database.get('backups', backupId);
+    assert(backup, '无法读取本地工作区');
+    const records = validateRecords(recordsFromBackup(backup));
+    const id = records.workspace.id;
+    const switched = current.records.workspace.id !== id;
+    const lock = switched ? await lease(id) : current;
+    try {
+      requireWriter(lock);
+      const previous =
+        (await database.getKey('workspaces', id)) === undefined ? undefined : await readWorkspaceRecords(id);
+      await writeImport({ ...records, assets: [] }, previous, true);
+      localStorage.setItem(activeWorkspaceKey, id);
+      if (switched) await current.release();
+      return { ...lock, records };
+    } catch (error) {
+      if (switched) await lock.release();
+      throw error;
+    }
   });
 }
 
@@ -359,7 +502,7 @@ async function collectGarbage(database: IDBPDatabase) {
     tx.objectStore('canvases').getAll(),
     tx.objectStore('nodes').getAll(),
     tx.objectStore('drafts').getAll(),
-    tx.objectStore('backups').getAll() as Promise<Backup[]>,
+    tx.objectStore('backups').getAll() as Promise<WorkspaceBackup[]>,
   ]);
   const workspaceIds = new Set(workspaces.map(({ id }) => id));
   const canvasIds = new Set(
@@ -391,12 +534,10 @@ export async function loadWorkspace(): Promise<WorkspaceSession> {
     const database = await db();
     const all = (await database.getAll('workspaces')) as WorkspaceRecords['workspace'][];
     const saved = localStorage.getItem(activeWorkspaceKey);
-    const id =
+    let id =
       all.find((meta) => meta.id === saved)?.id ??
       all.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]?.id;
-    let records: WorkspaceRecords;
-    if (id) records = await readWorkspaceRecords(id);
-    else {
+    if (!id) {
       if (!nativeWriter() && !navigator.locks) throw new Error('无法读取本地工作区');
       const legacy = await readLegacy();
       if (legacy) {
@@ -404,49 +545,41 @@ export async function loadWorkspace(): Promise<WorkspaceSession> {
           validateLegacyWorkspace(legacy.workspace),
           legacy.assets,
         );
-        records = validateRecords(migrated);
+        const records = validateRecords(migrated);
         await writeImport({ ...records, assets });
+        id = records.workspace.id;
       } else {
-        records = emptyWorkspace();
+        const records = emptyWorkspace();
         await writeRecords(recordWrites(records));
+        id = records.workspace.id;
       }
     }
     const locks = await navigator.locks?.query();
-    if (
+    const collect =
       (locks && !locks.held?.some((lock) => lock.name?.startsWith(workspaceLock))) ||
-      (!locks && nativeWriter())
-    )
-      await collectGarbage(database);
-    const lock = await lease(records.workspace.id);
-    try {
-      const nodes = records.nodes.map(resetStreaming);
-      if (!lock.readOnly) {
-        await writeRecords(
-          nodes.flatMap((value, index): StoreWrite[] =>
-            value === records.nodes[index] ? [] : [{ table: 'nodes', id: value.id, value }],
-          ),
-        );
-        localStorage.setItem(activeWorkspaceKey, records.workspace.id);
-      }
-      return { records: { ...records, nodes }, ...lock };
-    } catch (error) {
-      lock.release();
-      throw error;
-    }
+      (!locks && nativeWriter());
+    return activateWorkspace(id, collect ? () => collectGarbage(database) : undefined);
   });
 }
 
-export async function startEmptyWorkspace(): Promise<WorkspaceSession> {
+export function startEmptyWorkspace() {
+  return createWorkspace(emptyWorkspace());
+}
+
+export function createWorkspace(
+  records: WorkspaceRecords,
+  current?: WorkspaceSession,
+): Promise<WorkspaceSession> {
   return exclusiveStartup(async () => {
-    const records = emptyWorkspace();
     const lock = await lease(records.workspace.id);
     try {
-      assert(!lock.readOnly);
+      requireWriter(lock);
       await writeRecords(recordWrites(records));
       localStorage.setItem(activeWorkspaceKey, records.workspace.id);
+      await current?.release();
       return { records, ...lock };
     } catch (error) {
-      lock.release();
+      await lock.release();
       throw error;
     }
   });
@@ -461,9 +594,9 @@ async function writeImport(data: WorkspaceData, previous?: WorkspaceRecords, rep
   if (previous) {
     const { drafts: _drafts, ...records } = previous;
     const store = transaction.objectStore('backups');
-    const backups = (await store.getAll()) as Backup[];
+    const backups = (await store.getAll()) as WorkspaceBackup[];
     backups.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    const value: Backup = { id: uid(), createdAt: new Date().toISOString(), records };
+    const value: WorkspaceBackup = { id: uid(), createdAt: new Date().toISOString(), records };
     requests.push(store.put(value), ...backups.slice(4).map((backup) => store.delete(backup.id)));
     if (replace) {
       for (const item of recordWrites(previous)) {
@@ -492,11 +625,11 @@ export async function commitImport(
       await writeImport(data, previous, replace);
       if (switched) {
         localStorage.setItem(activeWorkspaceKey, records.workspace.id);
-        current.release();
+        await current.release();
       }
       return { ...lock, records };
     } catch (error) {
-      if (switched) lock.release();
+      if (switched) await lock.release();
       throw error;
     }
   });

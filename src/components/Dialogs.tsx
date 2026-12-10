@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ArrowUpRight, FileText, FolderOpen, Keyboard, LoaderCircle, Upload, X } from 'lucide-react';
 import { contextBranches } from '../core/context';
 import { DEFAULT_CONTEXT_WINDOW } from '../core/compression';
@@ -16,6 +16,8 @@ export function Dialog({
   children,
   close,
   wide = false,
+  className = '',
+  initialFocus,
   footer,
 }: {
   title: string;
@@ -23,19 +25,22 @@ export function Dialog({
   children: ReactNode;
   close: () => void;
   wide?: boolean;
+  className?: string;
+  initialFocus?: RefObject<HTMLElement | null>;
   footer?: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const element = ref.current;
     element?.showModal();
+    initialFocus?.current?.focus({ preventScroll: true });
     return () => element?.close();
   }, []);
   return (
     <dialog
       ref={ref}
       aria-label={title}
-      className={`dialog ${wide ? 'dialog-wide' : ''}`}
+      className={`dialog ${wide ? 'dialog-wide' : ''} ${className}`}
       onCancel={(e) => {
         e.preventDefault();
         close();
@@ -193,33 +198,6 @@ export function AddSourceDialog({
           </div>
         </form>
       )}
-    </Dialog>
-  );
-}
-
-export function FileDialog({
-  close,
-  onSave,
-  onOpen,
-  readOnly,
-}: {
-  close: () => void;
-  onSave: () => void;
-  onOpen: () => void;
-  readOnly: boolean;
-}) {
-  return (
-    <Dialog title="导出" close={close}>
-      <div className="file-actions">
-        <button className="secondary-button" onClick={onSave}>
-          <FileText size={22} />
-          工程文件 (.gllm)
-        </button>
-        <button className="secondary-button" onClick={onOpen} disabled={readOnly}>
-          <FolderOpen size={22} />
-          打开 .gllm
-        </button>
-      </div>
     </Dialog>
   );
 }
@@ -602,6 +580,8 @@ const shortcuts = [
   ['Cut', '⌘ / Ctrl+X'],
   ['粘贴内容', '⌘ / Ctrl+V'],
   ['导出', '⌘ / Ctrl+S'],
+  ['搜索', '⌘ / Ctrl+K'],
+  ['搜索', '⌘ / Ctrl+F'],
   ['取消', 'Esc'],
   ['发送', '⌘ / Ctrl+Enter'],
 ] as const;
@@ -611,7 +591,7 @@ export function HelpDialog({ close }: { close: () => void }) {
     <Dialog title="快捷键" close={close}>
       <dl className="shortcut-grid">
         {shortcuts.map(([label, key]) => (
-          <div key={label}>
+          <div key={key}>
             <dt>{label}</dt>
             <dd>
               <kbd>{key}</kbd>

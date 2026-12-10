@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import {
   Archive,
   ArrowUpRight,
+  BriefcaseBusiness,
   Download,
   FileText,
   GitBranch,
@@ -12,7 +14,6 @@ import {
   RotateCcw,
   Search,
   Settings2,
-  Upload,
   X,
   PanelRightOpen,
   Trash2,
@@ -31,6 +32,7 @@ import { executeHistoryCommand, store, useWorkspaceSelector } from './core/store
 import { canCollapse, createQuestion, deleteNodes, exclusiveBranch } from './core/graph';
 import {
   makeNode,
+  emptyWorkspace,
   uid,
   lastAnswered,
   NODE_SIZES,
@@ -44,8 +46,26 @@ import {
 import { newTab, closeTab, reopenTab, openTab } from './core/tabs';
 import { resolveFocusScope, modalOpen, shortcutFor, type AppShortcut } from './core/shortcuts';
 import { clipboardState } from './services/nodeClipboard';
-import { commitImport, putAsset, type WorkspaceSession } from './services/persistence';
-import { exportWorkspace, prepareImport, readWorkspaceFile, type ImportMode } from './services/workspaceFile';
+import {
+  commitImport,
+  createWorkspace,
+  deleteWorkspace,
+  download,
+  putAsset,
+  readWorkspaceRecords,
+  renameWorkspace,
+  restoreWorkspaceBackup,
+  switchWorkspace,
+  type WorkspaceSession,
+} from './services/persistence';
+import {
+  duplicateWorkspace,
+  encodeWorkspace,
+  exportWorkspace,
+  prepareImport,
+  readWorkspaceFile,
+  type ImportMode,
+} from './services/workspaceFile';
 import { pairedTurns, splitConversation } from './services/migrations';
 import { makeAsset, parseDataUrl } from './services/assets';
 import { ensurePdfManifest } from './services/pdf';
@@ -58,7 +78,6 @@ import {
   HelpDialog,
   SettingsDialog,
   CanvasSettingsDialog,
-  FileDialog,
   ImportDialog,
   Dialog,
 } from './components/Dialogs';
@@ -66,6 +85,21 @@ import { onNativeFile } from './services/native';
 import { TooltipButton } from './components/TooltipButton';
 import { processDetachedCapture } from './services/captureSession';
 import { readModelKey, saveModelKey, secretAddress } from './services/secrets';
+import { CanvasDirectory } from './components/CanvasDirectory';
+import { WorkspaceDrawer } from './components/WorkspaceDrawer';
+import { SearchDialog } from './components/SearchDialog';
+import { ExportDialog, type ExportFormat } from './components/ExportDialog';
+import { printExport } from './components/PrintDocument';
+import { encodeCanvasImage, type CanvasBackground } from './services/canvasImage';
+import {
+  encodeMarkdown,
+  exportContent,
+  exportName,
+  exportPages,
+  scopedWorkspace,
+  type ExportScope,
+} from './services/workspaceExport';
+import type { SearchHit, SearchScope, SearchTarget } from './core/search';
 
 export function App({
   session,
@@ -79,21 +113,31 @@ export function App({
   const graph = useWorkspaceSelector((state) => state.document);
   useWorkspaceSelector((state) => state.viewStateByCanvasId[state.document.workspace.activeCanvasId]);
   const readOnly = useWorkspaceSelector((state) => state.interaction.readOnly);
+  const selectedNodes = useWorkspaceSelector((state) => state.interaction.selectedNodeIds);
   const generating = useWorkspaceSelector((state) => Object.keys(state.runtime.runsByNodeId).length > 0);
   const { workspace, canvasesById, nodesById } = graph;
   const canvas = store.getCanvas(workspace.activeCanvasId);
   if (!canvas) throw new Error('找不到问题节点。');
   const canvases = Object.values(canvasesById);
   const [page, setPage] = useState<'canvas' | 'archive'>('canvas');
-  const [dialog, setDialog] = useState<'add' | 'model' | 'settings' | 'help' | 'files' | null>(null);
+  const [dialog, setDialog] = useState<'add' | 'model' | 'settings' | 'help' | 'export' | null>(null);
+  const [drawer, setDrawer] = useState(false);
+  const [drawerRevision, setDrawerRevision] = useState(0);
+  const [searchScope, setSearchScope] = useState<SearchScope>();
+  const [searchTarget, setSearchTarget] = useState<SearchTarget>();
+  const [findRequest, setFindRequest] = useState<{ nodeId: string; nonce: number }>();
   const [contextId, setContextId] = useState<string>();
   const [focusId, setFocusId] = useState<string>();
   const [credential, setCredential] = useState<{ address: string; key: string }>();
   const [requestStats, setRequestStats] = useState<Record<string, RequestStats>>({});
   const [toast, setToast] = useState('');
   const [busy, setBusy] = useState(false);
-  const [pendingImport, setPendingImport] = useState<WorkspaceData>();
-  const [pendingDelete, setPendingDelete] = useState<() => void>();
+  const [pendingImport, setPendingImport] = useState<{ data: WorkspaceData; token?: string }>();
+  const [pendingDelete, setPendingDelete] = useState<{
+    execute: () => void;
+    title?: string;
+    downstream?: boolean;
+  }>();
   const [archiveSearch, setArchiveSearch] = useState('');
   const [archiveCanvas, setArchiveCanvas] = useState('all');
   const [archiveTarget, setArchiveTarget] = useState<string>();
@@ -101,11 +145,12 @@ export function App({
   const [renaming, setRenaming] = useState<string>();
   const [name, setName] = useState('');
   const restoreFile = useRef<HTMLInputElement>(null);
+  const workspaceJob = useRef(false);
   const running = useRef(new Map<string, AbortController>());
   const nonce = useRef(0);
   const sourcePosition = useRef<Point | undefined>(undefined);
   const handlers = useRef<(action: AppShortcut, native?: boolean) => void>(() => {});
-  const captureHandler = useRef<(item: CaptureItem, focus?: boolean) => Promise<void>>(async () => {});
+  const captureHandler = useRef<(item: CaptureItem, focus?: boolean) => Promise<boolean>>(async () => false);
   const sendHandler = useRef<(canvasId: string, id: string) => void>(() => {});
   const nativeFileHandler = useRef<(file: File) => Promise<void>>(async () => {});
   const nativeFileQueue = useRef(Promise.resolve());
@@ -138,6 +183,8 @@ export function App({
       setArchiveCanvas(nodesById[id].canvasId);
     }
     setContextId(undefined);
+    setFindRequest(undefined);
+    setSearchTarget(undefined);
     setPage('archive');
   };
   useEffect(() => {
@@ -173,30 +220,36 @@ export function App({
 
   useEffect(() => {
     document
-      .querySelector(`[data-canvas-tab="${workspace.activeCanvasId}"]`)
+      .querySelector(`[data-canvas-tab="${CSS.escape(workspace.activeCanvasId)}"]`)
       ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [workspace.activeCanvasId]);
 
+  const clearCanvasTarget = () => {
+    setFindRequest(undefined);
+    setSearchTarget(undefined);
+    setLocate(undefined);
+  };
   const switchCanvas = (id: string) => {
     if (readOnly) store.browseCanvas(id);
     else store.updateWorkspace((doc) => openTab(doc, id));
     setPage('canvas');
     setFocusId(undefined);
     setContextId(undefined);
-    setLocate(undefined);
+    clearCanvasTarget();
   };
   const addCanvas = () => {
     if (readOnly) return;
     store.updateWorkspace(newTab);
     setPage('canvas');
     setFocusId(undefined);
+    clearCanvasTarget();
   };
   const closeCanvas = (id: string) => {
     if (readOnly) return;
     store.updateWorkspace((doc) => closeTab(doc, id));
     setFocusId(undefined);
     setContextId(undefined);
-    setLocate(undefined);
+    clearCanvasTarget();
     setRenaming(undefined);
     setPage('canvas');
   };
@@ -206,6 +259,7 @@ export function App({
     setPage('canvas');
     setFocusId(undefined);
     setContextId(undefined);
+    clearCanvasTarget();
   };
   const openAdd = (at?: Point) => {
     if (readOnly) return;
@@ -365,7 +419,7 @@ export function App({
       }
     }
     if (current?.nodes.some((node) => reachable.has(node.id) && !ids.includes(node.id) && lastAnswered(node)))
-      setPendingDelete(() => remove);
+      setPendingDelete({ execute: remove, downstream: true });
     else remove();
   };
   const send = async (canvasId: string, id: string, retryId?: string) => {
@@ -420,39 +474,188 @@ export function App({
     }
   };
 
-  const restore = async (file?: File) => {
-    if (!file || readOnly || busy || generating) return;
+  const runWorkspaceJob = async (run: () => Promise<void>) => {
+    if (busy || workspaceJob.current) return false;
+    workspaceJob.current = true;
     setBusy(true);
     try {
-      setPendingImport(await readWorkspaceFile(file));
+      await run();
+      return true;
     } catch (error) {
       showToast((error as Error).message);
+      return false;
     } finally {
+      workspaceJob.current = false;
       setBusy(false);
-      if (restoreFile.current) restoreFile.current.value = '';
     }
+  };
+  const changeWorkspace = (
+    run: () => Promise<WorkspaceSession | undefined>,
+    after?: (next: WorkspaceSession) => Promise<void>,
+  ) =>
+    runWorkspaceJob(async () => {
+      const current = store;
+      current.abortAll();
+      current.setReadOnly(true);
+      try {
+        await flushNow();
+        const next = await run();
+        if (next) {
+          try {
+            await after?.(next);
+          } finally {
+            clipboardState.reset();
+            onWorkspace(next);
+          }
+        }
+      } finally {
+        if (store === current) current.setReadOnly(session.readOnly);
+      }
+    });
+  const restore = async (file?: File) => {
+    if (!file || readOnly || generating) return;
+    await runWorkspaceJob(async () => {
+      try {
+        setPendingImport({ data: await readWorkspaceFile(file) });
+      } finally {
+        if (restoreFile.current) restoreFile.current.value = '';
+      }
+    });
+  };
+  const openWorkspaceFile = () => {
+    if (readOnly || busy || generating) return;
+    const desktop = window.graphicllmDesktop;
+    if (!desktop) {
+      restoreFile.current?.click();
+      return;
+    }
+    void runWorkspaceJob(async () => {
+      const opened = await desktop.openWorkspaceFile();
+      if (opened)
+        setPendingImport({
+          data: await readWorkspaceFile(new File([opened.bytes], opened.name)),
+          token: opened.token,
+        });
+    });
   };
   const finishImport = async (mode: ImportMode) => {
     if (!pendingImport || busy || readOnly || generating) return;
-    setBusy(true);
-    try {
-      await flushNow();
-      const previous = store.records();
-      const prepared = prepareImport(pendingImport, previous, mode);
-      const imported = await commitImport(prepared, session, previous, mode === 'replace');
-      clipboardState.reset();
-      onWorkspace(imported);
-    } catch (error) {
-      showToast((error as Error).message);
-    } finally {
-      setBusy(false);
-      setPendingImport(undefined);
+    await changeWorkspace(
+      async () => {
+        const previous = store.records();
+        const prepared = prepareImport(pendingImport.data, previous, mode);
+        return commitImport(prepared, session, previous, mode === 'replace');
+      },
+      async ({ records }) => {
+        if (mode !== 'merge' && (pendingImport.token || mode === 'replace'))
+          await window.graphicllmDesktop?.bindWorkspaceFile(records.workspace.id, pendingImport.token);
+      },
+    );
+    setPendingImport(undefined);
+  };
+  const recordsFor = (id: string) =>
+    id === workspace.id ? Promise.resolve(store.records()) : readWorkspaceRecords(id);
+  const rename = (id: string, name: string) =>
+    runWorkspaceJob(async () => {
+      if (id === workspace.id) {
+        store.updateWorkspace((doc) => ({ ...doc, workspace: { ...doc.workspace, name } }));
+        await flushNow();
+      } else await renameWorkspace(id, name);
+      setDrawerRevision((value) => value + 1);
+    });
+  const removeWorkspace = (id: string, title: string) => {
+    if (readOnly) return;
+    const execute = async () => {
+      const next = await deleteWorkspace(session, id);
+      if (!next) {
+        await window.graphicllmDesktop?.bindWorkspaceFile(id);
+        setDrawerRevision((value) => value + 1);
+      }
+      return next;
+    };
+    setPendingDelete({
+      title,
+      execute: () => {
+        if (id === workspace.id)
+          void changeWorkspace(execute, async () => {
+            await window.graphicllmDesktop?.bindWorkspaceFile(id);
+          });
+        else
+          void runWorkspaceJob(async () => {
+            await execute();
+          });
+      },
+    });
+  };
+  const removeCanvas = (id: string) => {
+    if (readOnly || busy) return;
+    setPendingDelete({
+      title: canvasesById[id]?.title,
+      execute: () => {
+        store.deleteCanvas(id);
+        if (id === canvas.id) {
+          setFocusId(undefined);
+          setContextId(undefined);
+          setPage('canvas');
+          clearCanvasTarget();
+        }
+      },
+    });
+  };
+  const runExport = async (scope: ExportScope, format: ExportFormat, background: CanvasBackground) => {
+    const records = store.records();
+    const selected = store.get().interaction.selectedNodeIds;
+    if (format === 'gllm') {
+      const filename = exportName(scope === 'workspace' ? workspace.name : canvas.title);
+      await exportWorkspace(scopedWorkspace(records, scope, selected), `${filename}.gllm`);
+      return;
+    }
+    if (scope === 'workspace') return;
+    const content = exportContent(records, scope, selected);
+    const pages = await exportPages(
+      format === 'png'
+        ? {
+            ...content,
+            nodes: content.nodes.filter((node) => !node.archivedAt && !node.collapsed),
+          }
+        : content,
+      readOnly,
+    );
+    const filename = exportName(content.canvas.title);
+    if (format === 'markdown') {
+      const { blob, extension } = await encodeMarkdown(content, pages);
+      await download(blob, `${filename}.${extension}`);
+    } else if (format === 'pdf') {
+      await printExport(content, pages, filename);
+    } else {
+      if (page !== 'canvas') flushSync(() => setPage('canvas'));
+      const stage = document.querySelector<HTMLElement>('.canvas');
+      if (!stage) throw new Error('无法读取本地工作区');
+      const blob = await encodeCanvasImage(
+        canvas,
+        stage,
+        pages,
+        background,
+        scope === 'selection' ? selected : undefined,
+      );
+      await download(blob, `${filename}.png`);
     }
   };
   const locateSource = (source: InputSource) => {
     setContextId(undefined);
     setPage('canvas');
     setLocate({ ...source, nonce: ++nonce.current });
+  };
+  const locateSearchHit = (hit: SearchHit, query: string) => {
+    const node = store.get().document.nodesById[hit.nodeId];
+    setSearchScope(undefined);
+    if (!node) return;
+    switchCanvas(node.canvasId);
+    if (!readOnly && (node.collapsed || node.archivedAt))
+      store.node(node.canvasId, node.id, { collapsed: false, archivedAt: undefined });
+    store.interact({ arrowState: { kind: 'idle' }, activeSelection: undefined });
+    window.getSelection()?.removeAllRanges();
+    setSearchTarget({ ...hit, query, nonce: ++nonce.current });
   };
   const commitRename = () => {
     if (renaming && name.trim()) {
@@ -467,9 +670,18 @@ export function App({
     setRenaming(undefined);
   };
   const save = () =>
-    void exportWorkspace(store.records())
-      .then(() => showToast('已保存'))
-      .catch((e) => showToast(e.message));
+    void runWorkspaceJob(async () => {
+      await flushNow();
+      const records = store.records();
+      const blob = await encodeWorkspace(records);
+      const desktop = window.graphicllmDesktop;
+      const saved =
+        desktop &&
+        !readOnly &&
+        (await desktop.saveWorkspaceFile(records.workspace.id, await blob.arrayBuffer()));
+      if (!saved) await download(blob, 'GraphicLLM.gllm');
+      showToast('已保存');
+    });
   handlers.current = (command, native = false) => {
     const { interaction } = store.get();
     const scope = resolveFocusScope(
@@ -482,6 +694,36 @@ export function App({
       return;
     }
     if (modalOpen()) return;
+    if (workspaceJob.current) return;
+    if (command === 'search') {
+      setFindRequest(undefined);
+      setSearchScope('all');
+    }
+    if (command === 'find') {
+      const focus = document.activeElement?.closest<HTMLElement>('.node-window');
+      const anchor = window.getSelection()?.anchorNode;
+      const textNode = (anchor instanceof Element ? anchor : anchor?.parentElement)?.closest<HTMLElement>(
+        '.node-window',
+      );
+      const id =
+        focus?.dataset.nodeId ??
+        textNode?.dataset.nodeId ??
+        interaction.activeSelection?.sourceId ??
+        (interaction.selectedNodeIds.length === 1 ? interaction.selectedNodeIds[0] : undefined);
+      if (
+        page === 'canvas' &&
+        id &&
+        document.querySelector(`.node-window[data-node-id="${CSS.escape(id)}"]`)
+      ) {
+        store.interact({ arrowState: { kind: 'idle' }, activeSelection: undefined });
+        window.getSelection()?.removeAllRanges();
+        setSearchTarget(undefined);
+        setFindRequest({ nodeId: id, nonce: ++nonce.current });
+      } else {
+        setFindRequest(undefined);
+        setSearchScope('canvas');
+      }
+    }
     if (command === 'newTab') addCanvas();
     if (command === 'closeTab') closeCanvas(store.get().document.workspace.activeCanvasId);
     if (command === 'reopenTab') reopenCanvas();
@@ -492,7 +734,8 @@ export function App({
     void send(canvasId, id);
   };
   captureHandler.current = async (input, focus = false) => {
-    if (readOnly) return;
+    const targetStore = store;
+    if (targetStore.get().interaction.readOnly) return false;
     const item = validateCapture(input);
     if (item.syncToCanvas === false) {
       const controller = new AbortController();
@@ -508,15 +751,15 @@ export function App({
       } finally {
         running.current.delete(item.id);
       }
-      return;
+      return true;
     }
     if (hasCapture(store.records(), item.id)) {
       await flushNow();
-      return;
+      return true;
     }
     const canvasId = store.get().document.workspace.activeCanvasId;
     const active = store.getCanvas(canvasId);
-    if (!active) return;
+    if (!active) return false;
     const v = active.view.viewport;
     const node = makeNode(
       item.mode === 'image' ? 'document' : 'dialog',
@@ -525,6 +768,8 @@ export function App({
     );
     const asset = await makeAsset(parseDataUrl(item.image), '');
     await putAsset(asset);
+    if (targetStore !== store || targetStore.get().interaction.readOnly || !targetStore.getCanvas(canvasId))
+      return false;
     node.captureId = item.id;
     if (item.mode === 'image') node.imageAssetId = asset.hash;
     addNode(canvasId, node);
@@ -534,6 +779,7 @@ export function App({
     await flushNow();
     showToast('已添加图片');
     if (item.mode === 'ask') sendHandler.current(canvasId, node.id);
+    return true;
   };
   useEffect(() => {
     if (readOnly) return;
@@ -547,7 +793,7 @@ export function App({
           const items = await pendingCaptures();
           if (!items.length) break;
           for (const { key, item } of items) {
-            if (item) await captureHandler.current(item);
+            if (item && !(await captureHandler.current(item))) return;
             await acknowledgeCapture(key);
           }
         }
@@ -589,7 +835,7 @@ export function App({
     const unsubscribe = window.graphicllmDesktop?.onShortcut((command) => handlers.current(command, true));
     const nativeShortcut = (event: Event) => {
       const command = (event as CustomEvent).detail;
-      if (['newTab', 'closeTab', 'reopenTab', 'save', 'undo', 'redo'].includes(command))
+      if (['newTab', 'closeTab', 'reopenTab', 'save', 'undo', 'redo', 'find', 'search'].includes(command))
         handlers.current(command);
     };
     const nativeError = (event: Event) => showToast(String((event as CustomEvent).detail));
@@ -654,53 +900,55 @@ export function App({
             Graphic<span>LLM</span>
           </strong>
         </div>
-        <nav className="canvas-tabs" aria-label="画布">
-          {workspace.openCanvasIds
-            .flatMap((id) => (canvasesById[id] ? [canvasesById[id]] : []))
-            .map((c) =>
-              renaming === c.id ? (
-                <input
-                  key={c.id}
-                  autoFocus
-                  aria-label="重命名"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  onBlur={commitRename}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') commitRename();
-                    if (e.key === 'Escape') setRenaming(undefined);
-                  }}
-                />
-              ) : (
-                <div
-                  data-canvas-tab={c.id}
-                  className={`canvas-tab ${canvas.id === c.id && page === 'canvas' ? 'active' : ''}`}
-                  key={c.id}
-                >
-                  <button
-                    className={canvas.id === c.id && page === 'canvas' ? 'active' : ''}
-                    onClick={() => switchCanvas(c.id)}
-                    onDoubleClick={() => {
-                      if (readOnly) return;
-                      setRenaming(c.id);
-                      setName(c.title);
+        <nav className="canvas-navigation" aria-label="画布">
+          <div className="canvas-tabs">
+            {workspace.openCanvasIds
+              .flatMap((id) => (canvasesById[id] ? [canvasesById[id]] : []))
+              .map((c) =>
+                renaming === c.id ? (
+                  <input
+                    key={c.id}
+                    autoFocus
+                    aria-label="重命名"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    onBlur={commitRename}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') commitRename();
+                      if (e.key === 'Escape') setRenaming(undefined);
                     }}
+                  />
+                ) : (
+                  <div
+                    data-canvas-tab={c.id}
+                    className={`canvas-tab ${canvas.id === c.id && page === 'canvas' ? 'active' : ''}`}
+                    key={c.id}
                   >
-                    <LayoutGrid size={14} />
-                    <span>{c.title}</span>
-                  </button>
-                  <button
-                    className="tab-close"
-                    aria-label={`Close canvas: ${c.title}`}
-                    title="Close canvas (⌘W / Ctrl+W)"
-                    disabled={readOnly}
-                    onClick={() => closeCanvas(c.id)}
-                  >
-                    <X size={13} />
-                  </button>
-                </div>
-              ),
-            )}
+                    <button
+                      className={canvas.id === c.id && page === 'canvas' ? 'active' : ''}
+                      onClick={() => switchCanvas(c.id)}
+                      onDoubleClick={() => {
+                        if (readOnly) return;
+                        setRenaming(c.id);
+                        setName(c.title);
+                      }}
+                    >
+                      <LayoutGrid size={14} />
+                      <span>{c.title}</span>
+                    </button>
+                    <button
+                      className="tab-close"
+                      aria-label={`Close canvas: ${c.title}`}
+                      title="Close canvas (⌘W / Ctrl+W)"
+                      disabled={readOnly}
+                      onClick={() => closeCanvas(c.id)}
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                ),
+              )}
+          </div>
           <button
             className="new-tab"
             title="New canvas"
@@ -710,18 +958,24 @@ export function App({
           >
             <Plus size={17} />
           </button>
-          <button
-            className="new-tab"
-            title="恢复"
-            aria-label="Reopen canvas"
-            disabled={readOnly || !workspace.closedTabs.length}
-            onClick={reopenCanvas}
-          >
-            <RotateCcw size={15} />
-          </button>
+          <CanvasDirectory
+            workspace={workspace}
+            canvases={canvasesById}
+            disabled={readOnly || busy}
+            onOpen={switchCanvas}
+            onDelete={removeCanvas}
+          />
         </nav>
         <div className="header-right">
           {busy && <LoaderCircle className="spin" size={16} role="status" aria-label="Working" />}
+          <button
+            className="header-search secondary-button"
+            aria-label="搜索"
+            onClick={() => handlers.current('search')}
+          >
+            <Search size={16} />
+            <span>搜索</span>
+          </button>
           <button
             className="model-pill secondary-button"
             aria-label="配置模型"
@@ -731,12 +985,20 @@ export function App({
             <span className={`model-dot ${configured ? 'remote' : ''}`} />
             <span>{configured ? workspace.provider.model : '配置模型'}</span>
           </button>
-          {readOnly && <span className="save-state">已在其他窗口打开</span>}
+          {session.readOnly && <span className="save-state">已在其他窗口打开</span>}
         </div>
       </header>
       <div className="app-main">
         <aside className="sidebar">
           <div className="nav-group">
+            <button
+              className={drawer ? 'active' : ''}
+              aria-expanded={drawer}
+              onClick={() => setDrawer(!drawer)}
+            >
+              <BriefcaseBusiness size={20} />
+              <span>工作区</span>
+            </button>
             <button className={page === 'canvas' ? 'active' : ''} onClick={() => setPage('canvas')}>
               <LayoutGrid size={20} />
               <span>画布</span>
@@ -760,21 +1022,44 @@ export function App({
             >
               <PanelRightOpen size={19} />
             </TooltipButton>
-            <TooltipButton tooltip="导出" onClick={() => setDialog('files')}>
+            <TooltipButton tooltip="导出" onClick={() => setDialog('export')}>
               <Download size={19} />
-            </TooltipButton>
-            <TooltipButton
-              tooltip="打开 .gllm"
-              disabled={readOnly || generating || busy}
-              onClick={() => restoreFile.current?.click()}
-            >
-              <Upload size={19} />
             </TooltipButton>
             <TooltipButton tooltip="设置" onClick={() => setDialog('settings')}>
               <Settings2 size={20} />
             </TooltipButton>
           </div>
         </aside>
+        {drawer && (
+          <WorkspaceDrawer
+            current={{ workspace, canvasCount: canvases.length, nodeCount: Object.keys(nodesById).length }}
+            readOnly={session.readOnly}
+            busy={busy}
+            revision={drawerRevision}
+            onClose={() => setDrawer(false)}
+            onCreate={() => void changeWorkspace(() => createWorkspace(emptyWorkspace(), session))}
+            onOpen={openWorkspaceFile}
+            onSwitch={(id) => {
+              if (id === workspace.id) setDrawer(false);
+              else void changeWorkspace(() => switchWorkspace(session, id));
+            }}
+            onRename={rename}
+            onCopy={(id) =>
+              void changeWorkspace(async () =>
+                createWorkspace(duplicateWorkspace(await recordsFor(id)), session),
+              )
+            }
+            onExport={(id) =>
+              void runWorkspaceJob(async () => {
+                const records = await recordsFor(id);
+                await exportWorkspace(records, `${exportName(records.workspace.name)}.gllm`);
+              })
+            }
+            onDelete={removeWorkspace}
+            onRestore={(id) => void changeWorkspace(() => restoreWorkspaceBackup(session, id))}
+            onError={showToast}
+          />
+        )}
         <main className="main-panel">
           {page === 'canvas' ? (
             <CanvasView
@@ -805,8 +1090,11 @@ export function App({
                 });
               }}
               openWorkspaceDisabled={readOnly || generating || busy}
-              onOpenWorkspace={() => restoreFile.current?.click()}
+              onOpenWorkspace={openWorkspaceFile}
               locate={locate}
+              find={findRequest}
+              closeFind={() => setFindRequest(undefined)}
+              searchTarget={searchTarget}
             />
           ) : (
             <div className="archive-page">
@@ -943,18 +1231,20 @@ export function App({
         />
       )}
       {dialog === 'help' && <HelpDialog close={() => setDialog(null)} />}
-      {dialog === 'files' && (
-        <FileDialog
+      {dialog === 'export' && (
+        <ExportDialog
           close={() => setDialog(null)}
-          onSave={() => {
-            save();
-            setDialog(null);
-          }}
-          onOpen={() => {
-            setDialog(null);
-            restoreFile.current?.click();
-          }}
+          hasSelection={selectedNodes.length > 0}
+          onExport={runExport}
+        />
+      )}
+      {searchScope && (
+        <SearchDialog
+          document={graph}
+          initialScope={searchScope}
           readOnly={readOnly}
+          close={() => setSearchScope(undefined)}
+          onLocate={locateSearchHit}
         />
       )}
       {pendingImport && (
@@ -970,7 +1260,7 @@ export function App({
               <button
                 className="danger-button"
                 onClick={() => {
-                  pendingDelete();
+                  pendingDelete.execute();
                   setPendingDelete(undefined);
                 }}
               >
@@ -979,7 +1269,8 @@ export function App({
             </>
           }
         >
-          <p>此操作将断开下游引用，可改用归档以保留上下文。</p>
+          {pendingDelete.downstream && <p>此操作将断开下游引用，可改用归档以保留上下文。</p>}
+          {pendingDelete.title && <p>{pendingDelete.title}</p>}
         </Dialog>
       )}
       {contextId && (

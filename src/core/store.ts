@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { setDock, updateDockBindings, dockSides } from './docking';
 import { resolveFocusScope } from './shortcuts';
+import { deleteTab, openTab } from './tabs';
 import { changedFields, entityPatches, History, type HistoryCommand } from './history';
 import {
   defaultCanvasView,
@@ -210,11 +211,22 @@ export class WorkspaceStore {
     this.emit();
   }
 
+  setReadOnly(readOnly: boolean) {
+    if (this.state.interaction.readOnly === readOnly) return;
+    this.state = { ...this.state, interaction: { ...this.state.interaction, readOnly } };
+    this.emit();
+  }
+
   updateWorkspace(update: (document: GraphDocument) => GraphDocument) {
     const { document, interaction } = this.state;
     if (interaction.readOnly) return;
     const next = update(document);
     if (next === document) return;
+    this.saveWorkspace(next);
+  }
+
+  private saveWorkspace(next: GraphDocument, removed: StoreWrite[] = []) {
+    const { document, interaction } = this.state;
     const workspace = { ...next.workspace, updatedAt: new Date().toISOString() };
     const writes: StoreWrite[] = [{ table: 'workspaces', id: workspace.id, value: workspace }];
     for (const [id, canvas] of Object.entries(next.canvasesById)) {
@@ -223,7 +235,36 @@ export class WorkspaceStore {
     this.state = { ...this.state, document: { ...next, workspace } };
     if (workspace.activeCanvasId !== document.workspace.activeCanvasId)
       this.state.interaction = { ...idleInteraction(false), cutState: interaction.cutState };
-    this.emit(writes);
+    this.state.interaction = reconcileInteractionState(this.state.interaction, this.state.document);
+    this.emit([...writes, ...removed], removed.length > 0);
+  }
+
+  deleteCanvas(id: string) {
+    if (this.state.interaction.readOnly) return;
+    const canvas = this.getCanvas(id);
+    if (!canvas) return;
+    const { document, draftsByNodeId, viewStateByCanvasId } = this.state;
+    const next = deleteTab(document, id);
+    const nodesById = { ...next.nodesById };
+    const inkById = { ...next.inkById };
+    const drafts = { ...draftsByNodeId };
+    const views = { ...viewStateByCanvasId };
+    const removed: StoreWrite[] = [{ table: 'canvases', id }, { table: 'view_state', id }];
+    for (const node of canvas.nodes) {
+      this.abortRun(node.id, false);
+      delete nodesById[node.id];
+      delete drafts[node.id];
+      removed.push({ table: 'nodes', id: node.id }, { table: 'drafts', id: node.id });
+    }
+    for (const stroke of canvas.ink) {
+      delete inkById[stroke.id];
+      removed.push({ table: 'ink', id: stroke.id });
+    }
+    delete views[id];
+    this.history.clear(id);
+    this.canvasRows.delete(id);
+    this.state = { ...this.state, draftsByNodeId: drafts, viewStateByCanvasId: views };
+    this.saveWorkspace({ ...next, nodesById, inkById }, removed);
   }
 
   browseCanvas(id: string) {
@@ -231,7 +272,7 @@ export class WorkspaceStore {
     if (!document.canvasesById[id]) return;
     this.state = {
       ...this.state,
-      document: { ...document, workspace: { ...document.workspace, activeCanvasId: id } },
+      document: openTab(document, id),
       interaction: idleInteraction(interaction.readOnly),
     };
     this.emit();
@@ -377,8 +418,8 @@ export class WorkspaceStore {
     const { document, draftsByNodeId } = this.state;
     const nodesById = ops.some((op) => op.table === 'nodes') ? { ...document.nodesById } : document.nodesById;
     const inkById = ops.some((op) => op.table === 'ink') ? { ...document.inkById } : document.inkById;
-    if (workspace !== document.workspace)
-      writes.push({ table: 'workspaces', id: workspace.id, value: workspace });
+    workspace = { ...workspace, updatedAt: new Date().toISOString() };
+    writes.push({ table: 'workspaces', id: workspace.id, value: workspace });
     for (const op of ops) {
       const { id } = op;
       if (op.table === 'nodes') {
@@ -516,9 +557,11 @@ export class WorkspaceStore {
       streamingAnswer: '',
       abortController: new AbortController(),
     };
-    const nextWorkspace = retry
-      ? workspace
-      : { ...workspace, nextSeq: workspace.nextSeq + 1, updatedAt: turn.createdAt };
+    const nextWorkspace = {
+      ...workspace,
+      nextSeq: retry ? workspace.nextSeq : workspace.nextSeq + 1,
+      updatedAt: new Date().toISOString(),
+    };
     const value = {
       ...node,
       title: !node.turns.length && node.title === '新建对话' ? question.slice(0, 40) : node.title,
@@ -530,8 +573,7 @@ export class WorkspaceStore {
       delete draftsByNodeId[nodeId];
       writes.push({ table: 'drafts', id: nodeId });
     }
-    if (nextWorkspace !== workspace)
-      writes.push({ table: 'workspaces', id: workspace.id, value: nextWorkspace });
+    writes.push({ table: 'workspaces', id: workspace.id, value: nextWorkspace });
     if (!node.turns.length) this.history.protectFirstTurn(canvasId, nodeId);
     this.canvasRows.clear();
     this.state = {

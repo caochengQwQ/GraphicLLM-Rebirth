@@ -66,7 +66,10 @@ test('deletes nodes with shortcut and menu, undo restores them, and exports cont
   await expect(page.locator('.reference-chip')).toHaveCount(0);
   await page.getByRole('button', { name: '导出', exact: true }).click();
   const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: /工程文件 \(.gllm\)/ }).click();
+  await page
+    .getByRole('dialog', { name: '导出', exact: true })
+    .getByRole('button', { name: '导出', exact: true })
+    .click();
   const path = (await (await download).path())!;
   const manifest = strFromU8(unzipSync(await readFile(path))['workspace.json']);
   expect(manifest).not.toContain(id);

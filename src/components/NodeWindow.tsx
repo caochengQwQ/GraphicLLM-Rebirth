@@ -6,8 +6,8 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type PointerEvent,
+  type ReactNode,
 } from 'react';
 import {
   Archive,
@@ -35,17 +35,13 @@ import type {
   Turn,
 } from '../core/types';
 import { MODEL_REQUIRED, NODE_SIZES, lastAnswered, wholeSource } from '../core/types';
-import { store, useNode, useNodeDraft, useNodeRun, useNodeView, useWorkspaceSelector } from '../core/store';
+import { store, useNode, useNodeDraft, useNodeRun, useNodeView } from '../core/store';
 import { canCollapse } from '../core/graph';
 import { PdfView } from './PdfView';
 import { FloatingMenu } from './FloatingMenu';
-import {
-  referenceBackground,
-  referenceColor,
-  referenceColorSlot,
-  type ReferenceHighlight,
-} from '../core/references';
+import type { ReferenceHighlight } from '../core/references';
 import { NodeMaterial } from './canvas/NodeMaterial';
+import { ReferenceChip } from './canvas/ReferenceChip';
 import { useReadingPosition } from '../services/readingPosition';
 import { AssetImage } from './AssetImage';
 import { imageFromFile } from '../services/capture';
@@ -83,6 +79,7 @@ interface NodeWindowProps extends Rect {
   readOnly: boolean;
   configured: boolean;
   actions: NodeActions;
+  search?: ReactNode;
 }
 
 const noHighlights: ReferenceHighlight[] = [];
@@ -167,57 +164,6 @@ const TurnView = memo(function TurnView({
     </section>
   );
 });
-
-function ReferenceChip({
-  reference,
-  index,
-  actions,
-  removable,
-  onRemove,
-}: {
-  reference: GraphNode['references'][number];
-  index: number;
-  actions: NodeActions;
-  removable: boolean;
-  onRemove: () => void;
-}) {
-  const sourceTitle = useWorkspaceSelector(({ document }) => document.nodesById[reference.sourceId]?.title);
-  const archived = useWorkspaceSelector(
-    ({ document }) => !!document.nodesById[reference.sourceId]?.archivedAt,
-  );
-  const { selection } = reference;
-  const slot = referenceColorSlot(index);
-  return (
-    <div
-      className="reference-chip"
-      style={
-        {
-          '--reference-color': referenceColor(slot),
-          '--reference-background': referenceBackground(slot),
-        } as CSSProperties
-      }
-    >
-      <button
-        title={selection.quote || sourceTitle}
-        onClick={() =>
-          archived ? actions.onArchivedSource(reference.sourceId) : actions.onLocate(reference)
-        }
-      >
-        <span className="ref-dot" />
-        <span>
-          {sourceTitle}
-          {selection.pageIndex !== undefined ? ` · p.${selection.pageIndex + 1}` : ''}
-          {selection.quote && <small>{selection.quote}</small>}
-        </span>
-      </button>
-      {removable && (
-        <button aria-label="Remove reference" className="remove-ref" onClick={onRemove}>
-          ×
-        </button>
-      )}
-    </div>
-  );
-}
 
 export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
   const { nodeId, canvasId, selected, focus, selection, readOnly, configured, dock, opacity, actions } =
@@ -441,12 +387,16 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
           {node.frozenInputs
             ?.filter((block) => block.selection)
             .map((block) => (
-              <div key={block.id} className="reference-chip">
-                <span>{block.sourceTitle}</span>
+              <div key={block.id} className="reference-chip" data-citation-id={block.id}>
+                <span>
+                  {block.sourceTitle}
+                  {block.selection?.quote && <small>{block.selection.quote}</small>}
+                </span>
               </div>
             ))}
         </div>
       ) : null}
+      {props.search}
       {node.assetId ? (
         <PdfView
           node={node}

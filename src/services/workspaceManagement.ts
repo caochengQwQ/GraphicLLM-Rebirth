@@ -1,0 +1,43 @@
+import { emptyWorkspace, type WorkspaceMeta, type WorkspaceRecords } from '../core/types';
+import type { StoreWrite } from '../core/store';
+import { resetStreaming } from './migrations';
+
+export type WorkspaceBackup = {
+  id: string;
+  createdAt: string;
+  records: Omit<WorkspaceRecords, 'drafts'>;
+};
+
+export function recordWrites(records: WorkspaceRecords): StoreWrite[] {
+  return [
+    { table: 'workspaces', id: records.workspace.id, value: records.workspace },
+    ...records.canvases.map((value): StoreWrite => ({ table: 'canvases', id: value.id, value })),
+    ...records.nodes.map((value): StoreWrite => ({ table: 'nodes', id: value.id, value })),
+    ...records.ink.map((value): StoreWrite => ({ table: 'ink', id: value.id, value })),
+    ...records.drafts.map((value): StoreWrite => ({ table: 'drafts', id: value.nodeId, value })),
+    ...records.viewStates.map((value): StoreWrite => ({ table: 'view_state', id: value.canvasId, value })),
+  ];
+}
+
+export function planWorkspaceDeletion(records: WorkspaceRecords, all: WorkspaceMeta[]) {
+  const others = all.filter(({ id }) => id !== records.workspace.id);
+  const replacement = others.length ? undefined : emptyWorkspace();
+  const writes: StoreWrite[] = [
+    ...recordWrites(records).map(({ table, id }) => ({ table, id })),
+    ...(replacement ? recordWrites(replacement) : []),
+  ];
+  return {
+    writes,
+    nextId: replacement?.workspace.id ?? others.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0].id,
+    replacement,
+  };
+}
+
+export function recordsFromBackup(backup: WorkspaceBackup): WorkspaceRecords {
+  return {
+    ...backup.records,
+    workspace: { ...backup.records.workspace, updatedAt: new Date().toISOString() },
+    nodes: backup.records.nodes.map(resetStreaming),
+    drafts: [],
+  };
+}

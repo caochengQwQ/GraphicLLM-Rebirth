@@ -73,7 +73,9 @@ final class GraphicLLMViewController: CAPBridgeViewController, UIPencilInteracti
         return [("t", UIKeyModifierFlags.command, "新建画布", "newTab"),
          ("w", .command, "关闭画布", "closeTab"),
          ("t", [.command, .shift], "重新打开画布", "reopenTab"),
-         ("s", .command, "保存工作区", "save")].map { input, modifiers, title, command in
+         ("s", .command, "保存工作区", "save"),
+         ("f", .command, "搜索", "find"),
+         ("k", .command, "搜索", "search")].map { input, modifiers, title, command in
             let key = UIKeyCommand(title: title, action: #selector(handleShortcut(_:)), input: input, modifierFlags: modifiers, propertyList: command)
             key.wantsPriorityOverSystemBehavior = true
             return key

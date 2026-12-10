@@ -4,10 +4,12 @@ import { visibleEdges } from '../core/graph';
 import { referenceColor, referenceColorSlot, type ReferenceHighlight } from '../core/references';
 import { ScrollGesture } from '../core/scrollGesture';
 import { modalOpen } from '../core/shortcuts';
+import type { SearchTarget } from '../core/search';
 import { store, useWorkspaceSelector } from '../core/store';
 import type { Canvas, GraphNode, InputSource, Point } from '../core/types';
 import { InkLayer, type InkLayerHandle } from './InkLayer';
 import { NodeWindow, type NodeActions } from './NodeWindow';
+import { NodeSearch } from './NodeSearch';
 import { CanvasActions, GestureCorrection, ZoomControls } from './canvas/CanvasActions';
 import { CanvasMenu } from './canvas/CanvasMenu';
 import { CanvasStart } from './canvas/CanvasStart';
@@ -43,6 +45,9 @@ interface Props {
   openWorkspaceDisabled: boolean;
   onOpenWorkspace: () => void;
   locate?: InputSource & { nonce: number };
+  find?: { nodeId: string; nonce: number };
+  closeFind: () => void;
+  searchTarget?: SearchTarget;
 }
 
 const noHighlights: ReferenceHighlight[] = [];
@@ -60,6 +65,7 @@ export function CanvasView(props: Props) {
   const [palette, setPalette] = useState(false);
   const [fingerInk, setFingerInk] = useState(false);
   const [preview, setPreview] = useState<Map<string, Partial<GraphNode>>>();
+  const [centeredSearch, setCenteredSearch] = useState<number>();
   const canvas = useMemo(
     () =>
       preview
@@ -159,6 +165,14 @@ export function CanvasView(props: Props) {
   useEffect(() => {
     if (props.locate) view.locate(props.locate);
   }, [props.locate?.nonce]);
+  useEffect(() => {
+    const target = props.searchTarget;
+    if (!target) return;
+    const node = store.get().document.nodesById[target.nodeId];
+    if (node?.canvasId !== canvas.id) return;
+    view.centerNode(node, () => setCenteredSearch(target.nonce));
+    store.interact({ selectedNodeIds: [node.id], selectedInkIds: [], activeSelection: undefined });
+  }, [props.searchTarget?.nonce]);
 
   const edges = useMemo(() => visibleEdges(canvas), [canvas.nodes]);
   const highlights = useRef(new Map<string, ReferenceHighlight[]>());
@@ -228,7 +242,9 @@ export function CanvasView(props: Props) {
   );
 
   const v = canvas.view.viewport;
-  const shown = canvas.nodes.filter((node) => !node.archivedAt && !node.collapsed);
+  const shown = canvas.nodes.filter(
+    (node) => (!node.archivedAt && !node.collapsed) || (readOnly && node.id === props.searchTarget?.nodeId),
+  );
   const collapsed = canvas.nodes.filter((node) => node.collapsed && !node.archivedAt);
   const selected = new Set(selectedNodeIds);
   const annotatedQuestions = useMemo(() => {
@@ -242,6 +258,11 @@ export function CanvasView(props: Props) {
     const dock = dockSide(canvas.view, node.id);
     const rect = view.dock.rects.get(node.id) ?? view.display.get(node.id);
     if (!rect) return null;
+    const find = props.find?.nodeId === node.id ? props.find : undefined;
+    const target =
+      props.searchTarget?.nodeId === node.id && props.searchTarget.nonce === centeredSearch
+        ? props.searchTarget
+        : undefined;
     return (
       <NodeWindow
         key={node.id}
@@ -260,6 +281,19 @@ export function CanvasView(props: Props) {
         readOnly={readOnly}
         configured={props.configured}
         actions={actions}
+        search={
+          (find || target) && (
+            <NodeSearch
+              key={find ? 'find' : target?.nonce}
+              assetId={node.assetId}
+              readOnly={readOnly}
+              target={find ? undefined : target}
+              close={find ? props.closeFind : undefined}
+              focusNonce={find?.nonce}
+              onError={props.onToast}
+            />
+          )
+        }
       />
     );
   };
@@ -346,7 +380,7 @@ export function CanvasView(props: Props) {
       />
       <GestureCorrection view={view} correction={ink.correction} />
       <CanvasMenu view={view} anchor={menuAnchor} clipboard={clipboard} {...props} />
-      {!canvas.nodes.some((node) => !node.archivedAt) && !canvas.ink.length && (
+      {!shown.length && !collapsed.length && !canvas.ink.length && (
         <CanvasStart view={view} readOnly={readOnly} onError={props.onToast} {...props} />
       )}
       {!readOnly && collapsed.length > 0 && (

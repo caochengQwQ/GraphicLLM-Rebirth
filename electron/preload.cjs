@@ -26,6 +26,10 @@ contextBridge.exposeInMainWorld('graphicllmDesktop', {
   setSecret: (id, value) => ipcRenderer.invoke('secret:set', id, value),
   deleteSecret: (id) => ipcRenderer.invoke('secret:delete', id),
   edit: (command) => ipcRenderer.send('workspace:edit', command),
+  openWorkspaceFile: () => ipcRenderer.invoke('workspace:open-file'),
+  bindWorkspaceFile: (id, token) => ipcRenderer.invoke('workspace:bind-file', id, token),
+  saveWorkspaceFile: (id, data) => ipcRenderer.invoke('workspace:save-file', id, data),
+  printPdf: (name) => ipcRenderer.invoke('workspace:print-pdf', name),
   onShortcut: (callback) => {
     const listener = (_event, command) => callback(command);
     ipcRenderer.on('workspace:shortcut', listener);

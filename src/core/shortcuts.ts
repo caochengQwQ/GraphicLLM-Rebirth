@@ -1,6 +1,6 @@
 import type { FocusScope } from './types';
 
-export type AppShortcut = 'newTab' | 'closeTab' | 'reopenTab' | 'undo' | 'redo' | 'save';
+export type AppShortcut = 'newTab' | 'closeTab' | 'reopenTab' | 'undo' | 'redo' | 'save' | 'find' | 'search';
 export function shortcutFor(
   event: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'isComposing'>,
 ): AppShortcut | undefined {
@@ -16,6 +16,10 @@ export function shortcutFor(
       return event.shiftKey ? undefined : 'redo';
     case 's':
       return event.shiftKey ? undefined : 'save';
+    case 'f':
+      return event.shiftKey ? undefined : 'find';
+    case 'k':
+      return event.shiftKey ? undefined : 'search';
   }
 }
 

@@ -86,3 +86,15 @@ export function reopenTab(doc: GraphDocument): GraphDocument {
     },
   };
 }
+
+export function deleteTab(doc: GraphDocument, id: string): GraphDocument {
+  if (!doc.canvasesById[id]) return doc;
+  const { workspace, canvasesById } = closeTab(doc, id);
+  const canvases = { ...canvasesById };
+  delete canvases[id];
+  return {
+    ...doc,
+    canvasesById: canvases,
+    workspace: { ...workspace, closedTabs: workspace.closedTabs.filter((tab) => tab.canvasId !== id) },
+  };
+}

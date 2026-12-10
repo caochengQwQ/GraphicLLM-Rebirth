@@ -76,6 +76,10 @@ export class History {
     );
   }
 
+  clear(canvasId: string) {
+    this.stacks.delete(canvasId);
+  }
+
   prune(canvasId: string, affected: (op: PatchOp) => boolean) {
     const stack = this.stacks.get(canvasId);
     if (!stack) return;

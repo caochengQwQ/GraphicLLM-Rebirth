@@ -27,6 +27,7 @@ export function useDockingView(
   const [toolbarHeight, setToolbarHeight] = useState(40);
   const [revision, setRevision] = useState(0);
   const frame = useRef(0);
+  const centerFrame = useRef(0);
   const reveal = useRef<InputSource | undefined>(undefined);
   const dock = useMemo(
     () => dockLayout(canvas, size.width, size.height),
@@ -62,6 +63,7 @@ export function useDockingView(
       observer.disconnect();
       toolbarObserver.disconnect();
       cancelAnimationFrame(frame.current);
+      cancelAnimationFrame(centerFrame.current);
     };
   }, [root, toolbar]);
 
@@ -151,6 +153,48 @@ export function useDockingView(
       scroll.scrollLeft += (rect.x - body.x) / zoom - 20;
   };
 
+  const centerNode = (node: Canvas['nodes'][number], afterCenter?: () => void) => {
+    cancelAnimationFrame(centerFrame.current);
+    const start = view().viewport;
+    if (dockSide(view(), node.id)) {
+      afterCenter?.();
+      return;
+    }
+    const rect = display.get(node.id) ?? node;
+    const zoom = Math.min(1, start.zoom);
+    const width = root.current?.clientWidth ?? size.width;
+    const height = root.current?.clientHeight ?? size.height;
+    const { insets } = dockLayout(canvas, width, height);
+    const target = {
+      zoom,
+      x: (width + insets.left - insets.right) / 2 - (rect.x + rect.width / 2) * zoom,
+      y: height / 2 - (rect.y + rect.height / 2) * zoom,
+    };
+    if (!afterCenter || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      updateViewport(target);
+      afterCenter?.();
+      return;
+    }
+    const sourceStore = store;
+    const started = performance.now();
+    let previous = start;
+    const tick = (now: number) => {
+      if (store !== sourceStore || store.get().document.workspace.activeCanvasId !== canvas.id) return;
+      if (view().viewport !== previous) {
+        afterCenter();
+        return;
+      }
+      const progress = Math.min(1, (now - started) / 220);
+      const amount = 1 - (1 - progress) ** 3;
+      const interpolate = (key: keyof Viewport) => start[key] + (target[key] - start[key]) * amount;
+      previous = { x: interpolate('x'), y: interpolate('y'), zoom: interpolate('zoom') };
+      updateViewport(previous);
+      if (progress < 1) centerFrame.current = requestAnimationFrame(tick);
+      else afterCenter();
+    };
+    centerFrame.current = requestAnimationFrame(tick);
+  };
+
   const locate = (source: InputSource) => {
     const node = store.get().document.nodesById[source.sourceId];
     if (node?.canvasId !== canvas.id) return;
@@ -158,15 +202,7 @@ export function useDockingView(
       if (store.get().interaction.readOnly) return;
       store.node(canvas.id, node.id, { archivedAt: undefined, collapsed: false });
     }
-    const rect = display.get(node.id) ?? node;
-    if (!dockSide(view(), node.id)) {
-      const zoom = Math.min(1, view().viewport.zoom);
-      updateViewport({
-        zoom,
-        x: centerX - (rect.x + rect.width / 2) * zoom,
-        y: size.height / 2 - (rect.y + rect.height / 2) * zoom,
-      });
-    }
+    centerNode(node);
     reveal.current = source;
     store.interact({ activeSelection: source, selectedNodeIds: [node.id] });
     requestAnimationFrame(() => scrollToSelection(source));
@@ -247,6 +283,7 @@ export function useDockingView(
     zoomAt,
     fit,
     locate,
+    centerNode,
     geometryChanged,
     revealEditor,
   };

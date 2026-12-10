@@ -1,7 +1,8 @@
-const { app, BrowserWindow, ipcMain, net, protocol, shell, Menu, safeStorage } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, net, protocol, shell, Menu, safeStorage } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const { randomUUID } = require('node:crypto');
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -12,6 +13,9 @@ protocol.registerSchemesAsPrivileged([
 const isDevelopment = process.env.GRAPHICLLM_DEV === '1';
 const requests = new Map();
 let mainWindow;
+let openedWorkspaceFile;
+const workspacePaths = new Map();
+const workspaceFileLimit = 250 * 1024 * 1024;
 
 function allowedSender(event) {
   const url = event.senderFrame?.url;
@@ -128,6 +132,82 @@ ipcMain.on('workspace:edit', (event, command) => {
   if (allowedSender(event) && ['undo', 'redo'].includes(command)) event.sender[command]();
 });
 
+async function writeFileAtomically(filename, data) {
+  const temporary = path.join(path.dirname(filename), `.graphicllm-${randomUUID()}.tmp`);
+  try {
+    await fs.promises.writeFile(temporary, data, { flag: 'wx', mode: 0o600 });
+    await fs.promises.rename(temporary, filename);
+  } finally {
+    await fs.promises.rm(temporary, { force: true });
+  }
+}
+
+ipcMain.handle('workspace:open-file', async (event) => {
+  if (!allowedSender(event)) throw new Error('Invalid workspace file request.');
+  openedWorkspaceFile = undefined;
+  const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+    title: '打开 .gllm',
+    filters: [{ name: 'GraphicLLM', extensions: ['gllm'] }],
+    properties: ['openFile'],
+  });
+  if (canceled) return;
+  const [filename] = filePaths;
+  if (path.extname(filename).toLowerCase() !== '.gllm') throw new Error('Invalid workspace file.');
+  const file = await fs.promises.open(filename, 'r');
+  try {
+    const stat = await file.stat();
+    if (!stat.isFile()) throw new Error('Invalid workspace file.');
+    if (stat.size > workspaceFileLimit) throw new Error('工作区文件不能超过 250 MB。');
+    const data = Buffer.alloc(stat.size + 1);
+    let length = 0;
+    while (length < data.length) {
+      const { bytesRead } = await file.read(data, length, data.length - length, length);
+      if (!bytesRead) break;
+      length += bytesRead;
+    }
+    if (length !== stat.size) throw new Error('The workspace file changed while it was being opened.');
+    const token = randomUUID();
+    openedWorkspaceFile = { filename, token };
+    return { token, name: path.basename(filename), bytes: new Uint8Array(data.subarray(0, length)) };
+  } finally {
+    await file.close();
+  }
+});
+
+ipcMain.handle('workspace:bind-file', (event, id, token) => {
+  if (!allowedSender(event) || typeof id !== 'string') throw new Error('Invalid workspace file request.');
+  if (token === undefined) {
+    workspacePaths.delete(id);
+    return;
+  }
+  if (typeof token !== 'string' || token !== openedWorkspaceFile?.token)
+    throw new Error('Invalid workspace file binding.');
+  workspacePaths.set(id, openedWorkspaceFile.filename);
+  openedWorkspaceFile = undefined;
+});
+
+ipcMain.handle('workspace:save-file', async (event, id, data) => {
+  if (!allowedSender(event) || typeof id !== 'string' || !(data instanceof ArrayBuffer))
+    throw new Error('Invalid workspace file request.');
+  const filename = workspacePaths.get(id);
+  if (!filename) return false;
+  if (data.byteLength > workspaceFileLimit) throw new Error('工作区文件不能超过 250 MB。');
+  await writeFileAtomically(filename, Buffer.from(data));
+  return true;
+});
+
+ipcMain.handle('workspace:print-pdf', async (event, name) => {
+  if (!allowedSender(event) || typeof name !== 'string') throw new Error('Invalid PDF export request.');
+  const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+    title: '打印 / 导出 PDF',
+    defaultPath: `${name.replace(/[\\/:*?"<>|]/g, '_')}.pdf`,
+    filters: [{ name: 'PDF', extensions: ['pdf'] }],
+  });
+  if (canceled || !filePath) return;
+  const pdf = await event.sender.printToPDF({ printBackground: true, preferCSSPageSize: true });
+  await writeFileAtomically(filePath, pdf);
+});
+
 const primaryInstance = app.requestSingleInstanceLock();
 if (!primaryInstance) app.quit();
 else
@@ -187,22 +267,10 @@ if (primaryInstance)
         )
           return;
         const key = input.key.toLowerCase();
-        const action =
-          key === 't'
-            ? input.shift
-              ? 'reopenTab'
-              : 'newTab'
-            : key === 'w' && !input.shift
-              ? 'closeTab'
-              : key === 'z'
-                ? input.shift
-                  ? 'redo'
-                  : 'undo'
-                : key === 'y' && !input.shift
-                  ? 'redo'
-                  : key === 's' && !input.shift
-                    ? 'save'
-                    : undefined;
+        const shortcuts = input.shift
+          ? { t: 'reopenTab', z: 'redo' }
+          : { t: 'newTab', w: 'closeTab', z: 'undo', y: 'redo', s: 'save', f: 'find', k: 'search' };
+        const action = Object.hasOwn(shortcuts, key) ? shortcuts[key] : undefined;
         if (action) {
           event.preventDefault();
           if (!input.isAutoRepeat) dispatch(action);
@@ -257,6 +325,8 @@ if (primaryInstance)
       );
       mainWindow.on('closed', () => {
         requests.forEach((controller) => controller.abort());
+        openedWorkspaceFile = undefined;
+        workspacePaths.clear();
         mainWindow = undefined;
       });
       void mainWindow.loadURL(isDevelopment ? 'http://127.0.0.1:5173/' : 'graphicllm://app/');

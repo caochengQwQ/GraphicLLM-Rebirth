@@ -30,7 +30,9 @@ export async function loadReadingWorkspace(page: Page, records: WorkspaceRecords
   await page.reload();
   await expect(page.getByTestId('canvas')).toBeVisible();
   await expect(page.locator('[data-node-id]')).toHaveCount(
-    records.nodes.filter((node) => !node.archivedAt && !node.collapsed).length,
+    records.nodes.filter(
+      (node) => node.canvasId === records.workspace.activeCanvasId && !node.archivedAt && !node.collapsed,
+    ).length,
   );
 }
 

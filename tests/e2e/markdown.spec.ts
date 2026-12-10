@@ -49,7 +49,10 @@ test('imports Markdown, renders offline, follows a local heading, and survives p
 
   await page.getByRole('button', { name: '导出', exact: true }).click();
   const saving = page.waitForEvent('download');
-  await page.getByRole('button', { name: /工程文件 \(.gllm\)/ }).click();
+  await page
+    .getByRole('dialog', { name: '导出', exact: true })
+    .getByRole('button', { name: '导出', exact: true })
+    .click();
   const bundle = (await (await saving).path())!;
   const manifest = JSON.parse(strFromU8(unzipSync(await readFile(bundle))['workspace.json']));
   const saved = manifest.nodes.find(

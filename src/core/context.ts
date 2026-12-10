@@ -24,7 +24,8 @@ type Materials = {
 };
 
 const compareId = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-const compareBlock = (a: ContextBlock, b: ContextBlock) => a.seq - b.seq || compareId(a.id, b.id);
+type OrderedBlock = { id: string; seq: number; parentIds: readonly string[] };
+const compareBlock = (a: OrderedBlock, b: OrderedBlock) => a.seq - b.seq || compareId(a.id, b.id);
 
 const attachedImage = (block: FrozenContextBlock) => block.kind === 'image' && block.parentIds.length > 0;
 
@@ -34,9 +35,9 @@ function roots(blocks: FrozenContextBlock[]): string[] {
   return material.filter((block) => !parents.has(block.id)).map((block) => block.id);
 }
 
-export function orderedBlocks(blocks: ReadonlyMap<string, ContextBlock>): ContextBlock[] {
+export function orderedBlocks<T extends OrderedBlock>(blocks: ReadonlyMap<string, T>): T[] {
   const pending = new Map<string, number>();
-  const children = new Map<string, ContextBlock[]>();
+  const children = new Map<string, T[]>();
   for (const block of blocks.values()) {
     pending.set(block.id, block.parentIds.length);
     for (const parent of block.parentIds) {
@@ -47,7 +48,7 @@ export function orderedBlocks(blocks: ReadonlyMap<string, ContextBlock>): Contex
     }
   }
   const ready = [...blocks.values()].filter((block) => !block.parentIds.length).sort(compareBlock);
-  const ordered: ContextBlock[] = [];
+  const ordered: T[] = [];
   while (ready.length) {
     const first = ready.shift();
     if (!first) break;

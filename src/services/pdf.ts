@@ -13,7 +13,7 @@ import {
   type Rect,
 } from '../core/types';
 import { assetBlob, encodeModelImage } from './assets';
-import { getAsset, getManifest, putPdfIndex } from './persistence';
+import { getAsset, getDocumentPages, getManifest, putPdfIndex } from './persistence';
 
 let enginePromise: Promise<PdfEngine<Blob>> | undefined;
 export function pdfEngine(): Promise<PdfEngine<Blob>> {
@@ -103,6 +103,23 @@ export function describePdf(
 }
 
 const indexing = new Map<string, Promise<DocumentManifest>>();
+async function extractPdfPages(engine: PdfEngine<Blob>, doc: PdfDocumentObject, hash: string) {
+  const pages: DocumentPage[] = [];
+  for (const { index: pageIndex } of doc.pages) {
+    const text = await engine.extractText(doc, [pageIndex]).toPromise();
+    pages.push({ hash, pageIndex, text: text.replace(/\r\n?/g, '\n').trim() });
+  }
+  return pages;
+}
+
+export async function readPdfPages(hash: string, readOnly: boolean) {
+  const pages = await getDocumentPages(hash);
+  if (pages.length) return pages;
+  if (readOnly) return withPdf(hash, (engine, doc) => extractPdfPages(engine, doc, hash));
+  await ensurePdfManifest(hash);
+  return getDocumentPages(hash);
+}
+
 export function ensurePdfManifest(
   hash: string,
   source?: PdfDocumentObject | Blob,
@@ -111,11 +128,7 @@ export function ensurePdfManifest(
   if (pending) return pending;
   const extract = async (engine: PdfEngine<Blob>, doc: PdfDocumentObject) => {
     const { bookmarks } = await engine.getBookmarks(doc).toPromise();
-    const pages: DocumentPage[] = [];
-    for (const { index: pageIndex } of doc.pages) {
-      const text = await engine.extractText(doc, [pageIndex]).toPromise();
-      pages.push({ hash, pageIndex, text: text.replace(/\r\n?/g, '\n').trim() });
-    }
+    const pages = await extractPdfPages(engine, doc, hash);
     const manifest = describePdf(hash, doc.pageCount, pages, pdfOutline(bookmarks, doc.pageCount));
     await putPdfIndex(manifest, pages);
     return manifest;

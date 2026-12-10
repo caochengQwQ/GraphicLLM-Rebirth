@@ -45,8 +45,8 @@ export async function encodeWorkspace(records: WorkspaceRecords): Promise<Blob> 
   return new Blob([zipSync(files, { level: 6 }) as BlobPart], { type: 'application/x-graphicllm' });
 }
 
-export async function exportWorkspace(records: WorkspaceRecords) {
-  await download(await encodeWorkspace(records), 'GraphicLLM.gllm');
+export async function exportWorkspace(records: WorkspaceRecords, filename = 'GraphicLLM.gllm') {
+  await download(await encodeWorkspace(records), filename);
 }
 
 export async function readWorkspaceFile(file: File): Promise<WorkspaceData> {
@@ -127,6 +127,17 @@ export async function readWorkspaceFile(file: File): Promise<WorkspaceData> {
 }
 
 export type ImportMode = 'open' | 'merge' | 'replace';
+
+export function duplicateWorkspace(source: WorkspaceRecords): WorkspaceRecords {
+  const { assets: _assets, ...copy } = prepareImport(
+    { ...structuredClone(source), assets: [] },
+    source,
+    'open',
+  );
+  copy.workspace.name = `${source.workspace.name}（复制副本）`;
+  copy.nodes = copy.nodes.map(resetStreaming);
+  return copy;
+}
 
 export function prepareImport(
   data: WorkspaceData,
