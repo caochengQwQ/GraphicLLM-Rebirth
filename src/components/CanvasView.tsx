@@ -26,23 +26,50 @@ import {
   Trash2,
   Palette,
 } from 'lucide-react';
-import type { ArrowState, Canvas, GraphNode, InkPoint, InkStroke, InputSource, Point } from '../core/types';
-import { uid, wholeSource } from '../core/types';
-import { autoLayout, createQuestion, resolveArrow, visibleEdges } from '../core/graph';
-import { applyReadingScroll, dockLayout, scrollBindings, type ReadingPosition } from '../core/docking';
+import type {
+  ArrowState,
+  Canvas,
+  GraphNode,
+  InkPoint,
+  InkStroke,
+  InputSource,
+  Point,
+  Viewport,
+} from '../core/types';
+import {
+  defaultNodeView,
+  lastAnswered,
+  NODE_MIN_SIZE,
+  NODE_SIZES,
+  nodeText,
+  uid,
+  wholeSource,
+} from '../core/types';
+import { autoLayout, createQuestion, resolveArrow, sourceProblem, visibleEdges } from '../core/graph';
+import {
+  applyReadingScroll,
+  canonicalY,
+  displayOffset,
+  displayRect,
+  dockLayout,
+  dockSide,
+  dockSides,
+  scrollBindings,
+  type ReadingPosition,
+} from '../core/docking';
 import { referenceColor, REFERENCE_COLORS, type ReferenceHighlight } from '../core/references';
 import type { SelectionShape, SelectionTargets } from '../core/selection';
-import { isEditing, modalOpen } from '../core/shortcuts';
+import { resolveFocusScope, modalOpen } from '../core/shortcuts';
 import {
   clipboardState,
   copyNodes,
   NODE_CLIPBOARD_TYPE,
   parseNodeClipboard,
   pasteNodes,
-  useCutClipboard,
+  pasteOffset,
   type NodeClipboard,
 } from '../services/nodeClipboard';
-import { getAsset } from '../services/persistence';
+import { getAsset, referencedAssets } from '../services/persistence';
 import { readingPosition } from '../services/readingPosition';
 import { referenceQuestionPlacement } from '../core/placement';
 import { ScrollGesture } from '../core/scrollGesture';
@@ -56,9 +83,10 @@ import {
   pathD,
   recognizeGesture,
 } from '../core/geometry';
-import { store } from '../core/store';
+import { executeHistoryCommand, store, useWorkspace } from '../core/store';
 import {
   findSurface,
+  persistSelectionSources,
   regionSource,
   selectedTextSource,
   selectionRect,
@@ -72,7 +100,6 @@ import { SelectionOptions } from './SelectionOptions';
 import { inkGeometry, segments, hitInk, selectInk, inkBounds, drawInk, type InkGeometry } from '../core/ink';
 
 type Tool = 'select' | 'hand' | 'pen' | 'eraser';
-const EMPTY_INK: InkStroke[] = [];
 type StrokePoint = InkPoint;
 type Action =
   | { kind: 'pan'; start: Point; last: Point }
@@ -86,10 +113,10 @@ type Action =
       scale: number;
       horizontal?: { element: HTMLElement; left: number };
     }
-  | { kind: 'move'; start: Point; nodes: GraphNode[] }
+  | { kind: 'move'; start: Point; viewport: Viewport; nodes: GraphNode[] }
   | { kind: 'resize'; start: Point; node: GraphNode }
-  | { kind: 'dockResize'; start: Point; node: GraphNode }
-  | { kind: 'route'; targetId: string; referenceId: string }
+  | { kind: 'dockResize'; start: Point; side: 'left' | 'right'; width: number }
+  | { kind: 'route'; start: Point; targetId: string; referenceId: string }
   | { kind: 'text'; surface: HTMLElement; start: Point; last: Point; pointerId: number }
   | {
       kind: 'selection';
@@ -131,20 +158,45 @@ interface Props {
   onDelete: (ids: string[], inkIds?: string[]) => void;
   onCollapse: (ids: string[]) => void;
   onContext: (id: string) => void;
-  onSend: (id: string) => void;
+  onSend: (id: string, retry?: string) => void;
+  configured: boolean;
   onCancel: (id: string) => void;
   onToast: (message: string) => void;
   onAdd: (at?: Point) => void;
   onNewQuestion: (at: Point) => void;
-  onNewChat: (at: Point) => void;
+  onPasteContent: (text: string, at: Point) => void;
+  onPasteFiles: (files: File[], at: Point) => void;
+  onConfigure: () => void;
   onNewCanvas: () => void;
   onFiles: () => void;
   locate?: InputSource & { nonce: number };
-  generating: boolean;
 }
 
 export function CanvasView(props: Props) {
-  const { canvas, onToast } = props;
+  const { onToast } = props;
+  const { interaction, draftsByNodeId, runtime } = useWorkspace();
+  const {
+    readOnly,
+    cutState,
+    arrowState: arrowView,
+    activeSelection: selection,
+    contextMenu,
+    selectedNodeIds: selected,
+    selectedInkIds: selectedInk,
+  } = interaction;
+  const [preview, setPreview] = useState<Map<string, Partial<GraphNode>>>();
+  const canvas = useMemo(
+    () =>
+      preview
+        ? {
+            ...props.canvas,
+            nodes: props.canvas.nodes.map((node) =>
+              preview.has(node.id) ? { ...node, ...preview.get(node.id) } : node,
+            ),
+          }
+        : props.canvas,
+    [props.canvas, preview],
+  );
   const root = useRef<HTMLDivElement>(null);
   const current = useRef(canvas);
   current.current = canvas;
@@ -154,9 +206,9 @@ export function CanvasView(props: Props) {
     canvasMenuAnchor = useRef<HTMLButtonElement>(null),
     paletteAnchor = useRef<HTMLButtonElement>(null);
   const [palette, setPalette] = useState(false);
-  const [inkColor, setInkColor] = useState('#367c77'),
+  const [inkColor, setInkColor] = useState('#1C1F22'),
     [inkWidth, setInkWidth] = useState(3);
-  const [selectedInk, setSelectedInk] = useState<string[]>([]);
+
   const toolAction = useRef<(action: string) => void>(() => {});
   const lastTool = useRef<Tool>('pen');
   const lastPointerType = useRef('mouse');
@@ -167,12 +219,16 @@ export function CanvasView(props: Props) {
     longPress.current = undefined;
   };
   const [fingerInk, setFingerInk] = useState(false);
-  const arrow = useRef<ArrowState>({ kind: 'idle' });
+  const arrow = {
+    get current() {
+      return store.get().interaction.arrowState;
+    },
+  };
   const arrowPress = useRef<{ start: Point; moved: boolean } | undefined>(undefined);
   const deleteSelection = useRef<() => void>(() => {});
   const refreshTextSelection = useRef<() => void>(() => {});
   const releaseTextPointer = useRef<(event: PointerEvent) => void>(() => {});
-  const [arrowView, setArrowView] = useState<ArrowState>(arrow.current);
+
   const [tool, setTool] = useState<Tool>('select');
   const previousTool = useRef<Tool>(tool);
   useEffect(() => {
@@ -194,19 +250,23 @@ export function CanvasView(props: Props) {
   const textFallbackFrame = useRef(0);
   const [shapeMenu, setShapeMenu] = useState(false);
   const [recognize, setRecognize] = useState(false);
-  const [selected, setSelected] = useState<string[]>([]);
-  const [selection, setSelection] = useState<InputSource>();
+  const setSelected = (value: string[] | ((old: string[]) => string[])) =>
+    store.interact({
+      selectedNodeIds: typeof value === 'function' ? value(store.get().interaction.selectedNodeIds) : value,
+    });
+  const setSelectedInk = (value: string[]) => store.interact({ selectedInkIds: value });
+  const setSelection = (value?: InputSource) => store.interact({ activeSelection: value });
+
   const [drawing, setDrawing] = useState<Point[]>([]);
   const [size, setSize] = useState({ width: 1200, height: 800 });
-  const [contextMenu, setContextMenu] = useState<{ screen: Point; world: Point }>();
-  const cutClipboard = useCutClipboard();
+  const setContextMenu = (value?: typeof contextMenu) => store.interact({ contextMenu: value });
   const clipboardHandlers = useRef<{
     copy: (e: ClipboardEvent, cut: boolean) => void;
     paste: (e: ClipboardEvent) => void;
   }>({ copy: () => {}, paste: () => {} });
   const pasteSequence = useRef({ id: '', count: 0 });
   const dock = dockLayout(canvas, size.width, size.height);
-  const bindings = useMemo(() => scrollBindings(canvas), [canvas.nodes]);
+  const bindings = useMemo(() => scrollBindings(canvas), [canvas.nodes, canvas.view.dock]);
   const edges = useMemo(() => visibleEdges(canvas), [canvas.nodes]);
   const highlightCache = useRef(new Map<string, ReferenceHighlight[]>());
   const highlights = useMemo(() => {
@@ -232,19 +292,10 @@ export function CanvasView(props: Props) {
     return result;
   }, [edges]);
   const displayNodes = useRef<GraphNode[]>([]);
-  displayNodes.current = canvas.nodes.map((n) => {
-    const rect = dock.rects.get(n.id),
-      v = canvas.viewport;
-    return rect
-      ? {
-          ...n,
-          x: (rect.x - v.x) / v.zoom,
-          y: (rect.y - v.y) / v.zoom,
-          width: rect.width / v.zoom,
-          height: rect.height / v.zoom,
-        }
-      : n;
-  });
+  displayNodes.current = canvas.nodes.map((node) => ({
+    ...node,
+    ...displayRect(node, canvas.view, bindings, dock.rects.get(node.id)),
+  }));
   const [geometryRevision, redraw] = useState(0);
   const space = useRef(false);
   const pinch = useRef<{ distance: number; zoom: number; center: Point; world: Point } | undefined>(
@@ -254,19 +305,16 @@ export function CanvasView(props: Props) {
   const wheelGesture = useRef(new ScrollGesture<HTMLElement | 'canvas'>());
   const pendingReveal = useRef<InputSource | undefined>(undefined);
   const pendingQuestionPlacement = useRef<{ id: string; until: number } | undefined>(undefined);
-  const setArrow = (value: ArrowState) => {
-    arrow.current = value;
-    setArrowView(value);
-  };
+  const setArrow = (value: ArrowState) => store.interact({ arrowState: value });
 
   const toWorld = (point: Point): Point => {
     const rect = root.current!.getBoundingClientRect(),
-      v = current.current.viewport;
+      v = current.current.view.viewport;
     return { x: (point.x - rect.x - v.x) / v.zoom, y: (point.y - rect.y - v.y) / v.zoom };
   };
   const toClient = (point: Point): Point => {
     const rect = root.current!.getBoundingClientRect(),
-      v = current.current.viewport;
+      v = current.current.view.viewport;
     return { x: point.x * v.zoom + v.x + rect.x, y: point.y * v.zoom + v.y + rect.y };
   };
   const eventPoint = (e: { clientX: number; clientY: number }) => ({ x: e.clientX, y: e.clientY });
@@ -276,7 +324,7 @@ export function CanvasView(props: Props) {
       .sort((a, b) => Number(selected.includes(b.id)) - Number(selected.includes(a.id)))
       .find((n) => !n.archivedAt && !n.collapsed && contains(n, p));
   const sourceAnchor = (source: InputSource, toward?: Point): Point => {
-    const node = displayNodes.current.find((n) => n.id === source.sourceId)!;
+    const node = displayNodes.current.find((n) => n.id === source.sourceId);
     if (!node) return { x: 0, y: 0 };
     const center = { x: node.x + node.width / 2, y: node.y + node.height / 2 };
     const direction = toward ? { x: toward.x - center.x, y: toward.y - center.y } : { x: 1, y: 0 };
@@ -284,40 +332,39 @@ export function CanvasView(props: Props) {
       node.width / 2 / (Math.abs(direction.x) || 1e-6),
       node.height / 2 / (Math.abs(direction.y) || 1e-6),
     );
-    const fallback = node.dock
-      ? { x: node.dock === 'right' ? node.x : node.x + node.width, y: center.y }
+    const side = dockSide(current.current.view, node.id);
+    const fallback = side
+      ? { x: side === 'right' ? node.x : node.x + node.width, y: center.y }
       : { x: center.x + direction.x * ratio, y: center.y + direction.y * ratio };
     if (source.selection.kind === 'whole') return fallback;
-    const surface = findSurface(node.id, source.selection.pageIndex),
+    const surface = findSurface(node.id, source.selection.pageIndex, source.selection.turnId),
       r =
         surface &&
-        (node.dock
-          ? selectionRect(surface, source.selection)
-          : visibleSelectionRect(surface, source.selection));
+        (side ? selectionRect(surface, source.selection) : visibleSelectionRect(surface, source.selection));
     if (!r) return fallback;
-    const right = node.dock ? node.dock === 'left' : !toward || toward.x >= center.x;
+    const right = side ? side === 'left' : !toward || toward.x >= center.x;
     const point = toWorld({ x: right ? r.x + r.width : r.x, y: r.y + r.height / 2 });
     return {
       x: Math.min(node.x + node.width, Math.max(node.x, point.x)),
-      y: node.dock ? point.y : Math.min(node.y + node.height - 30, Math.max(node.y + 70, point.y)),
+      y: side ? point.y : Math.min(node.y + node.height - 30, Math.max(node.y + 70, point.y)),
     };
   };
-  const updateViewport = (viewport: Canvas['viewport']) =>
-    store.canvas(canvas.id, (c) => ({ ...c, viewport }), false);
+  const updateViewport = (viewport: Viewport) => store.view(canvas.id, (view) => ({ ...view, viewport }));
   const panReading = (pan: Point) => {
     const positions = new Map<string, ReadingPosition>();
-    for (const node of current.current.nodes.filter(
-      (node) => node.dock && !node.archivedAt && !node.collapsed,
-    )) {
-      const article = [...root.current!.querySelectorAll<HTMLElement>('[data-node-id]')].find(
-        (element) => element.dataset.nodeId === node.id,
+    const view = store.get().viewStateByCanvasId[canvas.id] ?? current.current.view;
+    for (const side of dockSides) {
+      const id = view.dock[side];
+      if (!id) continue;
+      const article = [...(root.current?.querySelectorAll<HTMLElement>('[data-node-id]') ?? [])].find(
+        (element) => element.dataset.nodeId === id,
       );
       const scroll = article?.querySelector<HTMLElement>('.node-scroll,.pdf-scroll');
       if (!scroll || scroll.dataset.readingReady !== 'true') continue;
       scroll.scrollTop = readingPosition(scroll).top - pan.y;
-      positions.set(node.id, readingPosition(scroll));
+      positions.set(id, readingPosition(scroll));
     }
-    store.canvas(canvas.id, (c) => applyReadingScroll(c, positions, pan), false);
+    store.view(canvas.id, (view) => applyReadingScroll(view, positions, pan));
   };
   const zoomAt = (zoom: number, client: Point) => {
     const p = toWorld(client),
@@ -330,7 +377,9 @@ export function CanvasView(props: Props) {
     });
   };
   const fit = () => {
-    const nodes = current.current.nodes.filter((n) => !n.archivedAt && !n.collapsed && !n.dock);
+    const nodes = displayNodes.current.filter(
+      (n) => !n.archivedAt && !n.collapsed && !dockSide(current.current.view, n.id),
+    );
     if (!nodes.length) {
       updateViewport({ x: 0, y: 0, zoom: 1 });
       return;
@@ -351,7 +400,7 @@ export function CanvasView(props: Props) {
     });
   };
   const scrollToSelection = (source: InputSource): boolean => {
-    const surface = findSurface(source.sourceId, source.selection.pageIndex),
+    const surface = findSurface(source.sourceId, source.selection.pageIndex, source.selection.turnId),
       scroll = surface?.closest('.node-scroll,.pdf-scroll');
     if (!surface || !scroll) return false;
     if (
@@ -376,21 +425,16 @@ export function CanvasView(props: Props) {
     if (!node) return;
     const rect = root.current!.getBoundingClientRect();
     pendingReveal.current = source;
-    store.node(
-      canvas.id,
-      node.id,
-      {
-        archivedAt: undefined,
-        collapsed: false,
-        ...(source.selection.pageIndex !== undefined ? { pageIndex: source.selection.pageIndex } : {}),
-      },
-      false,
-    );
-    if (!node.dock)
+    if (node.archivedAt || node.collapsed) {
+      if (readOnly) return;
+      store.node(canvas.id, node.id, { archivedAt: undefined, collapsed: false });
+    }
+    const display = displayNodes.current.find((item) => item.id === node.id) ?? node;
+    if (!dockSide(canvas.view, node.id))
       updateViewport({
-        zoom: Math.min(1, canvas.viewport.zoom),
-        x: rect.width / 2 - (node.x + node.width / 2) * Math.min(1, canvas.viewport.zoom),
-        y: rect.height / 2 - (node.y + node.height / 2) * Math.min(1, canvas.viewport.zoom),
+        zoom: Math.min(1, canvas.view.viewport.zoom),
+        x: rect.width / 2 - (display.x + display.width / 2) * Math.min(1, canvas.view.viewport.zoom),
+        y: rect.height / 2 - (display.y + display.height / 2) * Math.min(1, canvas.view.viewport.zoom),
       });
     setSelection(source);
     setSelected([node.id]);
@@ -418,25 +462,14 @@ export function CanvasView(props: Props) {
           const node = current.current.nodes.find((node) => node.id === pending.id);
           if (node) {
             const { at, viewport } = questionPlacement(node.references, node.id);
-            const currentViewport = current.current.viewport;
-            if (
-              Math.abs(node.x - at.x) > 0.05 ||
-              Math.abs(node.y - at.y) > 0.05 ||
-              viewport.x !== currentViewport.x ||
-              viewport.y !== currentViewport.y ||
-              viewport.zoom !== currentViewport.zoom
-            )
-              store.canvas(
-                canvas.id,
-                (canvas) => ({
-                  ...canvas,
-                  viewport,
-                  nodes: canvas.nodes.map((current) =>
-                    current.id === node.id ? { ...current, x: at.x, y: at.y } : current,
-                  ),
-                }),
-                false,
-              );
+            const currentViewport = current.current.view.viewport;
+            if (at.x !== node.x || at.y !== node.y || viewport !== currentViewport) {
+              updateViewport({
+                ...viewport,
+                x: viewport.x + (at.x - node.x) * viewport.zoom,
+                y: viewport.y + (at.y - node.y) * viewport.zoom,
+              });
+            }
             return;
           }
         }
@@ -456,7 +489,7 @@ export function CanvasView(props: Props) {
               ? frame.bottom - 64 - box.top - visibleHeight
               : 0;
         if (dx || dy) {
-          const v = current.current.viewport;
+          const v = current.current.view.viewport;
           updateViewport({ ...v, x: v.x + dx, y: v.y + dy });
         }
       });
@@ -467,7 +500,7 @@ export function CanvasView(props: Props) {
       if (e.ctrlKey || e.metaKey) {
         wheelGesture.current.reset();
         e.preventDefault();
-        zoomAt(current.current.viewport.zoom * Math.exp(-e.deltaY * 0.006), eventPoint(e));
+        zoomAt(current.current.view.viewport.zoom * Math.exp(-e.deltaY * 0.006), eventPoint(e));
       } else {
         const target = e.target as Element;
         const scroller = target.closest<HTMLElement>('.node-scroll,.pdf-scroll');
@@ -499,6 +532,7 @@ export function CanvasView(props: Props) {
         cancelAnimationFrame(textFallbackFrame.current);
         owner.current = undefined;
         action.current = null;
+        setPreview(undefined);
         setArrow({ kind: 'idle' });
         setDrawing([]);
         setSelection(undefined);
@@ -506,28 +540,29 @@ export function CanvasView(props: Props) {
         setSelectedInk([]);
         setShapeMenu(false);
         setContextMenu(undefined);
-        clipboardState.cancelCut();
+        store.interact({ cutState: undefined });
         window.getSelection()?.removeAllRanges();
       }
-      if (
-        !isEditing(e.target) &&
-        !e.isComposing &&
-        !e.altKey &&
-        (e.key === 'Delete' || (e.key === 'Backspace' && (e.metaKey || e.ctrlKey || selectedInk.length > 0)))
-      ) {
-        e.preventDefault();
-        if (!e.repeat) deleteSelection.current();
+      const state = store.get().interaction;
+      const scope = resolveFocusScope(
+        e.target,
+        !!(state.activeSelection || window.getSelection()?.toString()),
+        !!(state.selectedNodeIds.length || state.selectedInkIds.length),
+      );
+      if ((e.key === 'Delete' || e.key === 'Backspace') && scope !== 'input') {
+        if (scope !== 'canvas') e.preventDefault();
+        if (scope === 'objects' && !e.repeat && !state.readOnly) deleteSelection.current();
         return;
       }
-      if (isEditing(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (scope === 'input' || e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.code === 'Space') {
         e.preventDefault();
         space.current = true;
       }
       if (e.key.toLowerCase() === 'v') setTool('select');
       if (e.key.toLowerCase() === 'h') setTool('hand');
-      if (e.key.toLowerCase() === 'p') setTool('pen');
-      if (e.key.toLowerCase() === 'e') setTool('eraser');
+      if (!readOnly && e.key.toLowerCase() === 'p') setTool('pen');
+      if (!readOnly && e.key.toLowerCase() === 'e') setTool('eraser');
       if (e.key.toLowerCase() === 'f') fit();
     };
     const keyup = (e: KeyboardEvent) => {
@@ -545,6 +580,7 @@ export function CanvasView(props: Props) {
       touches.current.clear();
       pinch.current = undefined;
       action.current = null;
+      setPreview(undefined);
       setDrawing([]);
     };
     const scroll = (event?: Event) => {
@@ -556,10 +592,15 @@ export function CanvasView(props: Props) {
           : undefined;
       if (scroller?.dataset.readingReady === 'true') {
         const id = scroller.closest<HTMLElement>('[data-node-id]')?.dataset.nodeId;
-        const node = current.current.nodes.find((node) => node.id === id);
-        const position = readingPosition(scroller);
-        if (node && (node.scrollTop !== position.top || node.scrollLeft !== position.left))
-          store.canvas(canvas.id, (c) => applyReadingScroll(c, new Map([[node.id, position]])), false);
+        if (id && store.get().document.nodesById[id]?.canvasId === canvas.id) {
+          const position = readingPosition(scroller);
+          store.view(canvas.id, (view) => {
+            const prior = view.nodes[id] ?? defaultNodeView;
+            return prior.scrollTop === position.top && prior.scrollLeft === position.left
+              ? view
+              : applyReadingScroll(view, new Map([[id, position]]));
+          });
+        }
       }
       if (pendingReveal.current) scrollToSelection(pendingReveal.current);
       redraw((n) => n + 1);
@@ -634,77 +675,124 @@ export function CanvasView(props: Props) {
       observer.disconnect();
       toolbarObserver.disconnect();
     };
-  }, [canvas.id, props.generating, selectedInk]);
+  }, [canvas.id, readOnly]);
 
   const applyPaste = async (payload: NodeClipboard, at?: Point) => {
+    if (readOnly) return;
+    const assetIds = referencedAssets({
+      nodes: payload.nodes.map((node) => ({
+        ...node,
+        frozenInputs: [
+          ...(node.frozenInputs ?? []),
+          ...(payload.external[node.id] ?? []).flatMap((entry) => entry.blocks),
+        ],
+      })),
+    });
     try {
-      const assetIds = [...new Set(payload.nodes.flatMap((n) => (n.assetId ? [n.assetId] : [])))];
-      if ((await Promise.all(assetIds.map(getAsset))).some((asset) => !asset))
+      if ((await Promise.all([...assetIds].map(getAsset))).some((asset) => !asset))
         throw new Error('剪贴板引用的 PDF 不在本工作区，请先打开原 .gllm 文件。');
-      if (pasteSequence.current.id !== payload.id) pasteSequence.current = { id: payload.id, count: 0 };
-      const offset = 28 * pasteSequence.current.count++;
-      const v = current.current.viewport;
-      const point = at ?? {
-        x: (dock.insets.left + 70 - v.x) / v.zoom + offset,
-        y: (dock.insets.top + 105 - v.y) / v.zoom + offset,
-      };
-      const result = pasteNodes(store.get(), payload, canvas.id, point, clipboardState.cut() === payload.id);
-      store.update(() => result.workspace);
-      clipboardState.cancelCut();
-      setSelected(result.ids);
-      setSelection(undefined);
-      props.onFocus(undefined);
-      setTool('select');
-      setContextMenu(undefined);
-      root.current?.focus({ preventScroll: true });
-      onToast(
-        `${result.moved ? '已移动' : '已粘贴'} ${result.ids.length} 个节点${result.supportCount ? `，并保留 ${result.supportCount} 个上游来源（可在上下文或归档页查看）` : ''}`,
-      );
     } catch (error) {
       onToast((error as Error).message);
+      return;
     }
+    const target = store.getCanvas(canvas.id);
+    if (!target || store.get().document.workspace.activeCanvasId !== target.id) return;
+    const source = store.getCanvas(payload.sourceCanvasId);
+    const moving = store.get().interaction.cutState?.clipboardId === payload.id;
+    if (moving && source && source.id !== target.id)
+      for (const node of payload.nodes) store.abortRun(node.id);
+    if (pasteSequence.current.id !== payload.id) pasteSequence.current = { id: payload.id, count: 0 };
+    const result = pasteNodes(
+      payload,
+      target,
+      pasteOffset(payload, at, ++pasteSequence.current.count),
+      moving,
+      store.getCanvas(payload.sourceCanvasId),
+    );
+    if (result.source) store.replaceCanvases([result.source, result.target]);
+    else store.canvas(canvas.id, () => result.target, result.moved ? 'Move objects' : 'Paste objects');
+    store.interact({
+      cutState: undefined,
+      selectedNodeIds: result.ids,
+      selectedInkIds: result.inkIds,
+      activeSelection: undefined,
+      contextMenu: undefined,
+    });
+    props.onFocus(undefined);
+    setTool('select');
+    root.current?.focus({ preventScroll: true });
+    if (result.ids.length) onToast(`已粘贴 ${result.ids.length} 个节点`);
   };
+  const focusScope = (target: EventTarget | null) =>
+    resolveFocusScope(
+      target,
+      !!(selection || window.getSelection()?.toString()),
+      !!(selected.length || selectedInk.length),
+    );
   clipboardHandlers.current = {
     copy(event, cut) {
-      if (
-        modalOpen() ||
-        isEditing(document.activeElement) ||
-        !window.getSelection()?.isCollapsed ||
-        !selected.length ||
-        !event.clipboardData
-      )
+      if (modalOpen() || !event.clipboardData) return;
+      const scope = focusScope(document.activeElement);
+      if (scope === 'text') {
+        if (cut || selection?.selection.quote) {
+          event.preventDefault();
+          if (!cut) event.clipboardData.setData('text/plain', selection?.selection.quote ?? '');
+        }
         return;
+      }
+      if (scope !== 'objects' || (cut && readOnly)) return;
+      const payload = copyNodes(current.current, selected, selectedInk);
       try {
-        const payload = copyNodes(current.current, selected);
         event.clipboardData.setData(NODE_CLIPBOARD_TYPE, JSON.stringify(payload));
         event.clipboardData.setData(
           'text/plain',
           payload.nodes
-            .filter((n) => payload.selectedIds.includes(n.id))
-            .map((n) => `${n.title}\n${n.content || `${n.question}\n${n.answer}`}`)
+            .map(
+              (node) => `${node.title}
+${nodeText(node)}`,
+            )
             .join('\n\n'),
         );
-        event.preventDefault();
-        clipboardState.set(payload, cut);
-        onToast(cut ? '已标记剪切，粘贴时移动；Esc 取消剪切' : `已复制 ${payload.selectedIds.length} 个节点`);
       } catch (error) {
         onToast((error as Error).message);
+        return;
       }
+      event.preventDefault();
+      clipboardState.set(payload);
+      store.interact({
+        cutState: cut ? { clipboardId: payload.id, canvasId: canvas.id, nodeIds: selected } : undefined,
+      });
     },
     paste(event) {
-      if (modalOpen() || isEditing(document.activeElement)) return;
-      const content = event.clipboardData?.getData(NODE_CLIPBOARD_TYPE);
-      if (!content) return;
+      if (modalOpen() || readOnly || focusScope(document.activeElement) === 'input' || !event.clipboardData)
+        return;
+      const data = event.clipboardData;
+      const content = data.getData(NODE_CLIPBOARD_TYPE);
+      const files = [...data.files];
+      const text = data.getData('text/plain');
+      if (!content && !files.length && !text.trim()) return;
       event.preventDefault();
-      try {
-        void applyPaste(parseNodeClipboard(content));
-      } catch (error) {
-        onToast((error as Error).message);
+      setSelection(undefined);
+      window.getSelection()?.removeAllRanges();
+      if (content) {
+        let payload: NodeClipboard;
+        try {
+          payload = parseNodeClipboard(content);
+        } catch (error) {
+          onToast((error as Error).message);
+          return;
+        }
+        void applyPaste(payload);
+      } else {
+        const v = current.current.view.viewport;
+        const at = { x: (dock.insets.left + 80 - v.x) / v.zoom, y: (130 - v.y) / v.zoom };
+        if (files.length) props.onPasteFiles(files, at);
+        else props.onPasteContent(text, at);
       }
     },
   };
   toolAction.current = (command) => {
-    if (modalOpen() || action.current) return;
+    if (readOnly || modalOpen() || action.current) return;
     if (command === 'eraser') {
       lastTool.current = tool === 'eraser' ? lastTool.current : tool;
       setTool(tool === 'eraser' ? 'pen' : 'eraser');
@@ -725,27 +813,15 @@ export function CanvasView(props: Props) {
     anchor = false,
     targetGeometry = geometry,
   ) =>
-    strokes.map((stroke) => ({
-      ...stroke,
-      sourceId: undefined,
-      pageIndex: undefined,
-      points: stroke.points.map((point) => {
-        const p = geometry.project(point, stroke);
-        if (!p)
-          return stroke.sourceId
-            ? {
-                ...point,
-                anchor: point.anchor ?? {
-                  sourceId: stroke.sourceId,
-                  pageIndex: stroke.pageIndex,
-                  point: { x: point.x, y: point.y },
-                },
-              }
-            : point;
-        const moved = { ...p, x: p.x + delta.x, y: p.y + delta.y, anchor: undefined };
-        return anchor ? targetGeometry.sample(toClient(moved), moved.pressure) : moved;
-      }),
-    }));
+    strokes.map((stroke) => {
+      const points = stroke.points.flatMap((point) => {
+        const projected = geometry.project(point, stroke);
+        return projected ? [{ ...projected, x: projected.x + delta.x, y: projected.y + delta.y }] : [];
+      });
+      if (!points.length) return stroke;
+      const moved = { ...stroke, anchor: undefined, points };
+      return anchor ? targetGeometry.anchor(moved) : moved;
+    });
   const questionFromInk = () => {
     const geometry = inkGeometry(root.current!, current.current),
       strokes = current.current.ink.filter((s) => selectedInk.includes(s.id)),
@@ -756,7 +832,7 @@ export function CanvasView(props: Props) {
     image.width = Math.ceil(rect.width * scale);
     image.height = Math.ceil(rect.height * scale);
     const context = image.getContext('2d')!;
-    context.fillStyle = '#fff';
+    context.fillStyle = '#FFFFFF';
     context.fillRect(0, 0, image.width, image.height);
     context.setTransform(scale, 0, 0, scale, -rect.x * scale, -rect.y * scale);
     for (const stroke of strokes)
@@ -794,7 +870,7 @@ export function CanvasView(props: Props) {
       arrow.current.kind !== 'idle' ||
       owner.current ||
       modalOpen() ||
-      isEditing(document.activeElement)
+      resolveFocusScope(document.activeElement) === 'input'
     )
       return;
     const source = selectedTextSource();
@@ -826,41 +902,71 @@ export function CanvasView(props: Props) {
     );
   };
   const referenceQuestion = (sources: InputSource[]) => {
-    try {
-      const { at, viewport } = questionPlacement(sources);
-      const result = createQuestion(current.current, sources, at);
-      // Refine placement as the software keyboard settles; explicit navigation releases it.
-      pendingQuestionPlacement.current = { id: result.node.id, until: performance.now() + 3000 };
-      store.canvas(canvas.id, () => ({ ...result.canvas, viewport }));
+    const problem = sourceProblem(current.current, sources);
+    if (readOnly || problem) {
+      if (problem) onToast(problem);
       setArrow({ kind: 'idle' });
-      arrowPress.current = undefined;
-      window.getSelection()?.removeAllRanges();
-      focusNode(result.node.id);
-    } catch (error) {
-      onToast((error as Error).message);
+      return;
     }
+    const { at, viewport } = questionPlacement(sources);
+    setArrow({ kind: 'idle' });
+    arrowPress.current = undefined;
+    void persistSelectionSources(sources).then(
+      (saved) => {
+        const latest = store.getCanvas(canvas.id);
+        if (
+          !latest ||
+          store.get().document.workspace.activeCanvasId !== canvas.id ||
+          sourceProblem(latest, saved)
+        )
+          return;
+        const node = createQuestion(latest, saved, at);
+        pendingQuestionPlacement.current = { id: node.id, until: performance.now() + 3000 };
+        store.canvas(canvas.id, (current) => ({ ...current, nodes: [...current.nodes, node] }));
+        if (viewport !== latest.view.viewport) updateViewport(viewport);
+        window.getSelection()?.removeAllRanges();
+        focusNode(node.id);
+      },
+      (error: Error) => onToast(error.message),
+    );
+  };
+  const applyArrow = (result: ReturnType<typeof resolveArrow>, point: Point, viaIds: string[] = []) => {
+    if (result.kind === 'invalid') {
+      setArrow({ kind: 'idle' });
+      onToast(result.message);
+      return;
+    }
+    if (result.kind === 'placing') {
+      setArrow({ ...result, viaIds: [...viaIds, ...result.viaIds], to: point });
+      props.onFocus(undefined);
+      return;
+    }
+    const { node } = result;
+    store.canvas(canvas.id, (current) => ({
+      ...current,
+      nodes:
+        result.kind === 'created'
+          ? [...current.nodes, node]
+          : current.nodes.map((item) => (item.id === node.id ? node : item)),
+    }));
+    setArrow({ kind: 'idle' });
+    focusNode(node.id);
   };
   const finishArrow = (sources: InputSource[], point: Point) => {
-    try {
-      const target = hit(point);
-      const result = resolveArrow(current.current, sources, point, target?.id);
-      if (result.kind === 'placing') {
-        setArrow({ ...result, to: point });
-        props.onFocus(undefined);
-        onToast('联合追问已就绪 · 点击空白画布放置，Esc 取消');
-      } else {
-        store.canvas(canvas.id, () => result.canvas);
-        setArrow({ kind: 'idle' });
-        focusNode(result.nodeId);
-        if (result.kind === 'added') onToast('已将来源加入这个问题');
-      }
-    } catch (e) {
-      setArrow({ kind: 'idle' });
-      onToast((e as Error).message);
-    }
+    if (readOnly) return;
+    const target = hit(point)?.id;
+    setArrow({ kind: 'idle' });
+    void persistSelectionSources(sources).then(
+      (saved) => {
+        const latest = store.getCanvas(canvas.id);
+        if (!latest || store.get().document.workspace.activeCanvasId !== canvas.id) return;
+        applyArrow(resolveArrow(latest, saved, point, target), point);
+      },
+      (error: Error) => onToast(error.message),
+    );
   };
   const startArrow = (e: ReactPointerEvent, sources: InputSource[]) => {
-    if (e.button !== 0) return;
+    if (readOnly || e.button !== 0 || !sources.length) return;
     cancelLongPress();
     owner.current = { id: e.pointerId, type: e.pointerType };
     e.preventDefault();
@@ -927,11 +1033,12 @@ export function CanvasView(props: Props) {
           center = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
         pinch.current = {
           distance: distance(a, b),
-          zoom: current.current.viewport.zoom,
+          zoom: current.current.view.viewport.zoom,
           center,
           world: toWorld(center),
         };
         action.current = null;
+        setPreview(undefined);
         inkLayer.current?.preview();
         inkLayer.current?.edit();
         if (arrow.current.kind === 'dragging') setArrow({ kind: 'idle' });
@@ -944,20 +1051,16 @@ export function CanvasView(props: Props) {
     }
     if (e.button !== 0 && e.button !== 1) return;
     const p = toWorld(eventPoint(e));
-    if (arrow.current.kind === 'placing') {
+    const placing = arrow.current;
+    if (placing.kind === 'placing') {
       e.preventDefault();
       e.stopPropagation();
-      if (hit(p)) {
-        onToast('请点击空白位置放置联合追问，或按 Esc 取消');
-        return;
-      }
-      try {
-        const result = createQuestion(current.current, arrow.current.sources, p);
-        store.canvas(canvas.id, () => result.canvas);
-        setArrow({ kind: 'idle' });
-        focusNode(result.node.id);
-      } catch (error) {
-        onToast((error as Error).message);
+      const target = hit(p);
+      if (!target)
+        applyArrow({ kind: 'created', node: createQuestion(current.current, placing.sources, p) }, p);
+      else if (!placing.viaIds.includes(target.id)) {
+        const result = resolveArrow(current.current, placing.sources, p, target.id);
+        if (result.kind !== 'invalid') applyArrow(result, p, placing.viaIds);
       }
       return;
     }
@@ -1022,21 +1125,21 @@ export function CanvasView(props: Props) {
       }
       return;
     }
-    if (tool === 'pen' || tool === 'eraser') {
+    if (!readOnly && (tool === 'pen' || tool === 'eraser')) {
       const geometry = inkGeometry(root.current!, current.current);
       setSelectedInk([]);
       if (tool === 'eraser') {
         const parts = current.current.ink.map((stroke) => ({ stroke, points: segments(stroke, geometry) }));
         const erased = new Set(
           parts
-            .filter((item) => hitInk(item.points, p, 12 / current.current.viewport.zoom))
+            .filter((item) => hitInk(item.points, p, 12 / current.current.view.viewport.zoom))
             .map((item) => item.stroke.id),
         );
         beginCapture(e, { kind: 'erase', last: p, geometry, erased, parts });
         inkLayer.current?.edit(erased);
       } else {
         const points = [geometry.sample(eventPoint(e), e.pressure)],
-          width = inkWidth / current.current.viewport.zoom;
+          width = inkWidth / current.current.view.viewport.zoom;
         beginCapture(e, { kind: 'ink', surface, geometry, points, width, color: inkColor });
         inkLayer.current?.preview(points, inkColor, width);
       }
@@ -1057,7 +1160,7 @@ export function CanvasView(props: Props) {
       };
       return;
     }
-    if (selectionTargets.ink && selectedInk.length) {
+    if (!readOnly && selectionTargets.ink && selectedInk.length) {
       const geometry = inkGeometry(root.current!, current.current),
         strokes = current.current.ink.filter((stroke) => selectedInk.includes(stroke.id));
       const rect = inkBounds(strokes, geometry);
@@ -1065,8 +1168,9 @@ export function CanvasView(props: Props) {
         rect &&
         contains({ x: rect.x - 6, y: rect.y - 6, width: rect.width + 12, height: rect.height + 12 }, p)
       ) {
-        const nodes = current.current.nodes.filter((node) => selected.includes(node.id) && !node.dock);
-        if (nodes.length) store.checkpoint();
+        const nodes = current.current.nodes.filter(
+          (node) => selected.includes(node.id) && !dockSide(current.current.view, node.id),
+        );
         beginCapture(e, { kind: 'inkMove', start: p, strokes, geometry, nodes, delta: { x: 0, y: 0 } });
         return;
       }
@@ -1079,6 +1183,41 @@ export function CanvasView(props: Props) {
     window.getSelection()?.removeAllRanges();
     beginCapture(e, regionAction(surface, selectionShape, eventPoint(e)));
     setDrawing([p]);
+  };
+  const layoutChanges = (gesture: Extract<Action, { kind: 'move' | 'resize' | 'route' }>, client: Point) => {
+    const changes = new Map<string, Partial<GraphNode>>();
+    const latest = store.getCanvas(canvas.id);
+    if (!latest) return changes;
+    const view = latest.view;
+    const p = toWorld(client);
+    if (gesture.kind === 'move') {
+      const dx = client.x - gesture.start.x;
+      const dy = client.y - gesture.start.y;
+      const binding = scrollBindings(latest);
+      for (const node of gesture.nodes) {
+        const initial = gesture.viewport;
+        changes.set(node.id, {
+          x: (initial.x + node.x * initial.zoom + dx - view.viewport.x) / view.viewport.zoom,
+          y: canonicalY(initial.y + node.y * initial.zoom + dy, view, displayOffset(view, binding, node.id)),
+        });
+      }
+    } else if (gesture.kind === 'resize') {
+      const { node, start } = gesture;
+      changes.set(node.id, {
+        width: Math.min(2000, Math.max(NODE_MIN_SIZE.width, node.width + p.x - start.x)),
+        height: Math.min(3000, Math.max(NODE_MIN_SIZE.height, node.height + p.y - start.y)),
+      });
+    } else {
+      const node = latest.nodes.find((item) => item.id === gesture.targetId);
+      const offset = displayOffset(view, scrollBindings(latest), gesture.targetId);
+      if (node)
+        changes.set(node.id, {
+          references: node.references.map((ref) =>
+            ref.id === gesture.referenceId ? { ...ref, route: { x: p.x, y: p.y - offset } } : ref,
+          ),
+        });
+    }
+    return changes;
   };
   const pointerMove = (e: ReactPointerEvent) => {
     if (longPress.current && distance(longPress.current.point, eventPoint(e)) > 8) cancelLongPress();
@@ -1103,7 +1242,7 @@ export function CanvasView(props: Props) {
       for (const sample of events.length ? events : [e.nativeEvent]) {
         const point = active.geometry.sample(eventPoint(sample), sample.pressure),
           previous = active.points.at(-1)!;
-        if (distance(point, previous) * current.current.viewport.zoom >= 0.45) active.points.push(point);
+        if (distance(point, previous) * current.current.view.viewport.zoom >= 0.45) active.points.push(point);
       }
       inkLayer.current?.preview(active.points, active.color, active.width);
       return;
@@ -1144,63 +1283,19 @@ export function CanvasView(props: Props) {
       if (a.horizontal)
         a.horizontal.element.scrollLeft = a.horizontal.left - (e.clientX - a.start.x) / a.scale;
       else a.element.scrollLeft = a.left - (e.clientX - a.start.x) / a.scale;
-    } else if (a.kind === 'move') {
-      store.canvas(
-        canvas.id,
-        (c) => ({
-          ...c,
-          nodes: c.nodes.map((n) => {
-            const original = a.nodes.find((old) => old.id === n.id);
-            return original ? { ...n, x: original.x + p.x - a.start.x, y: original.y + p.y - a.start.y } : n;
-          }),
-        }),
-        false,
-      );
-    } else if (a.kind === 'resize') {
-      store.node(
-        canvas.id,
-        a.node.id,
-        {
-          width: Math.min(2000, Math.max(310, a.node.width + p.x - a.start.x)),
-          height: Math.min(3000, Math.max(250, a.node.height + p.y - a.start.y)),
-        },
-        false,
-      );
+    } else if (a.kind === 'move' || a.kind === 'resize' || a.kind === 'route') {
+      setPreview(layoutChanges(a, eventPoint(e)));
     } else if (a.kind === 'dockResize') {
-      const delta = e.clientX - a.start.x;
-      const direction = a.node.dock === 'right' ? -1 : 1;
-      store.node(
-        canvas.id,
-        a.node.id,
-        {
-          dockSize: Math.max(
-            160,
-            Math.min(size.width * 0.4, (a.node.dockSize ?? a.node.width) + delta * direction),
-          ),
-        },
-        false,
-      );
-    } else if (a.kind === 'route') {
-      store.canvas(
-        canvas.id,
-        (c) => ({
-          ...c,
-          nodes: c.nodes.map((n) =>
-            n.id === a.targetId
-              ? {
-                  ...n,
-                  references: n.references.map((r) => (r.id === a.referenceId ? { ...r, route: p } : r)),
-                }
-              : n,
-          ),
-        }),
-        false,
-      );
+      const delta = (e.clientX - a.start.x) * (a.side === 'right' ? -1 : 1);
+      store.view(canvas.id, (view) => ({
+        ...view,
+        dockSize: { ...view.dockSize, [a.side]: Math.max(160, Math.min(size.width * 0.4, a.width + delta)) },
+      }));
     } else if (a.kind === 'erase') {
       for (const item of a.parts)
         if (
           !a.erased.has(item.stroke.id) &&
-          hitInk(item.points, p, 12 / current.current.viewport.zoom, a.last)
+          hitInk(item.points, p, 12 / current.current.view.viewport.zoom, a.last)
         )
           a.erased.add(item.stroke.id);
       a.last = p;
@@ -1208,16 +1303,8 @@ export function CanvasView(props: Props) {
     } else if (a.kind === 'inkMove') {
       a.delta = { x: p.x - a.start.x, y: p.y - a.start.y };
       if (a.nodes?.length)
-        store.canvas(
-          canvas.id,
-          (canvas) => ({
-            ...canvas,
-            nodes: canvas.nodes.map((node) => {
-              const original = a.nodes!.find((item) => item.id === node.id);
-              return original ? { ...node, x: original.x + a.delta.x, y: original.y + a.delta.y } : node;
-            }),
-          }),
-          false,
+        setPreview(
+          new Map(a.nodes.map((node) => [node.id, { x: node.x + a.delta.x, y: node.y + a.delta.y }])),
         );
       inkLayer.current?.edit(
         new Set(a.strokes.map((s) => s.id)),
@@ -1266,6 +1353,7 @@ export function CanvasView(props: Props) {
     setSelectedInk(ink);
     if (surface && !nodes.length && !targets.ink) {
       const source = regionSource(surface, points.map(toClient), regionShape);
+      if (!source) return;
       setSelection(source);
       window.getSelection()?.removeAllRanges();
     } else {
@@ -1301,6 +1389,36 @@ export function CanvasView(props: Props) {
     action.current = null;
     setDrawing([]);
     inkLayer.current?.preview();
+    setPreview(undefined);
+    if (a?.kind === 'move' || a?.kind === 'resize' || a?.kind === 'route') {
+      const client = eventPoint(e);
+      const travel =
+        a.kind === 'resize'
+          ? distance(a.start, toWorld(client)) * current.current.view.viewport.zoom
+          : distance(a.start, client);
+      if (travel > 3) {
+        const changes = layoutChanges(a, client);
+        if (a.kind === 'resize') {
+          const size = changes.get(a.node.id);
+          const actual = Math.hypot(
+            (size?.width ?? a.node.width) - a.node.width,
+            (size?.height ?? a.node.height) - a.node.height,
+          );
+          if (actual * current.current.view.viewport.zoom <= 3) changes.clear();
+        }
+        store.canvas(
+          canvas.id,
+          (current) => ({
+            ...current,
+            nodes: current.nodes.map((node) =>
+              changes.has(node.id) ? { ...node, ...changes.get(node.id) } : node,
+            ),
+          }),
+          a.kind === 'route' ? 'Adjust route' : a.kind === 'resize' ? 'Resize node' : 'Move nodes',
+        );
+      }
+      return;
+    }
     if (a?.kind === 'erase') {
       if (a.erased.size)
         store.canvas(canvas.id, (c) => ({ ...c, ink: c.ink.filter((stroke) => !a.erased.has(stroke.id)) }));
@@ -1321,19 +1439,23 @@ export function CanvasView(props: Props) {
       return;
     }
     if (a?.kind === 'inkMove') {
-      if (distance(a.delta, { x: 0, y: 0 }) > 0.1) {
+      if (distance(a.delta, { x: 0, y: 0 }) * current.current.view.viewport.zoom > 3) {
         const moved = new Map(
           moveStrokes(a.strokes, a.geometry, a.delta, true, inkGeometry(root.current!, current.current)).map(
             (stroke) => [stroke.id, stroke],
           ),
         );
+        const nodes = new Set(a.nodes?.map((node) => node.id));
         store.canvas(
           canvas.id,
           (c) => ({
             ...c,
+            nodes: c.nodes.map((node) =>
+              nodes.has(node.id) ? { ...node, x: node.x + a.delta.x, y: node.y + a.delta.y } : node,
+            ),
             ink: c.ink.map((stroke) => moved.get(stroke.id) ?? stroke),
           }),
-          !a.nodes?.length,
+          'Move objects',
         );
       }
       inkLayer.current?.edit();
@@ -1369,12 +1491,13 @@ export function CanvasView(props: Props) {
           }
         }
       }
-      const stroke = {
+      const stroke = a.geometry.anchor({
         id: uid(),
+        canvasId: canvas.id,
         points: a.points,
         color: a.color,
         width: a.width,
-      };
+      });
       store.canvas(canvas.id, (c) => ({ ...c, ink: [...c.ink, stroke] }));
       return;
     }
@@ -1402,21 +1525,22 @@ export function CanvasView(props: Props) {
   releaseTextPointer.current = pointerUp;
   const selectedNodes = canvas.nodes.filter((n) => selected.includes(n.id) && !n.archivedAt && !n.collapsed);
   const selectedSources = selectedNodes
-    .filter((n) => n.kind !== 'question' || n.status === 'answered')
+    .filter((n) => n.kind === 'document' || lastAnswered(n))
     .map(wholeSource);
   const selectionAnchor = selection ? sourceAnchor(selection) : undefined;
-  const selectionSurface = selection && findSurface(selection.sourceId, selection.selection.pageIndex);
+  const selectionSurface =
+    selection && findSurface(selection.sourceId, selection.selection.pageIndex, selection.selection.turnId);
   const selectionScreenRect =
     selectionSurface && selection && visibleSelectionRect(selectionSurface, selection.selection);
   const selectionOutline = selectionScreenRect
     ? {
         ...toWorld(selectionScreenRect),
-        width: selectionScreenRect.width / canvas.viewport.zoom,
-        height: selectionScreenRect.height / canvas.viewport.zoom,
+        width: selectionScreenRect.width / canvas.view.viewport.zoom,
+        height: selectionScreenRect.height / canvas.view.viewport.zoom,
       }
     : undefined;
   const box = drawing.length ? bounds(drawing) : undefined;
-  const v = canvas.viewport;
+  const v = canvas.view.viewport;
   const collapsed = canvas.nodes.filter((n) => n.collapsed && !n.archivedAt);
   const renderNode = (node: GraphNode) => (
     <NodeWindow
@@ -1425,12 +1549,30 @@ export function CanvasView(props: Props) {
       node={node}
       focus={props.focusId === node.id}
       selected={selected.includes(node.id)}
-      cut={cutClipboard?.sourceCanvasId === canvas.id && cutClipboard.selectedIds.includes(node.id)}
-      ink={EMPTY_INK}
+      cut={cutState?.canvasId === canvas.id && cutState.nodeIds.includes(node.id)}
       selection={selection?.sourceId === node.id ? selection.selection : undefined}
-      highlights={highlights.get(node.id)!}
+      highlights={highlights.get(node.id) ?? []}
       joint={(bindings.get(node.id)?.size ?? 0) > 1}
-      update={(patch, history = true) => store.node(canvas.id, node.id, patch, history)}
+      readOnly={readOnly}
+      configured={props.configured}
+      draft={draftsByNodeId[node.id]}
+      run={runtime.runsByNodeId[node.id]}
+      update={(patch) => store.node(canvas.id, node.id, patch)}
+      updateView={(patch) => store.nodeView(canvas.id, node.id, patch)}
+      onDraft={(text, images) => store.draft(node.id, text, images)}
+      onAttach={(hash) => {
+        const draft = store.get().draftsByNodeId[node.id];
+        store.draft(node.id, draft?.text ?? '', [...new Set([...(draft?.imageAssetIds ?? []), hash])]);
+        onToast('已添加图片');
+      }}
+      onDock={(side) => store.dock(canvas.id, node.id, side)}
+      onFollow={(side) =>
+        store.view(canvas.id, (view) => ({
+          ...view,
+          dockFollowPaused: { ...view.dockFollowPaused, [side]: !view.dockFollowPaused[side] },
+        }))
+      }
+      onError={onToast}
       onSelect={(e, id) => {
         setSelection(undefined);
         props.onFocus(undefined);
@@ -1448,12 +1590,11 @@ export function CanvasView(props: Props) {
         );
       }}
       onMove={(e, n) => {
-        store.checkpoint();
         if (selected.includes(n.id) && selectedInk.length) {
           beginCapture(e, {
             kind: 'inkMove',
             start: toWorld(eventPoint(e)),
-            nodes: selectedNodes.filter((node) => !node.dock),
+            nodes: selectedNodes.filter((node) => !dockSide(canvas.view, node.id)),
             strokes: current.current.ink.filter((stroke) => selectedInk.includes(stroke.id)),
             geometry: inkGeometry(root.current!, current.current),
             delta: { x: 0, y: 0 },
@@ -1462,16 +1603,21 @@ export function CanvasView(props: Props) {
         }
         beginCapture(e, {
           kind: 'move',
-          start: toWorld(eventPoint(e)),
-          nodes: (selected.includes(n.id) ? selectedNodes : [n]).filter((n) => !n.dock),
+          start: eventPoint(e),
+          viewport: current.current.view.viewport,
+          nodes: displayNodes.current.filter(
+            (node) =>
+              (selected.includes(n.id) ? selected.includes(node.id) : node.id === n.id) &&
+              !dockSide(canvas.view, node.id),
+          ),
         });
       }}
       onResize={(e, n) => {
-        store.checkpoint();
+        const side = dockSide(canvas.view, n.id);
         beginCapture(
           e,
-          n.dock
-            ? { kind: 'dockResize', start: eventPoint(e), node: n }
+          side
+            ? { kind: 'dockResize', start: eventPoint(e), side, width: canvas.view.dockSize[side] }
             : { kind: 'resize', start: toWorld(eventPoint(e)), node: n },
         );
       }}
@@ -1498,6 +1644,11 @@ export function CanvasView(props: Props) {
       tabIndex={0}
       aria-label="工作画布"
       onContextMenu={(e) => {
+        if (arrow.current.kind === 'placing') {
+          e.preventDefault();
+          setArrow({ kind: 'idle' });
+          return;
+        }
         if (lastPointerType.current !== 'mouse') {
           if (
             tool !== 'select' ||
@@ -1533,6 +1684,7 @@ export function CanvasView(props: Props) {
         touches.current.delete(e.pointerId);
         pinch.current = undefined;
         action.current = null;
+        setPreview(undefined);
         inkLayer.current?.preview();
         inkLayer.current?.edit();
         setDrawing([]);
@@ -1623,6 +1775,7 @@ export function CanvasView(props: Props) {
         <button
           title="手写 (P)"
           aria-label="手写"
+          disabled={readOnly}
           className={tool === 'pen' ? 'active' : ''}
           onClick={() => setTool('pen')}
         >
@@ -1642,6 +1795,7 @@ export function CanvasView(props: Props) {
         <button
           title="橡皮擦 · 整笔擦除 (E)"
           aria-label="橡皮擦"
+          disabled={readOnly}
           className={tool === 'eraser' ? 'active' : ''}
           onClick={() => setTool('eraser')}
         >
@@ -1651,6 +1805,7 @@ export function CanvasView(props: Props) {
           ref={paletteAnchor}
           title="画笔选项"
           aria-label="画笔选项"
+          disabled={readOnly}
           aria-expanded={palette}
           onClick={() => setPalette(!palette)}
         >
@@ -1688,7 +1843,7 @@ export function CanvasView(props: Props) {
             onTargets={(targets) => changeSelectionOptions(shape, targets)}
           />
           <div className="palette-colors">
-            {['#367c77', '#243344', '#cf5454', '#376ed1', '#9b55b6'].map((color) => (
+            {['#1C1F22', '#0F766E', '#DC2626', '#2563EB', '#D97706', '#7C3AED'].map((color) => (
               <button
                 key={color}
                 aria-label={`笔色 ${color}`}
@@ -1720,24 +1875,21 @@ export function CanvasView(props: Props) {
         <button
           title="撤销 (⌘Z)"
           aria-label="撤销"
-          disabled={!store.canUndo() || props.generating}
-          onClick={() => {
-            store.undo();
-            setArrow({ kind: 'idle' });
-          }}
+          disabled={!store.canUndo()}
+          onClick={() => executeHistoryCommand('undo')}
         >
           <Undo2 size={17} />
         </button>
         <button
           title="重做 (⇧⌘Z)"
           aria-label="重做"
-          disabled={!store.canRedo() || props.generating}
-          onClick={() => store.redo()}
+          disabled={!store.canRedo()}
+          onClick={() => executeHistoryCommand('redo')}
         >
           <Redo2 size={17} />
         </button>
       </div>
-      {(selectedNodes.length > 0 || selectedInk.length > 0) && (
+      {!readOnly && (selectedNodes.length > 0 || selectedInk.length > 0) && (
         <div
           className={`selection-actions ${selectedInk.length ? 'ink-selection-actions' : ''}`}
           data-controls
@@ -1855,19 +2007,22 @@ export function CanvasView(props: Props) {
           }}
         >
           <span className="pulse-dot" />
-          选择联合追问的位置<span>点击空白处放置 · Esc 取消</span>
+          点击画布放置联合提问<span>Esc 取消</span>
           <button aria-label="取消放置" onClick={() => setArrow({ kind: 'idle' })}>
             <X size={15} />
           </button>
         </div>
       )}
       <div className="canvas-world" style={{ transform: `translate(${v.x}px, ${v.y}px) scale(${v.zoom})` }}>
-        {canvas.nodes.filter((n) => !n.archivedAt && !n.collapsed && !n.dock).map(renderNode)}
+        {displayNodes.current
+          .filter((n) => !n.archivedAt && !n.collapsed && !dock.rects.has(n.id))
+          .map(renderNode)}
       </div>
       <div className="dock-layer">
-        {canvas.nodes
-          .filter((n) => !n.archivedAt && !n.collapsed && n.dock)
-          .map((n) => renderNode({ ...n, ...dock.rects.get(n.id)! }))}
+        {canvas.nodes.flatMap((node) => {
+          const rect = dock.rects.get(node.id);
+          return rect && !node.archivedAt && !node.collapsed ? [renderNode({ ...node, ...rect })] : [];
+        })}
       </div>
       <InkLayer
         ref={inkLayer}
@@ -1899,19 +2054,25 @@ export function CanvasView(props: Props) {
             </marker>
           ))}
           <marker id="arrowhead" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto">
-            <path d="M0 1 L8 4.5 L0 8" fill="none" stroke="#83a99a" strokeWidth="1.5" />
+            <path d="M0 1 L8 4.5 L0 8" fill="none" stroke="#0F766E" strokeWidth="1.5" />
           </marker>
         </defs>
         {edges.map((edge) => {
+          const target = displayNodes.current.find((node) => node.id === edge.to.id);
+          if (!target) return null;
           const color = referenceColor(edge.reference.id);
+          const offset = displayOffset(canvas.view, bindings, target.id);
+          const route = edge.reference.route
+            ? { ...edge.reference.route, y: edge.reference.route.y + offset }
+            : undefined;
           const from = sourceAnchor(
             { sourceId: edge.from.id, selection: edge.reference.selection },
-            { x: edge.to.x + edge.to.width / 2, y: edge.to.y + edge.to.height / 2 },
+            { x: target.x + target.width / 2, y: target.y + target.height / 2 },
           );
           const to = {
-            x: from.x > edge.to.x + edge.to.width / 2 ? edge.to.x + edge.to.width : edge.to.x,
+            x: from.x > target.x + target.width / 2 ? target.x + target.width : target.x,
             y:
-              edge.to.y +
+              target.y +
               92 +
               Math.min(
                 2,
@@ -1919,7 +2080,7 @@ export function CanvasView(props: Props) {
               ) *
                 42,
           };
-          const mid = edge.reference.route ?? { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
+          const mid = route ?? { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
           return (
             <g
               key={edge.id}
@@ -1928,29 +2089,35 @@ export function CanvasView(props: Props) {
               data-reference-id={edge.reference.id}
             >
               <path
-                d={curve(from, to, edge.reference.route)}
+                d={curve(from, to, route)}
                 fill="none"
                 style={{ stroke: color }}
                 strokeWidth="1.7"
                 markerEnd={`url(#reference-arrow-${REFERENCE_COLORS.indexOf(color)})`}
               />
-              <circle
-                className="route-handle"
-                fill="#ffffff"
-                stroke="#b2c9c0"
-                strokeWidth="1.4"
-                opacity="0.25"
-                cx={mid.x}
-                cy={mid.y}
-                r={5}
-                onPointerDown={(e) => {
-                  store.checkpoint();
-                  beginCapture(e, { kind: 'route', targetId: edge.to.id, referenceId: edge.reference.id });
-                }}
-              >
-                <title>拖动调整箭头走向</title>
-              </circle>
-              {edge.collapsedIds.length > 0 && (
+              {!readOnly && (
+                <circle
+                  className="route-handle"
+                  fill="#FFFFFF"
+                  stroke="#B8B3A6"
+                  strokeWidth="1.4"
+                  opacity="0.25"
+                  cx={mid.x}
+                  cy={mid.y}
+                  r={5}
+                  onPointerDown={(event) =>
+                    beginCapture(event, {
+                      kind: 'route',
+                      start: eventPoint(event),
+                      targetId: target.id,
+                      referenceId: edge.reference.id,
+                    })
+                  }
+                >
+                  <title>拖动调整箭头走向</title>
+                </circle>
+              )}
+              {!readOnly && edge.collapsedIds.length > 0 && (
                 <g
                   className="collapsed-marker"
                   role="button"
@@ -1979,12 +2146,12 @@ export function CanvasView(props: Props) {
                     y={mid.y - 14}
                     width="90"
                     height="28"
-                    rx="14"
-                    fill="#ffffff"
-                    stroke="#9dbeb1"
+                    rx="12"
+                    fill="#FFFFFF"
+                    stroke="#D7D3C9"
                     strokeWidth="1.2"
                   />
-                  <text x={mid.x} y={mid.y + 4} textAnchor="middle" fill="#608c7c" fontSize="10">
+                  <text x={mid.x} y={mid.y + 4} textAnchor="middle" fill="#525860" fontSize="12">
                     展开 {edge.collapsedIds.length} 步
                   </text>
                 </g>
@@ -2040,7 +2207,7 @@ export function CanvasView(props: Props) {
         )}
         {drawing.length > 1 &&
           (action.current?.kind === 'selection' && action.current.shape === 'rect' ? (
-            <rect className="marquee" {...box!} />
+            box && <rect className="marquee" {...box} />
           ) : (
             <path
               className={action.current?.kind === 'ink' ? 'ink-preview' : 'lasso-preview'}
@@ -2050,30 +2217,35 @@ export function CanvasView(props: Props) {
         {arrowView.kind !== 'idle' && (
           <>
             {arrowView.kind === 'placing' &&
-              arrowView.sources
-                .filter((s) => s.sourceId !== arrowView.viaId)
-                .map((s, i) => {
-                  const via = canvas.nodes.find((n) => n.id === arrowView.viaId)!;
-                  return (
+              arrowView.viaIds.flatMap((id) => {
+                const via = displayNodes.current.find((node) => node.id === id);
+                if (!via) return [];
+                return arrowView.sources
+                  .filter((source) => !arrowView.viaIds.includes(source.sourceId))
+                  .map((source, index) => (
                     <path
-                      key={i}
+                      key={`${id}-${index}`}
                       className="pending-input"
-                      d={curve(sourceAnchor(s), { x: via.x, y: via.y + 100 })}
+                      d={curve(sourceAnchor(source), { x: via.x, y: via.y + 100 })}
                       markerEnd="url(#arrowhead)"
                     />
-                  );
-                })}
-            <path
-              className="arrow-preview"
-              d={curve(
-                arrowView.kind === 'dragging'
-                  ? arrowView.from
-                  : sourceAnchor(wholeSource(canvas.nodes.find((n) => n.id === arrowView.viaId)!)),
-                arrowView.to,
-              )}
-              markerEnd="url(#arrowhead)"
-            />
-            <circle cx={arrowView.to.x} cy={arrowView.to.y} r="5" fill="#11998c" />
+                  ));
+              })}
+            {(arrowView.kind === 'dragging'
+              ? [arrowView.from]
+              : arrowView.viaIds.flatMap((id) => {
+                  const via = current.current.nodes.find((node) => node.id === id);
+                  return via ? [sourceAnchor(wholeSource(via))] : [];
+                })
+            ).map((start, index) => (
+              <path
+                key={index}
+                className="arrow-preview"
+                d={curve(start, arrowView.to)}
+                markerEnd="url(#arrowhead)"
+              />
+            ))}
+            <circle cx={arrowView.to.x} cy={arrowView.to.y} r="5" fill="#0F766E" />
           </>
         )}
       </svg>
@@ -2086,38 +2258,32 @@ export function CanvasView(props: Props) {
           label="画布右键菜单"
           className="canvas-context-menu"
         >
+          {!readOnly && (
+            <button
+              role="menuitem"
+              onClick={() => {
+                props.onNewQuestion(contextMenu.world);
+                setContextMenu(undefined);
+              }}
+            >
+              <MessageSquare size={16} />
+              新建对话
+            </button>
+          )}
           <button
             role="menuitem"
-            onClick={() => {
-              props.onNewQuestion(contextMenu.world);
-              setContextMenu(undefined);
-            }}
-          >
-            <MessageSquare size={16} />
-            新建无源问题
-          </button>
-          <button
-            role="menuitem"
-            onClick={() => {
-              props.onNewChat(contextMenu.world);
-              setContextMenu(undefined);
-            }}
-          >
-            <MessageSquare size={16} />
-            新建 AI 对话基底
-          </button>
-          <button
-            role="menuitem"
+            disabled={readOnly}
             onClick={() => {
               props.onAdd(contextMenu.world);
               setContextMenu(undefined);
             }}
           >
             <FileText size={16} />
-            添加来源
+            导入文档
           </button>
           <button
             role="menuitem"
+            disabled={readOnly}
             onClick={() => {
               store.canvas(canvas.id, autoLayout);
               setContextMenu(undefined);
@@ -2129,17 +2295,18 @@ export function CanvasView(props: Props) {
           <hr />
           <button
             role="menuitem"
-            disabled={!clipboardState.get()}
+            disabled={readOnly || !clipboardState.get()}
             onClick={() => {
               const payload = clipboardState.get();
               if (payload) void applyPaste(payload, contextMenu.world);
             }}
           >
             <ClipboardPaste size={16} />
-            粘贴节点
+            粘贴内容
           </button>
           <button
             role="menuitem"
+            disabled={readOnly}
             onClick={() => {
               props.onNewCanvas();
               setContextMenu(undefined);
@@ -2161,20 +2328,20 @@ export function CanvasView(props: Props) {
           <hr />
           <label className="reference-opacity" data-controls>
             <span>
-              引用高亮透明度 <output>{Math.round((1 - (canvas.referenceOpacity ?? 0.28)) * 100)}%</output>
+              引用高亮透明度 <output>{Math.round((1 - canvas.view.referenceOpacity) * 100)}%</output>
             </span>
             <input
               type="range"
+              disabled={readOnly}
               aria-label="引用高亮透明度"
               min="0"
               max="100"
-              value={Math.round((1 - (canvas.referenceOpacity ?? 0.28)) * 100)}
+              value={Math.round((1 - canvas.view.referenceOpacity) * 100)}
               onChange={(event) =>
-                store.canvas(
-                  canvas.id,
-                  (current) => ({ ...current, referenceOpacity: 1 - Number(event.target.value) / 100 }),
-                  false,
-                )
+                store.view(canvas.id, (view) => ({
+                  ...view,
+                  referenceOpacity: 1 - Number(event.target.value) / 100,
+                }))
               }
             />
           </label>
@@ -2185,35 +2352,34 @@ export function CanvasView(props: Props) {
           <div className="empty-symbol">
             <Network size={33} />
           </div>
-          <h2>从一个问题，开始新的思考</h2>
-          <p>
-            直接提问、开始 AI 对话，或导入材料，
-            <br />
-            让问题沿着你的思路展开。
-          </p>
-          <button className="primary-button" onClick={() => props.onAdd()}>
-            <Plus size={16} />
-            添加来源
-          </button>
-          <button
-            className="secondary-button"
-            onClick={() =>
-              props.onNewQuestion({ x: (size.width / 2 - 185 - v.x) / v.zoom, y: (180 - v.y) / v.zoom })
-            }
-          >
-            新建无源问题
-          </button>
-          <button
-            className="secondary-button"
-            onClick={() =>
-              props.onNewChat({ x: (size.width / 2 - 220 - v.x) / v.zoom, y: (130 - v.y) / v.zoom })
-            }
-          >
-            新建 AI 对话
-          </button>
+          {!props.configured && <h2>尚未连接 AI 模型</h2>}
+          {!readOnly && (
+            <>
+              {!props.configured && (
+                <button className="secondary-button" onClick={props.onConfigure}>
+                  去配置
+                </button>
+              )}
+              <button className="primary-button" onClick={() => props.onAdd()}>
+                <Plus size={16} />
+                导入文档
+              </button>
+              <button
+                className="secondary-button"
+                onClick={() =>
+                  props.onNewQuestion({
+                    x: (size.width / 2 - NODE_SIZES.M.width / 2 - v.x) / v.zoom,
+                    y: (180 - v.y) / v.zoom,
+                  })
+                }
+              >
+                新建对话
+              </button>
+            </>
+          )}
         </div>
       )}
-      {collapsed.length > 0 && (
+      {!readOnly && collapsed.length > 0 && (
         <button
           className="collapsed-summary"
           data-controls

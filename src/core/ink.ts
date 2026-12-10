@@ -6,69 +6,118 @@ export interface InkGeometry {
   sample: (point: Point, pressure: number) => InkPoint;
   project: (point: InkPoint, stroke?: InkStroke) => InkPoint | undefined;
   world: (point: Point) => Point;
+  anchor: (stroke: InkStroke) => InkStroke;
 }
 
-/** Capture layout once per gesture/frame; sampling never queries DOM layout. */
+function rotateVector(point: Point, rotation: number): Point {
+  const moved = rotatePoint(point, rotation);
+  const origin = rotatePoint({ x: 0, y: 0 }, rotation);
+  return { x: moved.x - origin.x, y: moved.y - origin.y };
+}
+
+/** Capture layout once per gesture or frame. */
 export function inkGeometry(root: HTMLElement, canvas: Canvas): InkGeometry {
-  const frame = root.getBoundingClientRect(),
-    v = canvas.viewport;
-  const nodes = new Map(canvas.nodes.map((node) => [node.id, node]));
+  const frame = root.getBoundingClientRect();
+  const v = canvas.view.viewport;
   const surfaces = [...root.querySelectorAll<HTMLElement>('[data-source-surface]')]
-    .map((element) => ({
-      id: element.dataset.sourceSurface!,
-      page: element.dataset.pageIndex === undefined ? undefined : Number(element.dataset.pageIndex),
-      rotation: Number(element.dataset.rotation ?? 0),
-      rect: element.getBoundingClientRect(),
-      clip: element.closest('.node-scroll,.pdf-scroll')?.getBoundingClientRect(),
-      z: Number(getComputedStyle(element.closest('.node-window')!).zIndex) || 0,
-    }))
-    .filter((surface) => surface.rect.width > 0 && surface.rect.height > 0)
+    .flatMap((element) => {
+      const id = element.dataset.sourceSurface;
+      const rect = element.getBoundingClientRect();
+      if (!id || !rect.width || !rect.height) return [];
+      const { pageIndex, turnId, inkScale } = element.dataset;
+      const rotation = Number(element.dataset.rotation ?? 0);
+      const width = rotation % 180 ? rect.height : rect.width;
+      return [
+        {
+          id,
+          turnId,
+          page: pageIndex === undefined ? undefined : Number(pageIndex),
+          rotation,
+          rect,
+          unit: (width / element.offsetWidth) * Number(inkScale ?? 1),
+          clip: element.closest('.node-scroll,.pdf-scroll')?.getBoundingClientRect(),
+          z: Number(getComputedStyle(element.closest('.node-window') ?? element).zIndex) || 0,
+        },
+      ];
+    })
     .sort((a, b) => b.z - a.z);
-  const byId = new Map(surfaces.map((surface) => [`${surface.id}:${surface.page ?? ''}`, surface]));
+  const key = (id: string, page?: number, turnId?: string) => JSON.stringify([id, page, turnId]);
+  const byId = new Map(surfaces.map((surface) => [key(surface.id, surface.page, surface.turnId), surface]));
   const world = (p: Point) => ({ x: (p.x - frame.x - v.x) / v.zoom, y: (p.y - frame.y - v.y) / v.zoom });
+  const client = (p: Point) => ({ x: frame.x + v.x + p.x * v.zoom, y: frame.y + v.y + p.y * v.zoom });
   return {
     world,
     sample(p, pressure) {
-      const surface = surfaces.find((s) => contains(s.rect, p) && (!s.clip || contains(s.clip, p)));
-      return {
-        ...world(p),
-        pressure: Math.max(0.08, Math.min(1, pressure || 0.5)),
-        anchor: surface
-          ? {
-              sourceId: surface.id,
-              pageIndex: surface.page,
-              point: rotatePoint(
-                {
-                  x: (p.x - surface.rect.x) / surface.rect.width,
-                  y: (p.y - surface.rect.y) / surface.rect.height,
-                },
-                -surface.rotation,
-              ),
-            }
-          : undefined,
-      };
+      return { ...world(p), pressure: Math.max(0.08, Math.min(1, pressure || 0.5)) };
     },
-    project(point, stroke) {
-      const anchor =
-        point.anchor ??
-        (stroke?.sourceId ? { sourceId: stroke.sourceId, pageIndex: stroke.pageIndex, point } : undefined);
-      if (!anchor) return point;
-      const surface = byId.get(`${anchor.sourceId}:${anchor.pageIndex ?? ''}`),
-        node = nodes.get(anchor.sourceId);
+    anchor(stroke) {
+      const first = stroke.points[0];
+      if (!first) return stroke;
+      const start = client(first);
+      const surface = surfaces.find((s) => contains(s.rect, start) && (!s.clip || contains(s.clip, start)));
       if (
         !surface ||
-        !node ||
-        node.collapsed ||
-        node.archivedAt ||
-        (anchor.pageIndex !== undefined && surface.page !== anchor.pageIndex)
+        stroke.points.some((point) => {
+          const screen = client(point);
+          return !contains(surface.rect, screen) || (surface.clip && !contains(surface.clip, screen));
+        })
       )
-        return;
-      const rotated = rotatePoint(anchor.point, surface.rotation);
-      const screen = {
-        x: surface.rect.x + rotated.x * surface.rect.width,
-        y: surface.rect.y + rotated.y * surface.rect.height,
-      };
-      if (surface.clip && !contains(surface.clip, screen)) return;
+        return stroke;
+      const { rect, id, page, rotation, unit, turnId } = surface;
+      const anchor =
+        page === undefined
+          ? {
+              kind: 'text' as const,
+              sourceId: id,
+              turnId,
+              blockIndex: 0,
+              charStart: 0,
+              charEnd: 0,
+              offsetPx: { x: (start.x - rect.x) / unit, y: (start.y - rect.y) / unit },
+            }
+          : {
+              kind: 'page' as const,
+              sourceId: id,
+              pageIndex: page,
+              point: rotatePoint(
+                {
+                  x: (start.x - rect.x) / rect.width,
+                  y: (start.y - rect.y) / rect.height,
+                },
+                -rotation,
+              ),
+            };
+      const points = stroke.points.map((p) => {
+        const screen = client(p);
+        return {
+          ...rotateVector({ x: (screen.x - start.x) / unit, y: (screen.y - start.y) / unit }, -rotation),
+          pressure: p.pressure,
+        };
+      });
+      return { ...stroke, anchor, points };
+    },
+    project(point, stroke) {
+      const anchor = stroke?.anchor;
+      if (!anchor) return point;
+      const surface = byId.get(
+        anchor.kind === 'page'
+          ? key(anchor.sourceId, anchor.pageIndex)
+          : key(anchor.sourceId, undefined, anchor.turnId),
+      );
+      if (!surface) return;
+      const { rect, rotation, unit, clip } = surface;
+      const offset = rotateVector(point, rotation);
+      const origin = anchor.kind === 'page' ? rotatePoint(anchor.point, rotation) : undefined;
+      const screen = origin
+        ? {
+            x: rect.x + origin.x * rect.width + offset.x * unit,
+            y: rect.y + origin.y * rect.height + offset.y * unit,
+          }
+        : {
+            x: rect.x + (point.x + (anchor.kind === 'text' ? anchor.offsetPx.x : 0)) * unit,
+            y: rect.y + (point.y + (anchor.kind === 'text' ? anchor.offsetPx.y : 0)) * unit,
+          };
+      if (clip && !contains(clip, screen)) return;
       return { ...world(screen), pressure: point.pressure };
     },
   };
@@ -165,8 +214,20 @@ export function selectInk(parts: InkPoint[][], polygon: Point[], shape: 'rect' |
   );
 }
 export function inkBounds(strokes: InkStroke[], geometry: InkGeometry): Rect | undefined {
-  const points = strokes.flatMap((stroke) => segments(stroke, geometry).flat());
-  if (!points.length) return;
-  const r = bounds(points);
-  return { x: r.x - 8, y: r.y - 8, width: Math.max(16, r.width + 16), height: Math.max(16, r.height + 16) };
+  let left = Infinity;
+  let top = Infinity;
+  let right = -Infinity;
+  let bottom = -Infinity;
+  for (const stroke of strokes) {
+    for (const point of stroke.points) {
+      const projected = geometry.project(point, stroke);
+      if (!projected) continue;
+      left = Math.min(left, projected.x);
+      top = Math.min(top, projected.y);
+      right = Math.max(right, projected.x);
+      bottom = Math.max(bottom, projected.y);
+    }
+  }
+  if (left === Infinity) return;
+  return { x: left - 8, y: top - 8, width: right - left + 16, height: bottom - top + 16 };
 }

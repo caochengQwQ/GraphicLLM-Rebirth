@@ -22,9 +22,16 @@ enum CaptureInbox {
         try JSONSerialization.data(withJSONObject: item).write(to: directory.appendingPathComponent(id + ".json"), options: .atomic)
     }
     static func pending() throws -> [[String: Any]] {
-        try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).filter { $0.pathExtension == "json" }.sorted { $0.lastPathComponent < $1.lastPathComponent }.map {
-            guard let item = try JSONSerialization.jsonObject(with: Data(contentsOf: $0)) as? [String: Any] else { throw CocoaError(.fileReadCorruptFile) }
-            return item
+        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        return try files.filter { $0.pathExtension == "json" }.sorted { $0.lastPathComponent < $1.lastPathComponent }.compactMap { file in
+            let key = file.deletingPathExtension().lastPathComponent
+            guard validID(key) else {
+                try FileManager.default.removeItem(at: file)
+                return nil
+            }
+            let data = try Data(contentsOf: file)
+            guard let item = try? JSONSerialization.jsonObject(with: data) else { return ["key": key] }
+            return ["key": key, "item": item]
         }
     }
     static func acknowledge(_ id: String) throws {

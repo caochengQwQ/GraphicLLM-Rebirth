@@ -1,3 +1,5 @@
+import { workspaceFixture } from '../fixtures/workspace';
+import { loadReadingWorkspace } from '../helpers/reading';
 import { expect, test, type Page } from '@playwright/test';
 import { configureSelection } from '../helpers/selection';
 
@@ -9,8 +11,7 @@ async function stroke(page: Page, y: number) {
   await page.mouse.up();
 }
 test.beforeEach(async ({ page }) => {
-  await page.goto('/');
-  await expect(page.locator('[data-node-id]')).toHaveCount(3);
+  await loadReadingWorkspace(page, workspaceFixture());
 });
 
 test('menus dismiss outside and stay beside their trigger after canvas zoom', async ({ page }) => {
@@ -62,8 +63,8 @@ test('eraser sweeps strokes, undo restores them, and a marquee can move, copy an
   await page.getByRole('button', { name: '复制笔迹', exact: true }).click();
   await expect(page.locator('.ink-layer')).toHaveAttribute('data-ink-count', '3');
   await page.getByRole('button', { name: '用笔迹提问', exact: true }).click();
-  await expect(page.locator('[data-kind=question] .node-attached-image')).toBeVisible();
-  await expect(page.locator('[data-kind=question] .reference-chip')).toHaveCount(0);
+  await expect(page.locator('[data-kind=dialog] .node-attached-image')).toBeVisible();
+  await expect(page.locator('[data-kind=dialog] .reference-chip')).toHaveCount(0);
 });
 
 test('a long stroke does not read layout or rebuild DOM per sample', async ({ page }) => {
@@ -127,10 +128,10 @@ test('independent capture window crops and hands off an image question without o
     });
   });
   await page.getByRole('button', { name: '模型设置', exact: true }).click();
-  await page.getByRole('button', { name: /连接模型/ }).click();
   await page.getByLabel('服务地址', { exact: true }).fill('https://capture.test/v1');
   await page.getByLabel('模型名称', { exact: true }).fill('vision-test');
-  await page.getByRole('button', { name: '保存设置' }).click();
+  await page.getByLabel('API Key', { exact: true }).fill('test-secret');
+  await page.getByRole('button', { name: '保存' }).click();
   const popupEvent = page.waitForEvent('popup');
   await page.getByRole('button', { name: '打开独立摘录窗口', exact: true }).click();
   const popup = await popupEvent;
@@ -166,7 +167,7 @@ test('independent capture window crops and hands off an image question without o
   await popup.getByRole('switch', { name: '同步到当前画布' }).check();
   await popup.getByRole('button', { name: '提问', exact: true }).click();
   await expect(page.locator('[data-node-id]')).toHaveCount(4);
-  const question = page.locator('[data-kind=question]').last();
+  const question = page.locator('[data-kind=dialog]').last();
   await expect(question).toHaveAttribute('data-status', 'answered');
   await expect(question).toContainText('Image received');
   await expect(popup.getByLabel('摘录回答')).toContainText('Image received');

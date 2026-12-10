@@ -1,16 +1,26 @@
 import type { Point, Rect } from './types';
 
 export const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
-export const bounds = (points: Point[]): Rect => {
-  const xs = points.map((p) => p.x),
-    ys = points.map((p) => p.y);
-  return {
-    x: Math.min(...xs),
-    y: Math.min(...ys),
-    width: Math.max(...xs) - Math.min(...xs),
-    height: Math.max(...ys) - Math.min(...ys),
-  };
-};
+export function bounds(points: Point[]): Rect {
+  if (!points.length) return { x: 0, y: 0, width: 0, height: 0 };
+  let { x: left, y: top } = points[0];
+  let right = left;
+  let bottom = top;
+  for (const { x, y } of points) {
+    left = Math.min(left, x);
+    right = Math.max(right, x);
+    top = Math.min(top, y);
+    bottom = Math.max(bottom, y);
+  }
+  return { x: left, y: top, width: right - left, height: bottom - top };
+}
+
+export function clampUnitRect(rect: Rect): Rect {
+  const clamp = (value: number) => Math.max(0, Math.min(1, value));
+  const x = clamp(rect.x);
+  const y = clamp(rect.y);
+  return { x, y, width: clamp(rect.x + rect.width) - x, height: clamp(rect.y + rect.height) - y };
+}
 export const contains = (rect: Rect, point: Point) =>
   point.x >= rect.x && point.x <= rect.x + rect.width && point.y >= rect.y && point.y <= rect.y + rect.height;
 export const intersects = (a: Rect, b: Rect) =>

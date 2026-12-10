@@ -11,7 +11,7 @@ try {
     env: { ...process.env, GRAPHICLLM_DEV: '' },
   });
   const main = await application.firstWindow();
-  await expect(main.locator('[data-node-id]')).toHaveCount(3);
+  await expect(main.locator('[data-node-id]')).toHaveCount(0);
   const helperEvent = application.waitForEvent('window');
   await main.getByRole('button', { name: '打开独立摘录窗口' }).click();
   const helper = await helperEvent;
@@ -51,17 +51,17 @@ try {
   await expect(helper.getByRole('switch', { name: '同步到当前画布' })).not.toBeChecked();
   await helper.getByRole('button', { name: '准备问题', exact: true }).click();
   await expect(helper.getByLabel('摘录回答')).toContainText('Controlled capture');
-  await expect(main.locator('[data-node-id]')).toHaveCount(3);
+  await expect(main.locator('[data-node-id]')).toHaveCount(0);
   await helper.getByRole('button', { name: '继续编辑摘录', exact: true }).click();
   await helper.getByRole('switch', { name: '同步到当前画布' }).check();
   await helper.getByRole('button', { name: '新建问题', exact: true }).click();
-  await expect(main.locator('[data-node-id]')).toHaveCount(4);
-  const created = main.locator('[data-kind=question]').last();
+  await expect(main.locator('[data-node-id]')).toHaveCount(1);
+  const created = main.locator('[data-kind=dialog]').last();
   await expect(created.locator('img')).toBeVisible();
   await expect(created.locator('.reference-chip')).toHaveCount(0);
   assert.equal((await main.evaluate(() => window.graphicllmDesktop.pendingCaptures())).length, 0);
   await main.reload();
-  await expect(main.locator('[data-node-id]')).toHaveCount(4);
+  await expect(main.locator('[data-node-id]')).toHaveCount(1);
   await main.evaluate(async () => {
     try {
       await window.graphicllmDesktop.captureScreen();

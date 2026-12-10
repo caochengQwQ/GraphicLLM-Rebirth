@@ -1,44 +1,59 @@
-import { buildContext } from '../core/graph';
-import { makeCanvas, makeNode, type ProviderSettings } from '../core/types';
+import { INTERRUPTED, type CaptureResult, type ProviderSettings } from '../core/types';
 import { generate } from './ai';
+import { parseDataUrl } from './assets';
 import { readCaptureResult, saveCaptureResult, type CaptureItem } from './capture';
+import { encodeModelImage } from './modelContext';
 
-/** Detached receipts never enter the workspace, graph history, or portable exports. */
+const completed = new Set<string>();
+
 export async function processDetachedCapture(
   item: CaptureItem,
   settings: ProviderSettings,
   apiKey: string,
   signal: AbortSignal,
+  onError: (error: Error) => void,
 ) {
-  const existing = await readCaptureResult(item.id);
-  if (existing && existing.status !== 'generating') return;
-  const node = makeNode(
-    item.mode === 'image' ? 'document' : 'question',
-    { x: 0, y: 0 },
-    item.mode === 'image' ? '图片摘录' : '关于图片的问题',
-  );
-  node.image = item.image;
-  node.captureId = item.id;
-  if (item.mode === 'image') node.content = item.question;
-  else node.question = item.question;
-  node.answerMode = settings.mode;
-  if (item.mode === 'ask') node.status = 'generating';
-  await saveCaptureResult(item.id, node);
-  if (item.mode !== 'ask') return;
-  const canvas = makeCanvas();
-  canvas.nodes = [node];
-  let writes: Promise<unknown> = Promise.resolve();
-  try {
-    await generate(settings, apiKey, buildContext(canvas, node.id), item.question, signal, (delta) => {
-      node.answer += delta;
-      const snapshot = structuredClone(node);
-      writes = writes.then(() => saveCaptureResult(item.id, snapshot));
-    });
-    node.status = 'answered';
-  } catch (error) {
-    node.status = 'error';
-    node.error = (error as Error).message || '生成失败，请重试。';
+  if (completed.has(item.id)) return;
+  const read = await readCaptureResult(item.id).catch((error: Error) => {
+    onError(error);
+  });
+  if (read) {
+    if (read.status === 'streaming')
+      await saveCaptureResult({ ...read, status: 'error', error: INTERRUPTED }).catch(onError);
+    completed.add(item.id);
+    return;
   }
-  await writes;
-  await saveCaptureResult(item.id, node);
+  const result: CaptureResult = {
+    id: item.id,
+    question: item.question,
+    answer: '',
+    status: item.mode === 'ask' ? 'streaming' : 'answered',
+  };
+  if (item.mode === 'ask') {
+    void saveCaptureResult({ ...result }).catch(onError);
+    try {
+      const image = await encodeModelImage(parseDataUrl(item.image));
+      await generate(
+        settings,
+        apiKey,
+        {
+          materials: '',
+          tail: `[TITLES]\n\n[QUESTION]\n${item.question}`,
+          upstreamImages: [],
+          turnImages: [image],
+        },
+        signal,
+        (delta) => {
+          result.answer += delta;
+        },
+      );
+      result.status = 'answered';
+    } catch (error) {
+      const message = (error as Error).message;
+      result.status = 'error';
+      result.error = apiKey ? message.replaceAll(apiKey, '[redacted]') : message;
+    }
+  }
+  completed.add(item.id);
+  await saveCaptureResult(result).catch(onError);
 }

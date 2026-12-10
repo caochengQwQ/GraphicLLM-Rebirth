@@ -1,71 +1,49 @@
-import type { Canvas, GraphNode, Point, Rect } from './types';
+import {
+  defaultNodeView,
+  type Canvas,
+  type CanvasViewState,
+  type DockSide,
+  type GraphNode,
+  type Point,
+  type Rect,
+} from './types';
 
-export function normalizeDocking(nodes: GraphNode[]): GraphNode[] {
-  const occupied = new Set<string>();
-  let changed = false;
-  const normalized = nodes.map((node) => {
-    if (!node.dock) return node;
-    if (
-      !['left', 'right'].includes(node.dock) ||
-      occupied.has(node.dock) ||
-      node.archivedAt ||
-      node.collapsed
-    ) {
-      changed = true;
-      return { ...node, dock: undefined };
-    }
-    occupied.add(node.dock);
-    return node;
-  });
-  return changed ? normalized : nodes;
-}
-
-/** Docking a source releases the previous source while retaining its floating rectangle. */
-export function dockNode(canvas: Canvas, id: string, patch: Partial<GraphNode>): Canvas {
-  return {
-    ...canvas,
-    nodes: canvas.nodes.map((node) =>
-      node.id === id
-        ? { ...node, ...patch }
-        : patch.dock && node.dock === patch.dock
-          ? { ...node, dock: undefined }
-          : node,
-    ),
-  };
-}
+export const dockSides = ['left', 'right'] as const;
+export const dockSide = (view: CanvasViewState, id: string): DockSide | undefined =>
+  dockSides.find((side) => view.dock[side] === id);
 
 export function dockLayout(canvas: Canvas, width: number, height: number) {
-  const nodes = canvas.nodes.filter((node) => node.dock && !node.archivedAt && !node.collapsed);
   const insets = { left: 0, right: 0, top: 0, bottom: 0 };
   const rects = new Map<string, Rect>();
-  for (const side of ['left', 'right'] as const) {
-    const node = nodes.find((item) => item.dock === side);
-    if (!node) continue;
-    const thickness = Math.min(width * 0.4, node.dockSize ?? 380);
+  for (const side of dockSides) {
+    const id = canvas.view.dock[side];
+    if (!id) continue;
+    const thickness = Math.min(width * 0.4, canvas.view.dockSize[side]);
     insets[side] = thickness;
-    rects.set(node.id, { x: side === 'left' ? 0 : width - thickness, y: 0, width: thickness, height });
+    rects.set(id, { x: side === 'left' ? 0 : width - thickness, y: 0, width: thickness, height });
   }
   return { insets, rects };
 }
 
-/** Whole-document inputs do not bind; downstream branches inherit all selected-region roots. */
-export function scrollBindings(canvas: Canvas): Map<string, Set<string>> {
+export function scrollBindings(canvas: Canvas): Map<string, Set<DockSide>> {
   const nodes = new Map(canvas.nodes.map((node) => [node.id, node]));
-  const bindings = new Map<string, Set<string>>();
+  const bindings = new Map<string, Set<DockSide>>();
   const visiting = new Set<string>();
-  const walk = (node: GraphNode): Set<string> => {
-    if (bindings.has(node.id)) return bindings.get(node.id)!;
-    if (visiting.has(node.id)) return new Set();
+  const walk = (node: GraphNode): Set<DockSide> => {
+    const existing = bindings.get(node.id);
+    if (existing) return existing;
+    if (visiting.has(node.id)) throw new Error('引用关系存在循环。');
     visiting.add(node.id);
-    const roots = new Set<string>();
-    if (!node.dock && !node.archivedAt) {
+    const roots = new Set<DockSide>();
+    if (!dockSide(canvas.view, node.id) && !node.archivedAt) {
       for (const reference of node.references) {
         const source = nodes.get(reference.sourceId);
         if (!source || source.archivedAt) continue;
-        if (source.dock && !source.collapsed) {
-          if (reference.selection.kind !== 'whole') roots.add(source.id);
+        const side = dockSide(canvas.view, source.id);
+        if (side) {
+          if (reference.selection.kind !== 'whole') roots.add(side);
         } else {
-          for (const id of walk(source)) roots.add(id);
+          for (const root of walk(source)) roots.add(root);
         }
       }
     }
@@ -77,44 +55,109 @@ export function scrollBindings(canvas: Canvas): Map<string, Set<string>> {
   return bindings;
 }
 
+export function boundSide(bindings: ReturnType<typeof scrollBindings>, nodeId: string) {
+  const sides = bindings.get(nodeId);
+  return sides?.size === 1 ? [...sides][0] : undefined;
+}
+
+export function displayOffset(
+  view: CanvasViewState,
+  bindings: ReturnType<typeof scrollBindings>,
+  nodeId: string,
+) {
+  const side = boundSide(bindings, nodeId);
+  return side ? view.dockOffsets[side] - (view.dockBaselines[nodeId] ?? 0) : 0;
+}
+
+export function displayRect(
+  node: GraphNode,
+  view: CanvasViewState,
+  bindings: ReturnType<typeof scrollBindings>,
+  docked?: Rect,
+): Rect {
+  if (docked) {
+    const { x, y, zoom } = view.viewport;
+    return {
+      x: (docked.x - x) / zoom,
+      y: (docked.y - y) / zoom,
+      width: docked.width / zoom,
+      height: docked.height / zoom,
+    };
+  }
+  return {
+    x: node.x,
+    y: node.y + displayOffset(view, bindings, node.id),
+    width: node.width,
+    height: node.height,
+  };
+}
+
+export function canonicalY(screenTop: number, view: CanvasViewState, offset: number) {
+  return (screenTop - view.viewport.y) / view.viewport.zoom - offset;
+}
+
+export function updateDockBindings(before: Canvas, after: Canvas): CanvasViewState {
+  const previous = scrollBindings(before);
+  const next = scrollBindings(after);
+  const view = after.view;
+  const baselines: CanvasViewState['dockBaselines'] = {};
+  for (const node of after.nodes) {
+    const side = boundSide(next, node.id);
+    if (!side) continue;
+    baselines[node.id] =
+      boundSide(previous, node.id) === side && before.view.dock[side] === view.dock[side]
+        ? (view.dockBaselines[node.id] ?? view.dockOffsets[side])
+        : view.dockOffsets[side];
+  }
+  if (
+    Object.keys(baselines).length === Object.keys(view.dockBaselines).length &&
+    Object.entries(baselines).every(([id, baseline]) => view.dockBaselines[id] === baseline)
+  )
+    return view;
+  return { ...view, dockBaselines: baselines };
+}
+
+export function setDock(view: CanvasViewState, id: string, side?: DockSide) {
+  const dock = { ...view.dock };
+  const dockOffsets = { ...view.dockOffsets };
+  const dockFollowPaused = { ...view.dockFollowPaused };
+  for (const key of dockSides) {
+    if (dock[key] === id || key === side) {
+      delete dock[key];
+      dockOffsets[key] = 0;
+      dockFollowPaused[key] = false;
+    }
+  }
+  if (side) dock[side] = id;
+  return { ...view, dock, dockOffsets, dockFollowPaused };
+}
+
 export interface ReadingPosition {
   top: number;
   left: number;
 }
 
-/** Apply actual, clamped scroll distances in screen pixels, preserving graph coordinates on save. */
 export function applyReadingScroll(
-  canvas: Canvas,
+  view: CanvasViewState,
   positions: Map<string, ReadingPosition>,
   pan: Point = { x: 0, y: 0 },
-): Canvas {
-  const bindings = scrollBindings(canvas);
-  const deltas = new Map(
-    canvas.nodes.map((node) => [
-      node.id,
-      (positions.get(node.id)?.top ?? node.scrollTop ?? 0) - (node.scrollTop ?? 0),
-    ]),
-  );
+): CanvasViewState {
+  const nodes = { ...view.nodes };
+  const dockOffsets = { ...view.dockOffsets };
+  for (const [id, position] of positions) {
+    nodes[id] = { ...(nodes[id] ?? defaultNodeView), scrollTop: position.top, scrollLeft: position.left };
+  }
+  for (const side of dockSides) {
+    const id = view.dock[side];
+    if (!id || view.dockFollowPaused[side]) continue;
+    const previous = view.nodes[id]?.scrollTop ?? 0;
+    const delta = (positions.get(id)?.top ?? previous) - previous;
+    dockOffsets[side] += (-delta - pan.y) / view.viewport.zoom;
+  }
   return {
-    ...canvas,
-    viewport: { ...canvas.viewport, x: canvas.viewport.x + pan.x, y: canvas.viewport.y + pan.y },
-    nodes: canvas.nodes.map((node) => {
-      const position = positions.get(node.id);
-      const roots = bindings.get(node.id)!;
-      // Joint branches belong to the center; side scrolling never competes for their position.
-      const dy = roots.size === 1 ? (-pan.y - (deltas.get([...roots][0]) ?? 0)) / canvas.viewport.zoom : 0;
-      if (!position && !dy) return node;
-      return {
-        ...node,
-        ...(position ? { scrollTop: position.top, scrollLeft: position.left } : {}),
-        y: node.y + dy,
-        references:
-          dy && node.references.some((ref) => ref.route)
-            ? node.references.map((ref) =>
-                ref.route ? { ...ref, route: { ...ref.route, y: ref.route.y + dy } } : ref,
-              )
-            : node.references,
-      };
-    }),
+    ...view,
+    nodes,
+    dockOffsets,
+    viewport: { ...view.viewport, x: view.viewport.x + pan.x, y: view.viewport.y + pan.y },
   };
 }

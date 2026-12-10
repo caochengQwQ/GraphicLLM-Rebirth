@@ -2,10 +2,28 @@ import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { Markdown } from '../components/Markdown';
 import type { Canvas } from '../core/types';
-import { download } from './persistence';
+import { download, getAsset } from './persistence';
 import { captureNativeCanvas, isNativeApp } from './native';
 
 /** A paginated reading copy accompanies the visible canvas overview. */
+import { assetBlob } from './assets';
+import { openPdf, pdfEngine } from './pdf';
+import { uid } from '../core/types';
+
+async function pdfText(hash: string) {
+  const asset = await getAsset(hash);
+  if (!asset) throw new Error('PDF 原文件缺失，请重新导入工作区。');
+  const engine = await pdfEngine();
+  const doc = await openPdf(uid(), assetBlob(asset));
+  try {
+    const pages: string[] = [];
+    for (const page of doc.pages) pages.push(await engine.extractText(doc, [page.index]).toPromise());
+    return pages.join('\n\n');
+  } finally {
+    await engine.closeDocument(doc).toPromise();
+  }
+}
+
 export async function exportCanvasPdf(canvas: Canvas) {
   const [{ toPng }, { jsPDF }] = await Promise.all([import('html-to-image'), import('jspdf')]);
   await document.fonts.ready;
@@ -117,6 +135,20 @@ export async function exportCanvasPdf(canvas: Canvas) {
     img.style.cssText = `display:block;max-width:100%;max-height:${maxHeight}px;object-fit:contain;margin:14px 0 22px;border:1px solid #e0e9e4;border-radius:5px`;
     append(img);
   };
+  const includeImage = async (hash: string, alt: string, height: number) => {
+    const asset = await getAsset(hash);
+    if (!asset) throw new Error('找不到部分 PDF 原文件，无法完整导出。');
+    const url = URL.createObjectURL(assetBlob(asset));
+    try {
+      await image(url, alt, height);
+      // Keep the URL until the output pages have been rendered.
+      imageUrls.push(url);
+    } catch (error) {
+      URL.revokeObjectURL(url);
+      throw error;
+    }
+  };
+  const imageUrls: string[] = [];
   try {
     sheet();
     const title = element('h1', canvas.title);
@@ -139,26 +171,28 @@ export async function exportCanvasPdf(canvas: Canvas) {
       heading.style.cssText = 'font-size:22px;line-height:1.6;margin:0 0 16px';
       append(heading);
       paragraph(
-        `${node.kind === 'document' ? '材料' : node.kind === 'conversation' ? 'AI 对话基底' : '问题节点'}${node.archivedAt ? ' · 已归档' : ''}${node.collapsed ? ' · 已折叠' : ''}`,
+        `${node.kind === 'document' ? '材料' : '问答对话'}${node.archivedAt ? ' · 已归档' : ''}${node.collapsed ? ' · 已折叠' : ''}`,
       );
-      if (node.image) await image(node.image, '节点附图', 540);
+      if (node.imageAssetId) await includeImage(node.imageAssetId, '节点附图', 540);
       for (const reference of node.references) {
         paragraph(
           `引用：${titles.get(reference.sourceId) ?? '来源'}${reference.selection.pageIndex !== undefined ? ` · 第 ${reference.selection.pageIndex + 1} 页` : ''}\n${reference.selection.kind === 'whole' ? '整个来源' : reference.selection.quote || '区域图像'}`,
         );
-        if (reference.selection.image) await image(reference.selection.image, '引用区域快照', 450);
+        if (reference.selection.imageAssetId)
+          await includeImage(reference.selection.imageAssetId, '引用区域快照', 450);
       }
-      if (node.kind === 'question') {
-        paragraph(`问题：${node.question || '（尚未输入）'}`);
-        addMarkdown(node.answer || '（尚未回答）');
-      } else {
-        addMarkdown(node.content, node.documentFormat === 'text');
-        if (node.answer) {
-          paragraph(`进行中的问题：${node.question}`);
-          addMarkdown(node.answer);
+      if (node.kind === 'dialog') {
+        for (const turn of node.turns) {
+          paragraph(`问题：${turn.question}`);
+          for (const hash of turn.imageAssetIds ?? []) await includeImage(hash, '节点附图', 540);
+          addMarkdown(turn.answer);
+          if (turn.error) paragraph(turn.error);
         }
-      }
-      if (node.error) paragraph(`状态：${node.error}`);
+      } else
+        addMarkdown(
+          node.assetId ? await pdfText(node.assetId) : node.content,
+          node.documentFormat === 'text',
+        );
     }
     await document.fonts.ready;
     const pdf = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
@@ -184,6 +218,7 @@ export async function exportCanvasPdf(canvas: Canvas) {
     });
     await download(pdf.output('blob'), `${canvas.title.replace(/[\\/:*?"<>|]/g, '_')}.pdf`);
   } finally {
+    imageUrls.forEach((url) => URL.revokeObjectURL(url));
     container.remove();
   }
 }

@@ -1,115 +1,80 @@
-import { describe, expect, it } from 'vitest';
-import { initialWorkspace } from '../../src/core/seed';
-import { closeTab, newTab, openTab, reopenTab } from '../../src/core/tabs';
+import { expect, it } from 'vitest';
+import { workspaceFixture } from '../fixtures/workspace';
+import { WorkspaceStore } from '../../src/core/store';
+import { closeTab, newTab, reopenTab } from '../../src/core/tabs';
 import { copyNodes, parseNodeClipboard, pasteNodes } from '../../src/services/nodeClipboard';
-import { buildContext, createQuestion, serializeContext } from '../../src/core/graph';
-import { makeNode, wholeSource } from '../../src/core/types';
-import { dockLayout } from '../../src/core/docking';
-import { validateWorkspace } from '../../src/services/persistence';
+import { buildContext } from '../../src/core/context';
 import { shortcutFor } from '../../src/core/shortcuts';
 
-describe('canvas tabs', () => {
-  it('closes without deleting data, restores in order, and keeps a blank tab after the last close', () => {
-    const initial = initialWorkspace(),
-      first = initial.activeCanvasId;
-    let workspace = newTab(initial),
-      second = workspace.activeCanvasId;
-    workspace = closeTab(workspace, first);
-    expect(workspace.canvases[0]).toEqual(initial.canvases[0]);
-    expect(workspace.openCanvasIds).toEqual([second]);
-    workspace = closeTab(workspace, second);
-    expect(workspace.openCanvasIds).toHaveLength(1);
-    expect(workspace.canvases.at(-1)!.nodes).toEqual([]);
-    workspace = reopenTab(workspace);
-    expect(workspace.activeCanvasId).toBe(second);
-    workspace = reopenTab(workspace);
-    expect(workspace.activeCanvasId).toBe(first);
-    expect(workspace.openCanvasIds[0]).toBe(first);
-    expect(validateWorkspace(workspace)).toEqual(workspace);
-  });
-  it('migrates old saved workspaces and reopens a closed canvas through source navigation', () => {
-    const legacy = initialWorkspace() as unknown as Record<string, unknown>;
-    delete legacy.openCanvasIds;
-    delete legacy.closedTabs;
-    const migrated = validateWorkspace(legacy);
-    expect(migrated.openCanvasIds).toEqual([migrated.activeCanvasId]);
-    const closed = closeTab(migrated, migrated.activeCanvasId);
-    const opened = openTab(closed, migrated.activeCanvasId);
-    expect(opened.closedTabs).toEqual([]);
-    expect(opened.activeCanvasId).toBe(migrated.activeCanvasId);
-  });
+function fixture() {
+  const records = workspaceFixture();
+  const store = new WorkspaceStore(records);
+  const source = store.getCanvas(records.workspace.activeCanvasId)!;
+  store.updateWorkspace(newTab);
+  const target = store.getCanvas(store.get().document.workspace.activeCanvasId)!;
+  return { store, source, target };
+}
+
+it('closes and reopens canvases without deleting their records or adding history', () => {
+  const { store, source, target } = fixture();
+  store.updateWorkspace((doc) => closeTab(doc, source.id));
+  expect(store.getCanvas(source.id)?.nodes).toEqual(source.nodes);
+  expect(store.get().document.workspace.openCanvasIds).toEqual([target.id]);
+  store.updateWorkspace((doc) => closeTab(doc, target.id));
+  const workspace = store.get().document.workspace;
+  expect(workspace.openCanvasIds).toHaveLength(1);
+  expect(store.getCanvas(workspace.activeCanvasId)?.nodes).toEqual([]);
+  store.updateWorkspace(reopenTab);
+  expect(store.get().document.workspace.activeCanvasId).toBe(target.id);
+  store.updateWorkspace(reopenTab);
+  expect(store.get().document.workspace.activeCanvasId).toBe(source.id);
+  expect(store.canUndo()).toBe(false);
 });
-describe('node clipboard', () => {
-  it('remaps internal edges and keeps external context within the same canvas', () => {
-    const w = initialWorkspace(),
-      c = w.canvases[0],
-      question = c.nodes[2],
-      source = c.nodes[0];
-    const payload = copyNodes(c, [source.id, question.id]);
-    const result = pasteNodes(w, parseNodeClipboard(JSON.stringify(payload)), c.id, { x: 100, y: 100 });
-    const [sourceId, questionId] = payload.selectedIds.map(
-      (id) => result.ids[payload.selectedIds.indexOf(id)],
-    );
-    const copied = result.workspace.canvases[0].nodes.find((n) => n.id === questionId)!;
-    expect(copied.references[0].sourceId).toBe(sourceId);
-    expect(copied.references[0].id).not.toBe(question.references[0].id);
-    expect(result.workspace.canvases[0].nodes).toHaveLength(5);
-    const single = pasteNodes(w, copyNodes(c, [question.id]), c.id, { x: 500, y: 500 });
-    expect(single.workspace.canvases[0].nodes.at(-1)!.references[0].sourceId).toBe(source.id);
-  });
-  it('carries only required ancestors across tabs and preserves source references on cut', () => {
-    const w = newTab(initialWorkspace()),
-      sourceCanvas = w.canvases[0],
-      q = sourceCanvas.nodes[2];
-    const result = pasteNodes(w, copyNodes(sourceCanvas, [q.id]), w.activeCanvasId, { x: 40, y: 50 }, true);
-    const destination = result.workspace.canvases[1];
-    expect(destination.nodes).toHaveLength(2);
-    expect(result.supportCount).toBe(1);
-    expect(destination.nodes.filter((n) => !n.archivedAt).map((n) => n.id)).toEqual(result.ids);
-    expect(serializeContext(buildContext(destination, result.ids[0]))).toContain(
-      sourceCanvas.nodes[0].content.split('\n')[0],
-    );
-    expect(result.workspace.canvases[0].nodes[2].archivedAt).toBeTruthy();
-    expect(validateWorkspace(result.workspace)).toBeTruthy();
-  });
-  it('moves the original nodes on same-canvas cut and rejects malformed clipboards', () => {
-    const w = initialWorkspace(),
-      c = w.canvases[0],
-      source = c.nodes[0];
-    const moved = pasteNodes(w, copyNodes(c, [source.id]), c.id, { x: 900, y: 800 }, true);
-    expect(moved.ids).toEqual([source.id]);
-    expect(moved.workspace.canvases[0].nodes).toHaveLength(3);
-    expect(moved.workspace.canvases[0].nodes[2].references).toEqual(c.nodes[2].references);
-    expect(moved.workspace.canvases[0].nodes[0]).toMatchObject({ x: 900, y: 800 });
-    expect(() => parseNodeClipboard('{"format":"graphicllm-nodes"}')).toThrow();
-  });
+
+it('remaps internal edges and keeps same-canvas external references live', () => {
+  const { source } = fixture();
+  const [doc, , dialog] = source.nodes;
+  const payload = parseNodeClipboard(JSON.stringify(copyNodes(source, [doc.id, dialog.id])));
+  const result = pasteNodes(payload, source, { x: 32, y: 32 });
+  const [copy, branch] = result.target.nodes.slice(-2);
+  expect(branch.references[0].sourceId).toBe(copy.id);
+  expect(branch.references[0].id).not.toBe(dialog.references[0].id);
+  expect(copy.x).toBe(doc.x + 32);
+  const single = pasteNodes(copyNodes(source, [dialog.id]), source, { x: 32, y: 32 });
+  expect(single.target.nodes.at(-1)?.references[0].sourceId).toBe(doc.id);
 });
-it('freezes the conversation version inherited by a branch while the base continues', () => {
-  const w = initialWorkspace(),
-    canvas = w.canvases[0];
-  const conversation = makeNode('conversation', { x: 0, y: 0 });
-  conversation.content = 'Earlier exchange';
-  canvas.nodes.push(conversation);
-  const branch = createQuestion(canvas, [wholeSource(conversation)], { x: 200, y: 300 });
-  conversation.content += '\nLater exchange must not leak';
-  expect(serializeContext(buildContext(branch.canvas, branch.node.id))).toContain('Earlier exchange');
-  expect(serializeContext(buildContext(branch.canvas, branch.node.id))).not.toContain('Later exchange');
-  const free = createQuestion(canvas, [], { x: 20, y: 30 });
-  expect(buildContext(free.canvas, free.node.id).ordered).toEqual([]);
+
+it('keeps cross-canvas sources as frozen blocks with the original IDs and seq without hidden nodes', () => {
+  const { store, source, target } = fixture();
+  const [doc, , dialog] = source.nodes;
+  const copied = pasteNodes(copyNodes(source, [dialog.id]), target, { x: 32, y: 32 });
+  expect(copied.target.nodes).toHaveLength(1);
+  const [node] = copied.target.nodes;
+  expect(node.references).toEqual([]);
+  expect(node.frozenInputs).toMatchObject([{ id: doc.id, seq: doc.seq, text: doc.content }]);
+  expect(buildContext({}, { ...node, turns: [] }, 'Why?').materials).toContain(doc.content);
+
+  const moved = pasteNodes(copyNodes(source, [doc.id]), target, { x: 32, y: 32 }, true, source);
+  expect(moved.source?.nodes.some((node) => node.id === doc.id)).toBe(false);
+  expect(moved.source?.nodes.find((node) => node.id === dialog.id)?.frozenInputs).toMatchObject([
+    { id: doc.id },
+  ]);
+  expect(moved.target.nodes[0].id).toBe(doc.id);
+  store.replaceCanvases([moved.source!, moved.target]);
+  expect(store.get().document.nodesById[doc.id].canvasId).toBe(target.id);
+  expect(store.canUndo()).toBe(false);
 });
-it('allocates full-height panels on the left and right edges', () => {
-  const canvas = initialWorkspace().canvases[0];
-  canvas.nodes = ['left', 'right'].map((side) => ({
-    ...makeNode('document', { x: 50, y: 50 }),
-    dock: side as 'left',
-    dockSize: 200,
-  }));
-  const result = dockLayout(canvas, 1200, 900);
-  expect(result.insets).toEqual({ left: 200, right: 200, top: 0, bottom: 0 });
-  expect(result.rects.get(canvas.nodes[0].id)).toEqual({ x: 0, y: 0, width: 200, height: 900 });
-  expect(result.rects.get(canvas.nodes[1].id)).toEqual({ x: 1000, y: 0, width: 200, height: 900 });
+
+it('moves objects in place for a same-canvas cut and rejects malformed clipboard data', () => {
+  const { source } = fixture();
+  const doc = source.nodes[0];
+  const result = pasteNodes(copyNodes(source, [doc.id]), source, { x: 32, y: 32 }, true, source);
+  expect(result.target.nodes).toHaveLength(3);
+  expect(result.target.nodes[0]).toMatchObject({ id: doc.id, x: doc.x + 32, y: doc.y + 32 });
+  expect(() => parseNodeClipboard('{"format":"graphicllm-nodes"}')).toThrow();
 });
-it('maps Ctrl and Cmd commands and ignores IME or Alt combinations', () => {
+
+it('maps Ctrl and Cmd history and tabs and ignores IME or Alt combinations', () => {
   for (const modifier of ['ctrlKey', 'metaKey']) {
     const base = {
       key: 't',

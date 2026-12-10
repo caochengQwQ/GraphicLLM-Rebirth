@@ -1,21 +1,8 @@
+import { mockModel } from '../helpers/model';
+import { workspaceFixture } from '../fixtures/workspace';
+import { loadReadingWorkspace, readingState as readWorkspace } from '../helpers/reading';
 import { test, expect, type Page } from '@playwright/test';
-import type { Workspace } from '../../src/core/types';
 
-async function readWorkspace(page: Page): Promise<Workspace> {
-  return page.evaluate(
-    () =>
-      new Promise((resolve) => {
-        const request = indexedDB.open('graphicllm');
-        request.onsuccess = () => {
-          const get = request.result.transaction('workspace').objectStore('workspace').get('current');
-          get.onsuccess = () => {
-            resolve(get.result);
-            request.result.close();
-          };
-        };
-      }),
-  );
-}
 async function menu(page: Page, name: string, point = { x: 1200, y: 650 }) {
   await page.mouse.click(point.x, point.y, { button: 'right' });
   await page.getByRole('menuitem', { name, exact: true }).click();
@@ -37,8 +24,7 @@ async function shortcut(page: Page, key: string, shiftKey = false, metaKey = fal
   );
 }
 test.beforeEach(async ({ page }) => {
-  await page.goto('/');
-  await expect(page.locator('[data-node-id]')).toHaveCount(3);
+  await loadReadingWorkspace(page, workspaceFixture());
 });
 
 test('mouse close and Ctrl/Cmd tab commands retain canvases and reopen them after reload', async ({
@@ -56,6 +42,7 @@ test('mouse close and Ctrl/Cmd tab commands retain canvases and reopen them afte
   await expect(page.locator('[data-canvas-tab]')).toHaveCount(1);
   await expect.poll(async () => (await readWorkspace(page)).closedTabs.length).toBe(1);
   await page.reload();
+  await expect(page.getByTestId('canvas')).toBeVisible();
   await shortcut(page, 't', true);
   await expect(page.locator('[data-node-id]')).toHaveCount(3);
   await shortcut(page, 'w');
@@ -66,18 +53,19 @@ test('mouse close and Ctrl/Cmd tab commands retain canvases and reopen them afte
 
 test('blank-space menu creates a focused, sourceless question without another base', async ({ page }) => {
   await shortcut(page, 't');
-  await menu(page, '新建无源问题', { x: 500, y: 310 });
-  const node = page.locator('[data-kind="question"]');
+  await mockModel(page, 'Standalone response');
+  await menu(page, '新建对话', { x: 500, y: 310 });
+  const node = page.locator('[data-kind="dialog"]');
   await expect(node).toHaveCount(1);
   await expect(node.locator('textarea')).toBeFocused();
   await expect(node.locator('.reference-chip')).toHaveCount(0);
   await node.locator('textarea').fill('Explain this without documents');
   await node.locator('textarea').press('Control+Enter');
   await expect(node).toHaveAttribute('data-status', 'answered');
-  await expect(node).toContainText('0 处直接引用');
+  await expect(node).toContainText('0 处引用');
 });
 
-test('normal AI conversation continues with message roles, while an earlier branch stays frozen', async ({
+test('continuing a dialog sends earlier turn blocks while a branch stays at its referenced turn', async ({
   page,
 }) => {
   const requests: Record<string, unknown>[] = [];
@@ -89,14 +77,14 @@ test('normal AI conversation continues with message roles, while an earlier bran
     });
   });
   await page.getByRole('button', { name: '模型设置', exact: true }).click();
-  await page.getByRole('button', { name: /连接模型/ }).click();
   await page.getByLabel('服务地址', { exact: true }).fill('https://conversation.test/v1');
   await page.getByLabel('模型名称', { exact: true }).fill('test-chat');
-  await page.getByRole('button', { name: '保存设置' }).click();
+  await page.getByLabel('API Key', { exact: true }).fill('test-secret');
+  await page.getByRole('button', { name: '保存' }).click();
   await shortcut(page, 't');
-  await menu(page, '新建 AI 对话基底', { x: 260, y: 180 });
-  const chat = page.locator('[data-kind="conversation"]'),
-    composer = chat.getByRole('textbox', { name: '对话消息' });
+  await menu(page, '新建对话', { x: 260, y: 180 });
+  const chat = page.locator('[data-kind="dialog"]').first(),
+    composer = chat.getByRole('textbox');
   await expect(composer).toBeFocused();
   await composer.fill('First question');
   await composer.press('Control+Enter');
@@ -110,12 +98,11 @@ test('normal AI conversation continues with message roles, while an earlier bran
   await composer.fill('Later question');
   await composer.press('Control+Enter');
   await expect(chat).toContainText('Answer number 2');
-  expect(requests[1].input).toEqual([
-    { role: 'user', content: 'First question' },
-    { role: 'assistant', content: 'Answer number 1' },
-    { role: 'user', content: 'Later question' },
-  ]);
-  const branch = page.locator('[data-kind="question"]');
+  const [materials, tail] = requests[1].input as { role: string; content: { text: string }[] }[];
+  expect(materials.content[0].text).toContain('type=turn parents=]\nQ: First question\nA: Answer number 1');
+  expect(tail.content[0].text).toContain('Later question');
+  const branchId = (await page.locator('[data-kind="dialog"][data-status=draft]').getAttribute('data-node-id'))!;
+  const branch = page.locator(`[data-node-id="${branchId}"]`);
   await branch.locator('textarea').fill('Explore the first answer');
   await branch.locator('textarea').press('Control+Enter');
   await expect(branch).toHaveAttribute('data-status', 'answered');
@@ -137,11 +124,10 @@ test('ink crosses the window boundary in either direction and remains above the 
   await page.mouse.move(box.x + 130, box.y + 265, { steps: 24 });
   await page.mouse.up();
   await expect(page.locator('.ink-layer')).toHaveAttribute('data-ink-count', '2');
+  await expect.poll(async () => (await readWorkspace(page)).canvases[0].ink.length).toBe(2);
   const ink = (await readWorkspace(page)).canvases[0].ink;
-  expect(
-    ink.every((stroke) => stroke.points.some((p) => p.anchor) && stroke.points.some((p) => !p.anchor)),
-  ).toBe(true);
-  expect(ink[0].points.length).toBeGreaterThan(10);
+  expect(ink.every((stroke) => !stroke.anchor)).toBe(true);
+  expect(ink.every((stroke) => stroke.points.length > 10)).toBe(true);
   expect(
     await page
       .locator('.ink-layer canvas')
@@ -165,8 +151,8 @@ test('bases dock to either side, resize at the free edge, stay fixed under zoom,
 }) => {
   const source = page.locator('[data-kind="document"]');
   for (const [name, side] of [
-    ['固定左侧', 'left'],
-    ['固定右侧', 'right'],
+    ['贴左', 'left'],
+    ['贴右', 'right'],
   ] as const) {
     await source.getByRole('button', { name: /更多操作/ }).click();
     await page.getByRole('button', { name, exact: true }).click();
@@ -180,7 +166,7 @@ test('bases dock to either side, resize at the free edge, stay fixed under zoom,
     expect(after).toEqual(before);
   }
   await source.getByRole('button', { name: /更多操作/ }).click();
-  await page.getByRole('button', { name: '固定左侧', exact: true }).click();
+  await page.getByRole('button', { name: '贴左', exact: true }).click();
   const before = (await source.boundingBox())!,
     handle = (await source.locator('.dock-resize-handle').boundingBox())!;
   await page.mouse.move(handle.x + 3, handle.y + 100);
@@ -190,10 +176,11 @@ test('bases dock to either side, resize at the free edge, stay fixed under zoom,
   await expect.poll(async () => (await source.boundingBox())!.width).toBeGreaterThan(before.width + 30);
   await page.getByRole('button', { name: '适应画布', exact: true }).click();
   await page.screenshot({ path: 'test-results/docked-base.png' });
+  await expect.poll(async () => !!(await readWorkspace(page)).canvases[0].view.dock.left).toBe(true);
   await page.reload();
   await expect(source).toHaveClass(/docked-left/);
   await source.getByRole('button', { name: /更多操作/ }).click();
-  await page.getByRole('button', { name: '窗口化', exact: true }).click();
+  await page.getByRole('button', { name: '浮动', exact: true }).click();
   await expect(source).not.toHaveClass(/docked-node/);
 });
 
@@ -216,8 +203,8 @@ test('node copy cut and paste remap references and keep text editing native', as
   await page.getByTestId('canvas').focus();
   await page.keyboard.press(`${modifier}+v`);
   await expect(page.locator('[data-kind="document"]')).toHaveCount(1);
-  await menu(page, '新建无源问题', { x: 850, y: 650 });
-  const input = page.getByRole('textbox', { name: '输入问题' });
+  await menu(page, '新建对话', { x: 850, y: 650 });
+  const input = page.getByRole('textbox', { name: '输入问题…' });
   await input.fill('ordinary text');
   await input.selectText();
   await page.keyboard.press(`${modifier}+c`);

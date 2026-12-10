@@ -161,9 +161,23 @@ module.exports = function installCapture({ getMain, ensureMain, preload, develop
     if (!allowed(event, [getMain()])) throw new Error('Invalid window.');
     await fs.mkdir(directory, { recursive: true });
     const names = (await fs.readdir(directory)).filter((name) => name.endsWith('.json'));
-    return Promise.all(
-      names.map(async (name) => JSON.parse(await fs.readFile(path.join(directory, name), 'utf8'))),
+    const pending = await Promise.all(
+      names.map(async (name) => {
+        const file = path.join(directory, name);
+        const key = name.slice(0, -5);
+        if (!validID(key)) {
+          await fs.rm(file, { force: true });
+          return;
+        }
+        const contents = await fs.readFile(file, 'utf8');
+        try {
+          return { key, item: JSON.parse(contents) };
+        } catch {
+          return { key };
+        }
+      }),
     );
+    return pending.filter(Boolean);
   });
   ipcMain.handle('capture:ack', async (event, id) => {
     if (!allowed(event, [getMain()]) || !validID(id)) throw new Error('Invalid capture.');

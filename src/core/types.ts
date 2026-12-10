@@ -1,20 +1,58 @@
 export type Point = { x: number; y: number };
 export type Rect = Point & { width: number; height: number };
+export type NodeKind = 'document' | 'dialog';
+export type NodeSizePreset = 'S' | 'M' | 'L';
 export type SelectionKind = 'whole' | 'text' | 'rect' | 'lasso';
+
+export const NODE_SIZES: Record<NodeSizePreset, { width: number; height: number }> = {
+  S: { width: 360, height: 260 },
+  M: { width: 520, height: 480 },
+  L: { width: 680, height: 760 },
+};
+export const NODE_MIN_SIZE = { width: 300, height: 200 };
+
+export interface TextInkAnchor {
+  kind: 'text';
+  sourceId: string;
+  turnId?: string;
+  blockIndex: number;
+  charStart: number;
+  charEnd: number;
+  offsetPx: Point;
+}
+
+export interface PageInkAnchor {
+  kind: 'page';
+  sourceId: string;
+  pageIndex: number;
+  point: Point;
+}
+
+export type InkAnchor = TextInkAnchor | PageInkAnchor;
+
+export interface InkPoint extends Point {
+  pressure: number;
+}
+
+export interface InkStroke {
+  id: string;
+  canvasId: string;
+  points: InkPoint[];
+  anchor?: InkAnchor;
+  color: string;
+  width: number;
+}
 
 export interface SourceSelection {
   kind: SelectionKind;
   quote: string;
+  turnId?: string;
   pageIndex?: number;
-  /** Unrotated page coordinates, normalized to [0, 1]. */
   rects?: Rect[];
   polygon?: Point[];
-  /** Text offsets preserve anchors across reflow in ordinary text sources. */
   startOffset?: number;
   endOffset?: number;
-  image?: string;
-  /** Freeze a conversation base at the moment a branch is created. */
-  conversationSnapshot?: string;
+  imageAssetId?: string;
 }
 
 export interface Reference {
@@ -25,92 +63,201 @@ export interface Reference {
 }
 
 export type InputSource = Omit<Reference, 'id' | 'route'>;
-export type NodeKind = 'document' | 'conversation' | 'question';
-export type DocumentFormat = 'markdown' | 'text';
-export type QuestionStatus = 'draft' | 'generating' | 'answered' | 'error';
-export const QUESTION_SIZE = { width: 370, height: 340 };
+
+export interface FrozenContextBlock {
+  id: string;
+  seq: number;
+  parentIds: string[];
+  sourceTitle: string;
+  kind: 'document' | 'turn' | 'image';
+  text: string;
+  assetId?: string;
+  imageAssetId?: string;
+  selection?: SourceSelection;
+}
+
+export interface Turn {
+  id: string;
+  seq: number;
+  question: string;
+  answer: string;
+  status: 'streaming' | 'answered' | 'error';
+  error?: string;
+  imageAssetIds?: string[];
+  createdAt: string;
+}
+
 export interface GraphNode extends Rect {
   id: string;
+  canvasId: string;
+  seq: number;
   kind: NodeKind;
   title: string;
   content: string;
-  documentFormat?: DocumentFormat;
-  question: string;
-  answer: string;
-  status: QuestionStatus;
+  documentFormat?: 'markdown' | 'text';
+  imageAssetId?: string;
+  assetId?: string;
+  pageCount?: number;
+  turns: Turn[];
   references: Reference[];
+  frozenInputs?: FrozenContextBlock[];
   collapsed: boolean;
   archivedAt?: string;
   createdAt: string;
-  assetId?: string;
-  pageCount?: number;
-  pageIndex: number;
-  pdfZoom: number;
-  rotation: number;
-  error?: string;
-  answerMode?: 'demo' | 'remote';
-  dock?: 'left' | 'right';
-  dockSize?: number;
-  scrollTop?: number;
-  scrollLeft?: number;
-  messages?: ChatMessage[];
-  conversationPrefix?: string;
-  image?: string;
   captureId?: string;
 }
 
-export interface ChatMessage {
+export interface CanvasMeta {
   id: string;
-  role: 'user' | 'assistant';
-  content: string;
-  mode?: 'demo' | 'remote';
-}
-export interface InkPoint extends Point {
-  pressure: number;
-  anchor?: { sourceId: string; pageIndex?: number; point: Point };
+  workspaceId: string;
+  title: string;
+  createdAt: string;
 }
 
-export interface InkStroke {
-  id: string;
-  points: InkPoint[];
-  /** Anchored ink uses normalized, unrotated page coordinates. */
-  sourceId?: string;
-  pageIndex?: number;
-  color: string;
-  width?: number;
-}
-export interface Canvas {
-  id: string;
-  title: string;
-  nodes: GraphNode[];
-  ink: InkStroke[];
-  viewport: { x: number; y: number; zoom: number };
-  referenceOpacity?: number;
-}
 export interface ProviderSettings {
-  mode: 'demo' | 'remote';
+  preset?: 'openai' | 'deepseek' | 'anthropic' | 'openrouter' | 'ollama' | 'custom';
   protocol: 'responses' | 'chat';
   baseUrl: string;
   model: string;
+  contextWindow?: number;
 }
-export interface Workspace {
-  version: 1;
+
+export interface WorkspaceMeta {
+  id: string;
+  version: 2;
+  name: string;
   activeCanvasId: string;
-  canvases: Canvas[];
   openCanvasIds: string[];
   closedTabs: { canvasId: string; index: number }[];
   provider: ProviderSettings;
+  nextSeq: number;
+  updatedAt: string;
 }
-export interface Asset {
+
+export interface NodeViewState {
+  scrollTop: number;
+  scrollLeft: number;
+  pageIndex: number;
+  pdfZoom: number;
+  rotation: 0 | 90 | 180 | 270;
+}
+
+export interface CanvasViewState {
+  canvasId: string;
+  viewport: { x: number; y: number; zoom: number };
+  nodes: Record<string, NodeViewState>;
+  dock: { left?: string; right?: string };
+  dockSize: { left: number; right: number };
+  dockFollowPaused: { left: boolean; right: boolean };
+  dockOffsets: { left: number; right: number };
+  dockBaselines: Record<string, number>;
+  referenceOpacity: number;
+}
+
+export interface Draft {
+  nodeId: string;
+  text: string;
+  imageAssetIds: string[];
+  updatedAt: string;
+}
+
+export interface CaptureResult {
   id: string;
-  name: string;
-  data: Blob;
+  question: string;
+  answer: string;
+  status: 'streaming' | 'answered' | 'error';
+  error?: string;
 }
+
 export type ArrowState =
   | { kind: 'idle' }
   | { kind: 'dragging'; sources: InputSource[]; from: Point; to: Point }
-  | { kind: 'placing'; sources: InputSource[]; viaId: string; to: Point };
+  | { kind: 'placing'; sources: InputSource[]; viaIds: string[]; to: Point };
 
+export type PatchTable = 'nodes' | 'ink';
+export type PatchOp =
+  | { op: 'put'; table: PatchTable; id: string; value: GraphNode | InkStroke }
+  | { op: 'patch'; table: PatchTable; id: string; fields: Record<string, unknown> }
+  | { op: 'delete'; table: PatchTable; id: string };
+
+export interface HistoryEntry {
+  id: string;
+  canvasId: string;
+  label: string;
+  forward: PatchOp[];
+  inverse: PatchOp[];
+}
+
+export type DocumentFormat = NonNullable<GraphNode['documentFormat']>;
+export type Viewport = CanvasViewState['viewport'];
+export type DockSide = keyof CanvasViewState['dock'];
+
+export interface GraphDocument {
+  workspace: WorkspaceMeta;
+  canvasesById: Record<string, CanvasMeta>;
+  nodesById: Record<string, GraphNode>;
+  inkById: Record<string, InkStroke>;
+}
+
+export interface GenerationRun {
+  runId: string;
+  turnId: string;
+  status: Turn['status'];
+  streamingAnswer: string;
+  toolStatus?: string;
+  abortController: AbortController;
+  error?: string;
+}
+
+export interface GenerationRuntime {
+  runsByNodeId: Record<string, GenerationRun>;
+}
+
+export type FocusScope = 'input' | 'text' | 'objects' | 'canvas';
+
+export interface InteractionState {
+  selectedNodeIds: string[];
+  selectedInkIds: string[];
+  activeSelection?: InputSource;
+  arrowState: ArrowState;
+  cutState?: { clipboardId: string; canvasId: string; nodeIds: string[] };
+  contextMenu?: { screen: Point; world: Point };
+  focusScope: FocusScope;
+  readOnly: boolean;
+}
+
+export interface Canvas extends CanvasMeta {
+  nodes: GraphNode[];
+  ink: InkStroke[];
+  view: CanvasViewState;
+}
+
+export interface WorkspaceRecords {
+  workspace: WorkspaceMeta;
+  canvases: CanvasMeta[];
+  nodes: GraphNode[];
+  ink: InkStroke[];
+  viewStates: CanvasViewState[];
+  drafts: Draft[];
+}
+
+export interface Asset {
+  hash: string;
+  name: string;
+  mimeType: string;
+  data: ArrayBuffer;
+}
+
+export interface WorkspaceData extends WorkspaceRecords {
+  assets: Asset[];
+}
+
+export interface DocumentManifest {
+  hash: string;
+  pageCount: number;
+  embeddedText: boolean;
+  localOverview: string;
+}
 export const uid = () => {
   if (crypto.randomUUID) return crypto.randomUUID();
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -119,37 +266,90 @@ export const uid = () => {
   const hex = [...bytes].map((value) => value.toString(16).padStart(2, '0')).join('');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 };
+
+export const INTERRUPTED = '上次生成已中断，可以重试。';
+export const MODEL_REQUIRED = '需要配置模型服务后才能发送';
+
 export function makeNode(kind: NodeKind, at: Point, title = ''): GraphNode {
   return {
     id: uid(),
+    canvasId: '',
+    seq: 0,
     kind,
-    title: title || (kind === 'question' ? '新的问题' : '未命名来源'),
+    title: title || (kind === 'dialog' ? '新建对话' : '未命名来源'),
     content: '',
-    question: '',
-    answer: '',
-    status: 'draft',
+    turns: [],
     references: [],
     x: at.x,
     y: at.y,
-    width: kind === 'question' ? QUESTION_SIZE.width : 440,
-    height: kind === 'question' ? QUESTION_SIZE.height : 430,
+    ...(kind === 'dialog' ? NODE_SIZES.M : { width: 440, height: 430 }),
     collapsed: false,
     createdAt: new Date().toISOString(),
-    pageIndex: 0,
-    pdfZoom: 1,
-    rotation: 0,
   };
 }
-export function makeCanvas(title = '新的画布'): Canvas {
-  return { id: uid(), title, nodes: [], ink: [], viewport: { x: 0, y: 0, zoom: 1 } };
+
+export function makeCanvas(workspaceId: string, title = '新画布 1'): CanvasMeta {
+  return { id: uid(), workspaceId, title, createdAt: new Date().toISOString() };
 }
+
+export const defaultNodeView: NodeViewState = {
+  scrollTop: 0,
+  scrollLeft: 0,
+  pageIndex: 0,
+  pdfZoom: 1,
+  rotation: 0,
+};
+
+export function defaultCanvasView(canvasId: string): CanvasViewState {
+  return {
+    canvasId,
+    viewport: { x: 0, y: 0, zoom: 1 },
+    nodes: {},
+    dock: {},
+    dockSize: { left: 380, right: 380 },
+    dockFollowPaused: { left: false, right: false },
+    dockOffsets: { left: 0, right: 0 },
+    dockBaselines: {},
+    referenceOpacity: 0.28,
+  };
+}
+
+export function emptyWorkspace(): WorkspaceRecords {
+  const id = uid();
+  const canvas = makeCanvas(id);
+  return {
+    workspace: {
+      id,
+      version: 2,
+      name: '工作区',
+      activeCanvasId: canvas.id,
+      openCanvasIds: [canvas.id],
+      closedTabs: [],
+      provider: { protocol: 'responses', baseUrl: '', model: '' },
+      nextSeq: 1,
+      updatedAt: canvas.createdAt,
+    },
+    canvases: [canvas],
+    nodes: [],
+    ink: [],
+    viewStates: [defaultCanvasView(canvas.id)],
+    drafts: [],
+  };
+}
+
+export function lastAnswered(node: GraphNode): Turn | undefined {
+  return [...node.turns].reverse().find((turn) => turn.status === 'answered');
+}
+
 export function wholeSource(node: GraphNode): InputSource {
   return {
     sourceId: node.id,
-    selection: {
-      kind: 'whole',
-      quote: '',
-      ...(node.kind === 'conversation' ? { conversationSnapshot: node.content } : {}),
-    },
+    selection: { kind: 'whole', quote: '', turnId: lastAnswered(node)?.id },
   };
+}
+
+export function nodeText(node: GraphNode): string {
+  return node.kind === 'document'
+    ? node.content
+    : node.turns.map((turn) => `**我：** ${turn.question}\n\n**AI：** ${turn.answer}`).join('\n\n');
 }

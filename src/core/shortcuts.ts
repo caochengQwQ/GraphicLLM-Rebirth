@@ -1,3 +1,5 @@
+import type { FocusScope } from './types';
+
 export type AppShortcut = 'newTab' | 'closeTab' | 'reopenTab' | 'undo' | 'redo' | 'save';
 export function shortcutFor(
   event: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'isComposing'>,
@@ -16,10 +18,18 @@ export function shortcutFor(
       return event.shiftKey ? undefined : 'save';
   }
 }
-export function isEditing(target: EventTarget | null): boolean {
-  return (
+
+export function resolveFocusScope(
+  target: EventTarget | null,
+  textSelected = false,
+  objectsSelected = false,
+): FocusScope {
+  if (
     target instanceof Element &&
-    (!!target.closest('input,textarea,select') || (target instanceof HTMLElement && target.isContentEditable))
-  );
+    (target.closest('input,textarea,select') || (target instanceof HTMLElement && target.isContentEditable))
+  )
+    return 'input';
+  if (textSelected) return 'text';
+  return objectsSelected ? 'objects' : 'canvas';
 }
 export const modalOpen = () => !!document.querySelector('dialog[open]');

@@ -25,7 +25,7 @@ export const InkLayer = forwardRef<InkLayerHandle, Props>(function InkLayer(prop
   const layout = useRef<
     | {
         nodes: Canvas['nodes'];
-        viewport: Canvas['viewport'];
+        viewport: Canvas['view']['viewport'];
         revision: number;
         width: number;
         height: number;
@@ -47,7 +47,7 @@ export const InkLayer = forwardRef<InkLayerHandle, Props>(function InkLayer(prop
     const context = element.getContext('2d')!;
     context.setTransform(1, 0, 0, 1, 0, 0);
     context.clearRect(0, 0, element.width, element.height);
-    const v = latest.current.canvas.viewport;
+    const v = latest.current.canvas.view.viewport;
     context.setTransform(ratio * v.zoom, 0, 0, ratio * v.zoom, ratio * v.x, ratio * v.y);
     return context;
   };
@@ -60,7 +60,7 @@ export const InkLayer = forwardRef<InkLayerHandle, Props>(function InkLayer(prop
       const version =
         !old ||
         old.nodes !== canvas.nodes ||
-        old.viewport !== canvas.viewport ||
+        old.viewport !== canvas.view.viewport ||
         old.revision !== latest.current.revision ||
         old.width !== width ||
         old.height !== height
@@ -68,7 +68,7 @@ export const InkLayer = forwardRef<InkLayerHandle, Props>(function InkLayer(prop
           : old.version;
       layout.current = {
         nodes: canvas.nodes,
-        viewport: canvas.viewport,
+        viewport: canvas.view.viewport,
         revision: latest.current.revision,
         width,
         height,
@@ -85,12 +85,12 @@ export const InkLayer = forwardRef<InkLayerHandle, Props>(function InkLayer(prop
         if (!cached || (cached.anchored && cached.version !== version)) {
           cached = {
             version,
-            anchored: !!stroke.sourceId || stroke.points.some((point) => point.anchor),
+            anchored: !!stroke.anchor,
             paths: segments(stroke, geometry).map((points) => inkPath(points, stroke.width)),
           };
           paths.current.set(stroke, cached);
         }
-        context.fillStyle = selected.includes(stroke.id) ? '#246fe5' : stroke.color;
+        context.fillStyle = selected.includes(stroke.id) ? '#1D4ED8' : stroke.color;
         cached.paths.forEach((path) => context.fill(path));
       }
       if (selected.length) {
@@ -99,16 +99,16 @@ export const InkLayer = forwardRef<InkLayerHandle, Props>(function InkLayer(prop
           geometry,
         );
         if (rect) {
-          context.strokeStyle = '#4385dc';
-          context.lineWidth = 1 / canvas.viewport.zoom;
-          context.setLineDash([5 / canvas.viewport.zoom, 4 / canvas.viewport.zoom]);
+          context.strokeStyle = '#1D4ED8';
+          context.lineWidth = 1 / canvas.view.viewport.zoom;
+          context.setLineDash([5 / canvas.view.viewport.zoom, 4 / canvas.view.viewport.zoom]);
           context.strokeRect(rect.x, rect.y, rect.width, rect.height);
           context.setLineDash([]);
         }
       }
     });
   };
-  const preview = (points?: InkPoint[], color = '#367c77', width = 3) => {
+  const preview = (points?: InkPoint[], color = '#1C1F22', width = 3) => {
     pending.current = points ? { points, color, width } : undefined;
     if (liveFrame.current) return;
     liveFrame.current = requestAnimationFrame(() => {

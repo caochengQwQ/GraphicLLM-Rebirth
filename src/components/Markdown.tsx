@@ -16,50 +16,28 @@ const rehypePlugins: Options['rehypePlugins'] = [
 const embeddedImage = /^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/;
 
 function MarkdownImage({ src, alt, title }: { src?: string; alt?: string; title?: string }) {
-  const [loaded, setLoaded] = useState('');
   const [failed, setFailed] = useState('');
-  if (!src || (!embeddedImage.test(src) && !/^https:\/\//i.test(src)))
-    return (
-      <span className="image-placeholder">
-        [图片：{alt || src || '未提供图片'} · 请使用内嵌图片或 HTTPS 图片链接]
-      </span>
-    );
-  if ((embeddedImage.test(src) || loaded === src) && failed !== src)
-    return (
-      <img
-        className="markdown-image"
-        src={src}
-        alt={alt || '文档图片'}
-        title={title}
-        referrerPolicy="no-referrer"
-        draggable={false}
-        onError={() => setFailed(src)}
-      />
-    );
+  if (!src || !embeddedImage.test(src) || failed === src)
+    return <span className="image-placeholder">{alt || title || src}</span>;
   return (
-    <button
-      type="button"
-      className="markdown-image-load"
-      data-controls
-      onClick={() => {
-        setFailed('');
-        setLoaded(src);
-      }}
-    >
-      {failed === src ? '图片加载失败，点击重试' : '加载外链图片'}：{alt || title || src}
-    </button>
+    <img
+      className="markdown-image"
+      src={src}
+      alt={alt || '文档图片'}
+      title={title}
+      referrerPolicy="no-referrer"
+      draggable={false}
+      onError={() => setFailed(src)}
+    />
   );
 }
 
 function followHeading(event: MouseEvent<HTMLAnchorElement>, href?: string) {
   if (!href?.startsWith('#')) return;
   event.preventDefault();
-  let id: string;
-  try {
-    id = decodeURIComponent(href.slice(1));
-  } catch {
-    return;
-  }
+  const id = new URLSearchParams(`id=${href.slice(1).replaceAll('+', '%2B').replaceAll('&', '%26')}`).get(
+    'id',
+  );
   const surface = event.currentTarget.closest('.prose');
   const heading = [...(surface?.querySelectorAll<HTMLElement>('[id]') ?? [])].find(
     (element) => element.id === `markdown-${id}` || element.id === id,

@@ -1,16 +1,21 @@
-import { makeCanvas, makeNode, type GraphNode, type Reference, type Workspace } from '../../src/core/types';
+import {
+  defaultCanvasView,
+  emptyWorkspace,
+  makeNode,
+  type GraphNode,
+  type Reference,
+  type WorkspaceRecords,
+} from '../../src/core/types';
 
-export function readingWorkspace(): Workspace {
-  const canvas = makeCanvas('Continuous reading');
-  canvas.id = 'reading';
+export function readingWorkspace(): WorkspaceRecords {
+  const records = emptyWorkspace();
+  const canvas = records.canvases[0];
+  canvas.title = 'Continuous reading';
+  const view = defaultCanvasView(canvas.id);
   const left = makeNode('document', { x: 40, y: 80 }, 'Left material');
   Object.assign(left, {
     id: 'left',
-    dock: 'left',
-    dockSize: 240,
     documentFormat: 'text',
-    scrollTop: 0,
-    scrollLeft: 0,
   });
   left.content =
     'Left selected passage.\n\n' +
@@ -21,11 +26,7 @@ export function readingWorkspace(): Workspace {
   const right = makeNode('document', { x: 900, y: 90 }, 'Right material');
   Object.assign(right, {
     id: 'right',
-    dock: 'right',
-    dockSize: 240,
     documentFormat: 'text',
-    scrollTop: 0,
-    scrollLeft: 0,
   });
   right.content =
     'Right selected passage.\n\n' +
@@ -46,13 +47,20 @@ export function readingWorkspace(): Workspace {
         },
   });
   const question = (id: string, x: number, y: number, references: Reference[]): GraphNode => ({
-    ...makeNode('question', { x, y }, id),
+    ...makeNode('dialog', { x, y }, id),
     id,
     width: 310,
     height: 210,
-    status: 'answered',
-    question: id,
-    answer: 'A branch with its own context.',
+    turns: [
+      {
+        id: `${id}-turn`,
+        seq: 0,
+        question: id,
+        answer: 'A branch with its own context.',
+        status: 'answered',
+        createdAt: '2026-12-10',
+      },
+    ],
     references,
   });
   const branch = question('left-branch', 310, 130, [ref('left-text', left.id)]);
@@ -69,13 +77,28 @@ export function readingWorkspace(): Workspace {
   ]);
   const jointChild = question('joint-child', 690, 730, [ref('joint-child-ref', joint.id, true)]);
   const whole = question('whole', 310, 720, [ref('whole-left', left.id, true)]);
-  canvas.nodes = [left, right, branch, rightBranch, child, joint, jointChild, whole];
-  return {
-    version: 1,
-    canvases: [canvas],
-    activeCanvasId: canvas.id,
-    openCanvasIds: [canvas.id],
-    closedTabs: [],
-    provider: { mode: 'demo', protocol: 'responses', baseUrl: '', model: '' },
-  };
+  view.dock = { left: left.id, right: right.id };
+  view.dockSize = { left: 240, right: 240 };
+  recordSequence(records, [left, right, branch, rightBranch, child, joint, jointChild, whole]);
+  records.viewStates = [view];
+  return records;
+}
+
+export function recordSequence(records: WorkspaceRecords, nodes: GraphNode[]) {
+  let seq = 1;
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  records.nodes = nodes.map((node) => {
+    const order = seq++;
+    return {
+      ...node,
+      canvasId: records.workspace.activeCanvasId,
+      seq: order,
+      turns: node.turns.map((turn) => ({ ...turn, seq: seq++ })),
+      references: node.references.map((ref) => ({
+        ...ref,
+        selection: { ...ref.selection, turnId: byId.get(ref.sourceId)?.turns.at(-1)?.id },
+      })),
+    };
+  });
+  records.workspace.nextSeq = seq;
 }

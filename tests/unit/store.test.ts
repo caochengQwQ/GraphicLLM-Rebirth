@@ -1,28 +1,137 @@
-import { beforeEach, expect, it } from 'vitest';
-import { store } from '../../src/core/store';
-import { initialWorkspace } from '../../src/core/seed';
+import { expect, it, vi } from 'vitest';
+import { WorkspaceStore } from '../../src/core/store';
+import { History } from '../../src/core/history';
+import { createQuestion, deleteNodes } from '../../src/core/graph';
+import { newTab } from '../../src/core/tabs';
+import { INTERRUPTED, makeNode, wholeSource } from '../../src/core/types';
+import { workspaceFixture } from '../fixtures/workspace';
 
-beforeEach(() => store.initialize(initialWorkspace()));
-
-it('never restores a generating history snapshot without an active request', () => {
-  const canvas = store.get().canvases[0],
-    node = canvas.nodes[2];
-  store.node(canvas.id, node.id, { status: 'generating', answer: 'Partial output' });
-  store.node(canvas.id, canvas.nodes[0].id, { x: 500 });
-  store.node(canvas.id, node.id, { status: 'answered', answer: 'Finished output' }, false);
-  store.undo();
-  expect(store.get().canvases[0].nodes[2]).toMatchObject({ status: 'error', answer: 'Partial output' });
-  store.redo();
-  expect(store.get().canvases[0].nodes[2].status).toBe('answered');
+it('applies field patches without reverting a concurrent run or later view state', () => {
+  vi.useFakeTimers();
+  const records = workspaceFixture();
+  const store = new WorkspaceStore(records);
+  const canvas = store.getCanvas(records.workspace.activeCanvasId)!;
+  const [source, , target] = canvas.nodes;
+  const run = store.beginRun(canvas.id, target.id, 'Second question', [])!;
+  store.appendDelta(target.id, run.runId, 'First chunk');
+  store.node(canvas.id, source.id, { x: 500 });
+  store.view(canvas.id, (view) => ({ ...view, viewport: { x: 20, y: -27, zoom: 1.45 } }));
+  store.executeHistoryCommand('undo');
+  expect(store.get().document.nodesById[source.id].x).toBe(source.x);
+  expect(store.get().runtime.runsByNodeId[target.id].streamingAnswer).toBe('First chunk');
+  expect(store.get().document.nodesById[target.id].turns.at(-1)?.answer).toBe('');
+  expect(store.getCanvas(canvas.id)?.view.viewport).toEqual({ x: 20, y: -27, zoom: 1.45 });
+  vi.advanceTimersByTime(1000);
+  expect(store.get().document.nodesById[target.id].turns.at(-1)?.answer).toBe('First chunk');
+  store.appendDelta(target.id, run.runId, ' and the rest');
+  store.finishRun(target.id, run.runId);
+  store.executeHistoryCommand('redo');
+  expect(store.get().document.nodesById[target.id].turns.at(-1)).toMatchObject({
+    status: 'answered',
+    answer: 'First chunk and the rest',
+  });
+  expect(store.get().document.nodesById[source.id].x).toBe(500);
+  vi.useRealTimers();
 });
 
-it('discards stale redo after editing a question, but retains it across viewport changes', () => {
-  const canvas = store.get().canvases[0],
-    node = canvas.nodes[2];
-  store.node(canvas.id, node.id, { x: 1000 });
-  store.undo();
-  store.canvas(canvas.id, (c) => ({ ...c, viewport: { ...c.viewport, zoom: 0.8 } }), false);
+it('prunes existence and reference edits from past and future when the first turn begins', () => {
+  const records = workspaceFixture();
+  const store = new WorkspaceStore(records);
+  const canvas = store.getCanvas(records.workspace.activeCanvasId)!;
+  const source = canvas.nodes[0];
+  const draft = createQuestion(canvas, [], { x: 200, y: 250 });
+  store.canvas(canvas.id, (current) => ({ ...current, nodes: [...current.nodes, draft] }));
+  store.node(canvas.id, draft.id, { x: 350 });
+  store.node(canvas.id, draft.id, { references: [{ id: 'ref', ...wholeSource(source) }] });
+  store.executeHistoryCommand('undo');
   expect(store.canRedo()).toBe(true);
-  store.node(canvas.id, node.id, { question: 'A different question' }, false);
+  const run = store.beginRun(canvas.id, draft.id, 'First question', [])!;
   expect(store.canRedo()).toBe(false);
+  store.finishRun(draft.id, run.runId);
+  store.executeHistoryCommand('undo');
+  expect(store.get().document.nodesById[draft.id].x).toBe(200);
+  expect(store.get().document.nodesById[draft.id].turns).toHaveLength(1);
+  expect(store.canUndo()).toBe(false);
+});
+
+it('protects already applied reference edits and preserves redo across no-ops, draft edits, and tabs', () => {
+  const records = workspaceFixture();
+  const store = new WorkspaceStore(records);
+  const canvas = store.getCanvas(records.workspace.activeCanvasId)!;
+  const draft = createQuestion(canvas, [], { x: 200, y: 250 });
+  store.canvas(canvas.id, (current) => ({ ...current, nodes: [...current.nodes, draft] }));
+  store.node(canvas.id, draft.id, { references: [{ id: 'ref', ...wholeSource(canvas.nodes[0]) }] });
+  const run = store.beginRun(canvas.id, draft.id, 'First question', [])!;
+  store.finishRun(draft.id, run.runId);
+  expect(store.canUndo()).toBe(false);
+  store.node(canvas.id, draft.id, { x: 400 });
+  store.executeHistoryCommand('undo');
+  store.node(canvas.id, draft.id, { x: draft.x });
+  store.draft(draft.id, 'native draft edit');
+  expect(store.canRedo()).toBe(true);
+  store.updateWorkspace(newTab);
+  const next = store.get().document.workspace.activeCanvasId;
+  store.canvas(next, (current) => ({ ...current, nodes: [makeNode('dialog', draft)] }));
+  expect(store.canRedo()).toBe(false);
+  store.executeHistoryCommand('undo');
+  expect(store.getCanvas(next)?.nodes).toHaveLength(0);
+  store.browseCanvas(canvas.id);
+  expect(store.canRedo()).toBe(true);
+  expect(store.get().draftsByNodeId[draft.id].text).toBe('native draft edit');
+});
+
+it('aborts a run before deleting its node and clears IDs that can no longer resolve', () => {
+  const records = workspaceFixture();
+  const store = new WorkspaceStore(records);
+  const canvas = store.getCanvas(records.workspace.activeCanvasId)!;
+  const [source, via, target] = canvas.nodes;
+  const run = store.beginRun(canvas.id, target.id, 'In progress', [])!;
+  store.appendDelta(target.id, run.runId, 'Partial reply');
+  store.interact({
+    selectedNodeIds: [source.id, target.id],
+    arrowState: { kind: 'placing', sources: [wholeSource(source)], viaIds: [via.id], to: source },
+  });
+  store.canvas(canvas.id, (value) => deleteNodes(value, [target.id, via.id]));
+  expect(run.abortController.signal.aborted).toBe(true);
+  expect(store.get().interaction.selectedNodeIds).toEqual([source.id]);
+  expect(store.get().interaction.arrowState).toEqual({ kind: 'idle' });
+  store.executeHistoryCommand('undo');
+  expect(store.get().document.nodesById[target.id].turns.at(-1)).toMatchObject({
+    status: 'error',
+    error: INTERRUPTED,
+    answer: 'Partial reply',
+  });
+});
+
+it('caps the independent stack at 100 entries', () => {
+  const history = new History();
+  for (let index = 0; index < 110; index++) {
+    history.record(
+      'a',
+      'move',
+      [{ op: 'patch', table: 'nodes', id: 'node', fields: { x: index + 1 } }],
+      [{ op: 'patch', table: 'nodes', id: 'node', fields: { x: index } }],
+    );
+  }
+  expect(history.can('b', 'undo')).toBe(false);
+  for (let i = 109; i >= 10; i--)
+    expect(history.take('a', 'undo')).toEqual([
+      { op: 'patch', table: 'nodes', id: 'node', fields: { x: i } },
+    ]);
+  expect(history.can('a', 'undo')).toBe(false);
+});
+
+it('removes a pending redo that deletes a dialog once it starts its first turn', () => {
+  const records = workspaceFixture();
+  const store = new WorkspaceStore(records);
+  const canvas = store.getCanvas(records.workspace.activeCanvasId)!;
+  const draft = createQuestion(canvas, [], { x: 200, y: 250 });
+  store.canvas(canvas.id, (current) => ({ ...current, nodes: [...current.nodes, draft] }));
+  store.canvas(canvas.id, (current) => deleteNodes(current, [draft.id]));
+  store.executeHistoryCommand('undo');
+  expect(store.canRedo()).toBe(true);
+  const run = store.beginRun(canvas.id, draft.id, 'Keep this dialog', [])!;
+  store.finishRun(draft.id, run.runId);
+  expect(store.canRedo()).toBe(false);
+  expect(store.get().document.nodesById[draft.id].turns[0].question).toBe('Keep this dialog');
 });

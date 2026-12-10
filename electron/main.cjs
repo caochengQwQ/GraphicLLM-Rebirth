@@ -62,7 +62,7 @@ ipcMain.on('ai:start', async (event, payload) => {
     });
     emit({ kind: 'headers', status: response.status, contentType: response.headers.get('content-type') });
     const decoder = new TextDecoder();
-    for await (const chunk of response.body)
+    for await (const chunk of response.body ?? [])
       emit({ kind: 'data', data: decoder.decode(chunk, { stream: true }) });
     const final = decoder.decode();
     if (final) emit({ kind: 'data', data: final });
@@ -80,142 +80,152 @@ ipcMain.on('workspace:edit', (event, command) => {
   if (allowedSender(event) && ['undo', 'redo'].includes(command)) event.sender[command]();
 });
 
-app.whenReady().then(async () => {
-  const dist = path.resolve(__dirname, '../dist');
-  protocol.handle('graphicllm', async (request) => {
-    const url = new URL(request.url);
-    if (url.host !== 'app') return new Response('Not found', { status: 404 });
-    const pathname = decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname);
-    const target = path.resolve(dist, `.${pathname}`);
-    if (!target.startsWith(dist + path.sep)) return new Response('Forbidden', { status: 403 });
-    const response = await net.fetch(pathToFileURL(target).href);
-    const headers = new Headers(response.headers);
-    headers.set(
-      'Content-Security-Policy',
-      "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; worker-src 'self' blob:; connect-src 'self' blob: data:; object-src 'none'; base-uri 'self'; frame-src 'none'",
-    );
-    return new Response(response.body, { status: response.status, headers });
+const primaryInstance = app.requestSingleInstanceLock();
+if (!primaryInstance) app.quit();
+else
+  app.on('second-instance', () => {
+    if (mainWindow?.isMinimized()) mainWindow.restore();
+    mainWindow?.show();
+    mainWindow?.focus();
   });
-  function createWindow() {
-    mainWindow = new BrowserWindow({
-      width: 1440,
-      height: 1000,
-      minWidth: 760,
-      minHeight: 580,
-      title: 'GraphicLLM',
-      backgroundColor: '#f5f6f9',
-      webPreferences: {
-        preload: path.join(__dirname, 'preload.cjs'),
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true,
-        webSecurity: true,
+
+if (primaryInstance)
+  app.whenReady().then(async () => {
+    const dist = path.resolve(__dirname, '../dist');
+    protocol.handle('graphicllm', async (request) => {
+      const url = new URL(request.url);
+      if (url.host !== 'app') return new Response('Not found', { status: 404 });
+      const pathname = decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname);
+      const target = path.resolve(dist, `.${pathname}`);
+      if (!target.startsWith(dist + path.sep)) return new Response('Forbidden', { status: 403 });
+      const response = await net.fetch(pathToFileURL(target).href);
+      const headers = new Headers(response.headers);
+      headers.set(
+        'Content-Security-Policy',
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; worker-src 'self' blob:; connect-src 'self' blob: data:; object-src 'none'; base-uri 'self'; frame-src 'none'",
+      );
+      return new Response(response.body, { status: response.status, headers });
+    });
+    function createWindow() {
+      mainWindow = new BrowserWindow({
+        width: 1440,
+        height: 1000,
+        minWidth: 760,
+        minHeight: 580,
+        title: 'GraphicLLM',
+        backgroundColor: '#f5f6f9',
+        webPreferences: {
+          preload: path.join(__dirname, 'preload.cjs'),
+          contextIsolation: true,
+          nodeIntegration: false,
+          sandbox: true,
+          webSecurity: true,
+        },
+      });
+      const dispatch = (command) => {
+        const focused = BrowserWindow.getFocusedWindow();
+        if (focused && focused !== mainWindow) {
+          if (command === 'closeTab') focused.close();
+          else if (['undo', 'redo'].includes(command)) focused.webContents[command]();
+          return;
+        }
+        mainWindow?.webContents.send('workspace:shortcut', command);
+      };
+      mainWindow.webContents.on('before-input-event', (event, input) => {
+        if (
+          input.type !== 'keyDown' ||
+          input.alt ||
+          !(process.platform === 'darwin' ? input.meta : input.control)
+        )
+          return;
+        const key = input.key.toLowerCase();
+        const action =
+          key === 't'
+            ? input.shift
+              ? 'reopenTab'
+              : 'newTab'
+            : key === 'w' && !input.shift
+              ? 'closeTab'
+              : key === 'z'
+                ? input.shift
+                  ? 'redo'
+                  : 'undo'
+                : key === 'y' && !input.shift
+                  ? 'redo'
+                  : key === 's' && !input.shift
+                    ? 'save'
+                    : undefined;
+        if (action) {
+          event.preventDefault();
+          if (!input.isAutoRepeat) dispatch(action);
+        }
+      });
+      Menu.setApplicationMenu(
+        Menu.buildFromTemplate([
+          ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
+          {
+            label: '文件',
+            submenu: [
+              { label: '新建画布', accelerator: 'CommandOrControl+T', click: () => dispatch('newTab') },
+              { label: '关闭画布', accelerator: 'CommandOrControl+W', click: () => dispatch('closeTab') },
+              {
+                label: '恢复关闭的画布',
+                accelerator: 'CommandOrControl+Shift+T',
+                click: () => dispatch('reopenTab'),
+              },
+              { label: '保存工作区', accelerator: 'CommandOrControl+S', click: () => dispatch('save') },
+              { type: 'separator' },
+              { role: 'quit' },
+            ],
+          },
+          {
+            label: '编辑',
+            submenu: [
+              { label: '撤销', accelerator: 'CommandOrControl+Z', click: () => dispatch('undo') },
+              { label: '重做', accelerator: 'CommandOrControl+Shift+Z', click: () => dispatch('redo') },
+              { type: 'separator' },
+              { role: 'cut' },
+              { role: 'copy' },
+              { role: 'paste' },
+              { role: 'selectAll' },
+            ],
+          },
+          { role: 'viewMenu' },
+          { role: 'windowMenu' },
+        ]),
+      );
+      mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+        if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+        return { action: 'deny' };
+      });
+      mainWindow.webContents.on('will-navigate', (event, url) => {
+        const allowed = isDevelopment
+          ? url.startsWith('http://127.0.0.1:5173/')
+          : url.startsWith('graphicllm://app/');
+        if (!allowed) event.preventDefault();
+      });
+      mainWindow.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) =>
+        callback(false),
+      );
+      mainWindow.on('closed', () => {
+        requests.forEach((controller) => controller.abort());
+        mainWindow = undefined;
+      });
+      void mainWindow.loadURL(isDevelopment ? 'http://127.0.0.1:5173/' : 'graphicllm://app/');
+    }
+    require('./capture.cjs')({
+      getMain: () => mainWindow,
+      ensureMain: () => {
+        if (!mainWindow) createWindow();
       },
+      preload: path.join(__dirname, 'preload.cjs'),
+      development: isDevelopment,
     });
-    const dispatch = (command) => {
-      const focused = BrowserWindow.getFocusedWindow();
-      if (focused && focused !== mainWindow) {
-        if (command === 'closeTab') focused.close();
-        else if (['undo', 'redo'].includes(command)) focused.webContents[command]();
-        return;
-      }
-      mainWindow?.webContents.send('workspace:shortcut', command);
-    };
-    mainWindow.webContents.on('before-input-event', (event, input) => {
-      if (
-        input.type !== 'keyDown' ||
-        input.alt ||
-        !(process.platform === 'darwin' ? input.meta : input.control)
-      )
-        return;
-      const key = input.key.toLowerCase();
-      const action =
-        key === 't'
-          ? input.shift
-            ? 'reopenTab'
-            : 'newTab'
-          : key === 'w' && !input.shift
-            ? 'closeTab'
-            : key === 'z'
-              ? input.shift
-                ? 'redo'
-                : 'undo'
-              : key === 'y' && !input.shift
-                ? 'redo'
-                : key === 's' && !input.shift
-                  ? 'save'
-                  : undefined;
-      if (action) {
-        event.preventDefault();
-        if (!input.isAutoRepeat) dispatch(action);
-      }
+    createWindow();
+    app.on('activate', () => {
+      if (!BrowserWindow.getAllWindows().length) createWindow();
     });
-    Menu.setApplicationMenu(
-      Menu.buildFromTemplate([
-        ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
-        {
-          label: '文件',
-          submenu: [
-            { label: '新建画布', accelerator: 'CommandOrControl+T', click: () => dispatch('newTab') },
-            { label: '关闭画布', accelerator: 'CommandOrControl+W', click: () => dispatch('closeTab') },
-            {
-              label: '恢复关闭的画布',
-              accelerator: 'CommandOrControl+Shift+T',
-              click: () => dispatch('reopenTab'),
-            },
-            { label: '保存工作区', accelerator: 'CommandOrControl+S', click: () => dispatch('save') },
-            { type: 'separator' },
-            { role: 'quit' },
-          ],
-        },
-        {
-          label: '编辑',
-          submenu: [
-            { label: '撤销', accelerator: 'CommandOrControl+Z', click: () => dispatch('undo') },
-            { label: '重做', accelerator: 'CommandOrControl+Shift+Z', click: () => dispatch('redo') },
-            { type: 'separator' },
-            { role: 'cut' },
-            { role: 'copy' },
-            { role: 'paste' },
-            { role: 'selectAll' },
-          ],
-        },
-        { role: 'viewMenu' },
-        { role: 'windowMenu' },
-      ]),
-    );
-    mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-      if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
-      return { action: 'deny' };
-    });
-    mainWindow.webContents.on('will-navigate', (event, url) => {
-      const allowed = isDevelopment
-        ? url.startsWith('http://127.0.0.1:5173/')
-        : url.startsWith('graphicllm://app/');
-      if (!allowed) event.preventDefault();
-    });
-    mainWindow.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) =>
-      callback(false),
-    );
-    mainWindow.on('closed', () => {
-      requests.forEach((controller) => controller.abort());
-      mainWindow = undefined;
-    });
-    void mainWindow.loadURL(isDevelopment ? 'http://127.0.0.1:5173/' : 'graphicllm://app/');
-  }
-  require('./capture.cjs')({
-    getMain: () => mainWindow,
-    ensureMain: () => {
-      if (!mainWindow) createWindow();
-    },
-    preload: path.join(__dirname, 'preload.cjs'),
-    development: isDevelopment,
   });
-  createWindow();
-  app.on('activate', () => {
-    if (!BrowserWindow.getAllWindows().length) createWindow();
-  });
-});
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });

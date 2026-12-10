@@ -13,7 +13,7 @@ interface NativePlugin {
   openCaptureWindow(): Promise<void>;
   openMainWindow(): Promise<void>;
   submitCapture(item: import('./capture').CaptureItem): Promise<void>;
-  pendingCaptures(): Promise<{ items: import('./capture').CaptureItem[] }>;
+  pendingCaptures(): Promise<{ items: { key: string; item?: unknown }[] }>;
   acknowledgeCapture(request: { id: string }): Promise<void>;
   pasteImage(): Promise<{ image: string }>;
   addListener(event: 'pencil', listener: (event: { action: string }) => void): Promise<PluginListenerHandle>;
@@ -135,6 +135,13 @@ export async function saveNativeFile(blob: Blob, filename: string, share = true,
   }
 }
 
+export function nativeHttpResponse(stream: ReadableStream<Uint8Array>, status: number, contentType?: string) {
+  return new Response([204, 205, 304].includes(status) ? null : stream, {
+    status,
+    headers: { 'Content-Type': contentType || 'text/event-stream' },
+  });
+}
+
 export async function nativeModelFetch(
   url: string,
   body: string,
@@ -182,12 +189,7 @@ export async function nativeModelFetch(
   listener = await plugin.addListener('modelChunk', (event) => {
     if (settled || event.id !== id) return;
     if (event.kind === 'headers')
-      resolveResponse(
-        new Response(stream, {
-          status: event.status || 200,
-          headers: { 'Content-Type': event.contentType || 'text/event-stream' },
-        }),
-      );
+      resolveResponse(nativeHttpResponse(stream, event.status ?? 200, event.contentType));
     if (event.kind === 'data' && event.base64) controller.enqueue(bytesFromBase64(event.base64));
     if (event.kind === 'done') {
       controller.close();

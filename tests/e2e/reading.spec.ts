@@ -53,9 +53,7 @@ test('side scrolling moves only region branches and their roots while joint and 
   await expect.poll(() => scrollTop(page, 'right')).toBeGreaterThan(80);
   expect(await top(page, 'left-branch')).toBeCloseTo(afterLeft, 0);
   await expect.poll(() => top(page, 'right-branch')).toBeCloseTo(before['right-branch'] - 90, 0);
-  await expect
-    .poll(async () => (await readingState(page)).canvases[0].nodes.find((n) => n.id === 'right')!.scrollTop)
-    .toBe(90);
+  await expect.poll(async () => (await readingState(page)).canvases[0].view.nodes.right?.scrollTop).toBe(90);
   await page.reload();
   await expect.poll(() => scrollTop(page, 'left')).toBe(delta);
   expect(await top(page, 'left-branch')).toBeCloseTo(afterLeft, 0);
@@ -87,7 +85,7 @@ test('center scrolling independently clamps both sides at their document edges',
       element.scrollTop = 0;
     });
   await expect.poll(() => scrollTop(page, 'left')).toBe(0);
-  await expect.poll(async () => (await readingState(page)).canvases[0].nodes[0].scrollTop).toBe(0);
+  await expect.poll(async () => (await readingState(page)).canvases[0].view.nodes.left?.scrollTop).toBe(0);
   const leftAtTop = await top(page, 'left-branch'),
     rightAt160 = await top(page, 'right-branch'),
     jointNow = await top(page, 'joint');
@@ -104,13 +102,13 @@ test('floating references follow visible text and fall back to a node boundary w
   page,
 }) => {
   const workspace = readingWorkspace();
-  const source = workspace.canvases[0].nodes[0];
-  source.dock = undefined;
+  const source = workspace.nodes[0];
+  delete workspace.viewStates[0].dock.left;
   source.width = 500;
   source.height = 350;
   source.x = 10;
   source.y = 100;
-  workspace.canvases[0].nodes.find((node) => node.id === 'left-branch')!.x = 600;
+  workspace.nodes.find((node) => node.id === 'left-branch')!.x = 600;
   await loadReadingWorkspace(page, workspace);
   const before = await root(page, 'left-text');
   await node(page, 'left')
@@ -124,7 +122,7 @@ test('floating references follow visible text and fall back to a node boundary w
     .evaluate((element) => {
       element.scrollTop = 200;
     });
-  await expect.poll(async () => (await readingState(page)).canvases[0].nodes[0].scrollTop).toBe(200);
+  await expect.poll(async () => (await readingState(page)).canvases[0].view.nodes.left?.scrollTop).toBe(200);
   const anchor = await root(page, 'left-text');
   expect(
     anchor.x === source.x ||
@@ -162,7 +160,7 @@ test('reference overlays match their arrows, persist without active selection, a
   await page.keyboard.press('End');
   await expect(highlight).toHaveAttribute('fill-opacity', '0');
   await page.keyboard.press('Escape');
-  await expect.poll(async () => (await readingState(page)).canvases[0].referenceOpacity).toBe(0);
+  await expect.poll(async () => (await readingState(page)).canvases[0].view.referenceOpacity).toBe(0);
   await page.reload();
   await expect(highlight).toHaveAttribute('fill-opacity', '0');
 });
@@ -176,11 +174,12 @@ test('a side contains one source and replacing it returns the previous source to
     .click();
   await expect(page.getByRole('button', { name: '固定顶部', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '固定底部', exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: '固定左侧', exact: true }).click();
+  await page.getByRole('button', { name: '贴左', exact: true }).click();
   await expect(node(page, 'right')).toHaveClass(/docked-left/);
   await expect(node(page, 'left')).not.toHaveClass(/docked-node/);
   await expect(page.locator('.docked-left')).toHaveCount(1);
+  await expect(page.getByRole('button', { name: '撤销', exact: true })).toBeDisabled();
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z');
-  await expect(node(page, 'left')).toHaveClass(/docked-left/);
-  await expect(node(page, 'right')).toHaveClass(/docked-right/);
+  await expect(node(page, 'left')).not.toHaveClass(/docked-node/);
+  await expect(node(page, 'right')).toHaveClass(/docked-left/);
 });

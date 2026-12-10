@@ -12,19 +12,10 @@ export async function openPdf(id: string, data: Blob): Promise<PdfDocumentObject
     .openDocumentBuffer({ id, content: await data.arrayBuffer() }, { normalizeRotation: true })
     .toPromise();
 }
-export async function inspectPdf(id: string, data: Blob): Promise<{ content: string; pageCount: number }> {
-  const engine = await pdfEngine(),
-    document = await openPdf(id, data);
-  try {
-    const pages: string[] = [];
-    for (const page of document.pages) {
-      const text = await engine.extractText(document, [page.index]).toPromise();
-      pages.push(
-        `[Page ${page.index + 1}]\n${text || '[No embedded text. Select a region to include a page image.]'}`,
-      );
-    }
-    return { content: pages.join('\n\n'), pageCount: document.pageCount };
-  } finally {
-    await engine.closeDocument(document).toPromise();
-  }
+export async function inspectPdf(id: string, data: Blob): Promise<number> {
+  const engine = await pdfEngine();
+  const document = await openPdf(id, data);
+  const count = document.pageCount;
+  await engine.closeDocument(document).toPromise();
+  return count;
 }

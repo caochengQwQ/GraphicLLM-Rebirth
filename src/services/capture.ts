@@ -1,5 +1,6 @@
 import { openDB } from 'idb';
-import { uid, type GraphNode, type Workspace } from '../core/types';
+import { uid, type CaptureResult, type WorkspaceRecords } from '../core/types';
+import { validImageData } from './assets';
 import { isNativeApp, nativeCapture } from './native';
 
 export interface CaptureItem {
@@ -9,22 +10,25 @@ export interface CaptureItem {
   question: string;
   syncToCanvas?: boolean;
 }
-export function validateCapture(value: unknown): CaptureItem {
+function isCapture(value: unknown): value is CaptureItem {
   const item = value as CaptureItem;
-  if (
-    !item ||
-    !/^[a-zA-Z0-9-]{1,80}$/.test(item.id) ||
-    !['image', 'question', 'ask'].includes(item.mode) ||
-    typeof item.question !== 'string' ||
-    (item.syncToCanvas !== undefined && typeof item.syncToCanvas !== 'boolean') ||
-    item.question.length > 20000 ||
-    typeof item.image !== 'string' ||
-    item.image.length > 24 * 1024 * 1024 ||
-    !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(item.image)
-  )
-    throw new Error('截图内容无效或过大。');
-  if (item.mode === 'ask' && !item.question.trim()) throw new Error('请先输入问题。');
-  return item;
+  return Boolean(
+    item &&
+    typeof item.id === 'string' &&
+    /^[a-zA-Z0-9-]{1,80}$/.test(item.id) &&
+    ['image', 'question', 'ask'].includes(item.mode) &&
+    typeof item.question === 'string' &&
+    (item.syncToCanvas === undefined || typeof item.syncToCanvas === 'boolean') &&
+    item.question.length <= 20000 &&
+    typeof item.image === 'string' &&
+    item.image.length <= 24 * 1024 * 1024 &&
+    validImageData(item.image) &&
+    (item.mode !== 'ask' || item.question.trim()),
+  );
+}
+export function validateCapture(value: unknown): CaptureItem {
+  if (!isCapture(value)) throw new Error('截图内容无效或过大。');
+  return value;
 }
 let captureConnection: ReturnType<typeof openDB> | undefined;
 const inbox = () =>
@@ -44,16 +48,13 @@ const inbox = () =>
     captureConnection = undefined;
     throw error;
   }));
-export async function saveCaptureResult(id: string, node: GraphNode) {
-  await (await inbox()).put('results', { id, node });
+export async function saveCaptureResult(result: CaptureResult) {
+  await (await inbox()).put('results', result);
 }
-export async function readCaptureResult(id: string): Promise<GraphNode | undefined> {
-  return (await (await inbox()).get('results', id))?.node;
+export async function readCaptureResult(id: string): Promise<CaptureResult | undefined> {
+  const result = await (await inbox()).get('results', id);
+  return result && ['streaming', 'answered', 'error'].includes(result.status) ? result : undefined;
 }
-const channel =
-  typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined'
-    ? new BroadcastChannel('graphicllm-captures')
-    : undefined;
 declare global {
   interface Window {
     graphicllmWindowRole?: 'capture';
@@ -86,36 +87,45 @@ export async function submitCapture(input: CaptureItem) {
   if (isNativeApp()) return nativeCapture.submit(item);
   if (window.graphicllmDesktop) return window.graphicllmDesktop.submitCapture(item);
   await (await inbox()).put('items', item);
-  channel?.postMessage('ready');
+  window.opener?.postMessage('graphicllm:captures-ready', location.origin);
 }
-export async function pendingCaptures(): Promise<CaptureItem[]> {
-  const items = isNativeApp()
-    ? await nativeCapture.pending()
-    : window.graphicllmDesktop
-      ? await window.graphicllmDesktop.pendingCaptures()
-      : await (await inbox()).getAll('items');
-  return items.map(validateCapture);
+export async function pendingCaptures(): Promise<{ key: IDBValidKey; item?: CaptureItem }[]> {
+  if (isNativeApp() || window.graphicllmDesktop) {
+    const items = isNativeApp()
+      ? await nativeCapture.pending()
+      : ((await window.graphicllmDesktop?.pendingCaptures()) ?? []);
+    return items.map(({ key, item }) => ({
+      key,
+      item: isCapture(item) && item.id === key ? item : undefined,
+    }));
+  }
+  const tx = (await inbox()).transaction('items');
+  const [keys, items] = await Promise.all([tx.store.getAllKeys(), tx.store.getAll()]);
+  await tx.done;
+  return keys.map((key, index) => ({ key, item: isCapture(items[index]) ? items[index] : undefined }));
 }
-export async function acknowledgeCapture(id: string) {
-  if (isNativeApp()) return nativeCapture.ack(id);
-  if (window.graphicllmDesktop) return window.graphicllmDesktop.ackCapture(id);
-  await (await inbox()).delete('items', id);
+export async function acknowledgeCapture(key: IDBValidKey) {
+  if (isNativeApp()) return nativeCapture.ack(String(key));
+  if (window.graphicllmDesktop) return window.graphicllmDesktop.ackCapture(String(key));
+  await (await inbox()).delete('items', key);
 }
 export function onCapturesReady(callback: () => void) {
-  const listener = () => callback();
-  channel?.addEventListener('message', listener);
-  window.addEventListener('graphicllm:captures', listener);
-  window.addEventListener('focus', listener);
-  const unsubscribe = window.graphicllmDesktop?.onCapturesReady(listener);
+  const listener = (event: MessageEvent) => {
+    if (event.origin === location.origin && event.data === 'graphicllm:captures-ready') callback();
+  };
+  window.addEventListener('message', listener);
+  window.addEventListener('graphicllm:captures', callback);
+  window.addEventListener('focus', callback);
+  const unsubscribe = window.graphicllmDesktop?.onCapturesReady(callback);
   return () => {
-    channel?.removeEventListener('message', listener);
-    window.removeEventListener('graphicllm:captures', listener);
-    window.removeEventListener('focus', listener);
+    window.removeEventListener('message', listener);
+    window.removeEventListener('graphicllm:captures', callback);
+    window.removeEventListener('focus', callback);
     unsubscribe?.();
   };
 }
-export function hasCapture(workspace: Workspace, id: string) {
-  return workspace.canvases.some((canvas) => canvas.nodes.some((node) => node.captureId === id));
+export function hasCapture(workspace: WorkspaceRecords, id: string) {
+  return workspace.nodes.some((node) => node.captureId === id);
 }
 export async function imageFromFile(file: File): Promise<string> {
   if (file.size > 30 * 1024 * 1024) throw new Error('图片不能超过 30 MB。');
@@ -126,7 +136,7 @@ export async function imageFromFile(file: File): Promise<string> {
     canvas.width = Math.max(1, Math.round(bitmap.width * scale));
     canvas.height = Math.max(1, Math.round(bitmap.height * scale));
     const context = canvas.getContext('2d')!;
-    context.fillStyle = '#fff';
+    context.fillStyle = '#FFFFFF';
     context.fillRect(0, 0, canvas.width, canvas.height);
     context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     return canvas.toDataURL('image/png');

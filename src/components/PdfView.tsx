@@ -1,17 +1,23 @@
-import { memo, useEffect, useRef, useState, type RefObject } from 'react';
-import type { PdfDocumentObject, PdfPageObject, PdfTextRectObject } from '@embedpdf/models';
+import { memo, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import {
+  PdfErrorCode,
+  type PdfDocumentObject,
+  type PdfErrorReason,
+  type PdfPageObject,
+  type PdfTextRectObject,
+} from '@embedpdf/models';
 import { RotateCw, Minus, Plus, LoaderCircle } from 'lucide-react';
 import { pdfEngine, openPdf } from '../services/pdf';
 import { getAsset } from '../services/persistence';
-import { useReadingPosition } from '../services/readingPosition';
-import { uid, type GraphNode, type InkStroke, type SourceSelection } from '../core/types';
+import { pageAtOffset, useReadingPosition } from '../services/readingPosition';
+import { uid, type GraphNode, type NodeViewState, type SourceSelection } from '../core/types';
 import type { ReferenceHighlight } from '../core/references';
-import { pathD } from '../core/geometry';
+import { assetBlob } from '../services/assets';
 
-function pageGeometry(node: GraphNode, page: PdfPageObject) {
-  const rotation = (node.rotation + page.rotation * 90) % 360;
+function pageGeometry(node: GraphNode, view: NodeViewState, page: PdfPageObject) {
+  const rotation = (view.rotation + page.rotation * 90) % 360;
   const odd = rotation % 180 !== 0;
-  const scale = ((node.width - 44) / (odd ? page.size.height : page.size.width)) * node.pdfZoom;
+  const scale = ((node.width - 44) / (odd ? page.size.height : page.size.width)) * view.pdfZoom;
   const width = page.size.width * scale,
     height = page.size.height * scale;
   return {
@@ -32,7 +38,7 @@ const PdfPage = memo(
     scroll,
     references,
     opacity,
-    ink,
+    view,
     selection,
   }: {
     node: GraphNode;
@@ -41,7 +47,7 @@ const PdfPage = memo(
     scroll: RefObject<HTMLDivElement | null>;
     references: ReferenceHighlight[];
     opacity: number;
-    ink: InkStroke[];
+    view: NodeViewState;
     selection?: SourceSelection;
   }) {
     const frame = useRef<HTMLDivElement>(null);
@@ -50,7 +56,7 @@ const PdfPage = memo(
     const [text, setText] = useState<PdfTextRectObject[]>([]);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
-    const { rotation, scale, width, height, frameWidth, frameHeight } = pageGeometry(node, page);
+    const { rotation, scale, width, height, frameWidth, frameHeight } = pageGeometry(node, view, page);
     useEffect(() => {
       const observer = new IntersectionObserver(([entry]) => setNear(entry.isIntersecting), {
         root: scroll.current,
@@ -68,41 +74,50 @@ const PdfPage = memo(
         return;
       }
       let cancelled = false;
+      const aborters: ((reason: PdfErrorReason) => void)[] = [];
       setLoading(true);
       setError('');
-      (async () => {
-        const engine = await pdfEngine();
-        const [blob, fragments] = await Promise.all([
-          engine
-            .renderPage(doc, page, {
-              scaleFactor: Math.min(scale, 2400 / Math.max(page.size.width, page.size.height)),
-              dpr: Math.min(window.devicePixelRatio || 1, 2),
-              rotation: 0,
-              withAnnotations: true,
-            })
-            .toPromise(),
-          engine.getPageTextRects(doc, page).toPromise(),
-        ]);
-        const image = await createImageBitmap(blob);
-        if (!cancelled) {
-          canvas.width = image.width;
-          canvas.height = image.height;
-          canvas.getContext('2d')!.drawImage(image, 0, 0);
-          setText(fragments);
-          setLoading(false);
-          requestAnimationFrame(() =>
-            canvas.dispatchEvent(new Event('graphicllm:geometry', { bubbles: true })),
+      const timer = setTimeout(() => {
+        void (async () => {
+          const engine = await pdfEngine();
+          if (cancelled) return;
+          const render = engine.renderPage(doc, page, {
+            scaleFactor: Math.min(scale, 2400 / Math.max(page.size.width, page.size.height)),
+            dpr: Math.min(window.devicePixelRatio || 1, 2),
+            rotation: 0,
+            withAnnotations: true,
+          });
+          const rectangles = engine.getPageTextRects(doc, page);
+          aborters.push(
+            (reason) => render.abort(reason),
+            (reason) => rectangles.abort(reason),
           );
-        }
-        image.close();
-      })().catch((e) => {
-        if (!cancelled) {
-          setError(e.message || 'PDF 页面渲染失败。');
-          setLoading(false);
-        }
-      });
+          const [blob, fragments] = await Promise.all([render.toPromise(), rectangles.toPromise()]);
+          if (cancelled) return;
+          const image = await createImageBitmap(blob);
+          if (!cancelled) {
+            canvas.width = image.width;
+            canvas.height = image.height;
+            canvas.getContext('2d')?.drawImage(image, 0, 0);
+            setText(fragments);
+            setLoading(false);
+            requestAnimationFrame(() =>
+              canvas.dispatchEvent(new Event('graphicllm:geometry', { bubbles: true })),
+            );
+          }
+          image.close();
+        })().catch((error) => {
+          if (!cancelled) {
+            setError(error.message || 'PDF 页面渲染失败。');
+            setLoading(false);
+          }
+        });
+      }, 100);
       return () => {
         cancelled = true;
+        clearTimeout(timer);
+        for (const abort of aborters)
+          abort({ code: PdfErrorCode.Cancelled, message: 'Page render superseded' });
       };
     }, [doc, page, scale, near]);
     const transform =
@@ -126,6 +141,7 @@ const PdfPage = memo(
           data-source-surface={node.id}
           data-page-index={page.index}
           data-rotation={rotation}
+          data-ink-scale={scale / ((node.width - 44) / page.size.width)}
           data-page-loaded={near && !loading && !error}
           style={{ width, height, transform }}
         >
@@ -139,7 +155,7 @@ const PdfPage = memo(
                   top: fragment.rect.origin.y * scale,
                   width: fragment.rect.size.width * scale,
                   height: fragment.rect.size.height * scale,
-                  fontSize: fragment.font.size * scale,
+                  fontSize: Math.max(12, fragment.font.size * scale),
                   lineHeight: `${fragment.rect.size.height * scale}px`,
                 }}
                 ref={(el) => {
@@ -174,21 +190,19 @@ const PdfPage = memo(
                 </g>
               ))}
             {activeSelection?.rects?.map((rect, i) => (
-              <rect key={i} {...rect} fill="#16a39425" stroke="#16a394" strokeWidth={0.002} />
+              <rect
+                key={i}
+                {...rect}
+                style={
+                  {
+                    fill: 'color-mix(in srgb, var(--accent-primary) 20%, transparent)',
+                    '--accent-primary': '#0F766E',
+                  } as React.CSSProperties
+                }
+                stroke="#0F766E"
+                strokeWidth={0.002}
+              />
             ))}
-            {ink
-              .filter((stroke) => stroke.pageIndex === page.index)
-              .map((stroke) => (
-                <path
-                  key={stroke.id}
-                  d={pathD(stroke.points)}
-                  fill="none"
-                  stroke={stroke.color}
-                  strokeWidth={0.003}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              ))}
           </svg>
         </div>
         {loading && (
@@ -209,25 +223,24 @@ const PdfPage = memo(
     a.scroll === b.scroll &&
     a.references === b.references &&
     a.opacity === b.opacity &&
-    a.ink === b.ink &&
     a.selection === b.selection &&
     a.node.id === b.node.id &&
     a.node.width === b.node.width &&
-    a.node.rotation === b.node.rotation &&
-    a.node.pdfZoom === b.node.pdfZoom,
+    a.view.rotation === b.view.rotation &&
+    a.view.pdfZoom === b.view.pdfZoom,
 );
 
 export function PdfView({
   node,
   update,
-  ink,
+  view,
   selection,
   references,
   opacity,
 }: {
   node: GraphNode;
-  update: (patch: Partial<GraphNode>, history?: boolean) => void;
-  ink: InkStroke[];
+  update: (patch: Partial<NodeViewState>) => void;
+  view: NodeViewState;
   selection?: SourceSelection;
   references: ReferenceHighlight[];
   opacity: number;
@@ -235,15 +248,18 @@ export function PdfView({
   const [doc, setDoc] = useState<PdfDocumentObject>();
   const [error, setError] = useState('');
   const scroll = useRef<HTMLDivElement>(null);
+  const pageTops = useRef<number[]>([]);
   useEffect(() => {
     let cancelled = false,
       opened: PdfDocumentObject | undefined;
     setDoc(undefined);
     setError('');
+    const hash = node.assetId;
+    if (!hash) return;
     (async () => {
-      const asset = await getAsset(node.assetId!);
+      const asset = await getAsset(hash);
       if (!asset) throw new Error('PDF 原文件缺失，请重新导入工作区。');
-      opened = await openPdf(uid(), asset.data);
+      opened = await openPdf(uid(), assetBlob(asset));
       if (cancelled) {
         await (await pdfEngine()).closeDocument(opened).toPromise();
         opened = undefined;
@@ -255,16 +271,29 @@ export function PdfView({
     });
     return () => {
       cancelled = true;
-      if (opened) void pdfEngine().then((engine) => engine.closeDocument(opened!).toPromise());
+      const document = opened;
+      if (document) void pdfEngine().then((engine) => engine.closeDocument(document).toPromise());
     };
   }, [node.assetId]);
-  const legacyTop = doc
-    ? doc.pages
-        .slice(0, node.pageIndex)
-        .reduce((top, page) => top + pageGeometry(node, page).frameHeight + 24, 0)
-    : 0;
-  useReadingPosition(scroll, node, update, !!doc, legacyTop);
-  const currentPage = Math.min(node.pageIndex + 1, doc?.pageCount ?? node.pageCount ?? 1);
+  useLayoutEffect(() => {
+    const element = scroll.current;
+    if (!element || !doc) return;
+    const cache = () => {
+      pageTops.current = [...element.querySelectorAll<HTMLElement>('[data-page-frame]')].map(
+        (frame) => frame.offsetTop,
+      );
+      if (element.dataset.readingReady === 'true')
+        update({ pageIndex: pageAtOffset(pageTops.current, element.scrollTop + element.clientHeight / 2) });
+    };
+    cache();
+    const observer = new ResizeObserver(cache);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [doc, node.width, view.pdfZoom, view.rotation]);
+  useReadingPosition(scroll, view, !!doc, () =>
+    view.scrollTop === 0 && view.pageIndex > 0 ? pageTops.current[view.pageIndex] : undefined,
+  );
+  const currentPage = Math.min(view.pageIndex + 1, doc?.pageCount ?? node.pageCount ?? 1);
   return (
     <div className="pdf-view">
       <div className="pdf-toolbar" data-controls>
@@ -272,14 +301,17 @@ export function PdfView({
           {currentPage} / {doc?.pageCount ?? node.pageCount ?? '…'}
         </span>
         <i />
-        <button title="缩小页面" onClick={() => update({ pdfZoom: Math.max(0.5, node.pdfZoom - 0.25) })}>
+        <button title="缩小页面" onClick={() => update({ pdfZoom: Math.max(0.5, view.pdfZoom - 0.25) })}>
           <Minus size={14} />
         </button>
-        <span>{Math.round(node.pdfZoom * 100)}%</span>
-        <button title="放大页面" onClick={() => update({ pdfZoom: Math.min(3, node.pdfZoom + 0.25) })}>
+        <span>{Math.round(view.pdfZoom * 100)}%</span>
+        <button title="放大页面" onClick={() => update({ pdfZoom: Math.min(3, view.pdfZoom + 0.25) })}>
           <Plus size={14} />
         </button>
-        <button title="旋转页面" onClick={() => update({ rotation: (node.rotation + 90) % 360 })}>
+        <button
+          title="旋转页面"
+          onClick={() => update({ rotation: ((view.rotation + 90) % 360) as NodeViewState['rotation'] })}
+        >
           <RotateCw size={14} />
         </button>
       </div>
@@ -287,15 +319,10 @@ export function PdfView({
         ref={scroll}
         className="pdf-scroll"
         onScroll={() => {
-          const element = scroll.current!;
-          if (!doc || element.dataset.readingReady !== 'true') return;
-          const frames = [...element.querySelectorAll<HTMLElement>('[data-page-frame]')];
-          const page =
-            [...frames]
-              .reverse()
-              .find((frame) => frame.offsetTop <= element.scrollTop + element.clientHeight / 2) ?? frames[0];
-          const index = Number(page?.dataset.pageFrame ?? 0);
-          if (index !== node.pageIndex) update({ pageIndex: index }, false);
+          const element = scroll.current;
+          if (!doc || !element || element.dataset.readingReady !== 'true') return;
+          const index = pageAtOffset(pageTops.current, element.scrollTop + element.clientHeight / 2);
+          if (index !== view.pageIndex) update({ pageIndex: index });
         }}
       >
         {error && <div className="inline-error">{error}</div>}
@@ -308,7 +335,7 @@ export function PdfView({
             scroll={scroll}
             references={references}
             opacity={opacity}
-            ink={ink}
+            view={view}
             selection={selection}
           />
         ))}

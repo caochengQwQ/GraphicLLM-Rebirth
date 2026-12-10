@@ -15,7 +15,7 @@ declare global {
       openMain: () => Promise<void>;
       captureScreen: () => Promise<void>;
       submitCapture: (item: import('./capture').CaptureItem) => Promise<void>;
-      pendingCaptures: () => Promise<import('./capture').CaptureItem[]>;
+      pendingCaptures: () => Promise<{ key: string; item?: unknown }[]>;
       ackCapture: (id: string) => Promise<void>;
       onCapturesReady: (listener: () => void) => () => void;
       onCaptureImage: (listener: (image: string) => void) => () => void;
@@ -37,6 +37,7 @@ export function modelFetch(url: string, body: string, key: string, signal: Abort
   if (!desktop)
     return fetch(url, {
       method: 'POST',
+      redirect: 'error',
       headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) },
       body,
       signal,
@@ -73,7 +74,7 @@ export function modelFetch(url: string, body: string, key: string, signal: Abort
       if (event.id !== id || done) return;
       if (event.kind === 'headers')
         resolve(
-          new Response(stream, {
+          new Response([204, 205, 304].includes(event.status ?? 200) ? null : stream, {
             status: event.status ?? 200,
             headers: { 'Content-Type': event.contentType ?? 'text/event-stream' },
           }),

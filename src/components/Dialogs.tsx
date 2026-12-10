@@ -1,8 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowUpRight, Check, FileText, FolderOpen, KeyRound, Network, Upload, X } from 'lucide-react';
-import { buildContext } from '../core/graph';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { ArrowUpRight, FileText, FolderOpen, KeyRound, Upload, X } from 'lucide-react';
+import { contextBranches } from '../core/context';
+import { AssetImage } from './AssetImage';
+import type { ImportMode } from '../services/workspaceFile';
 import type { Canvas, DocumentFormat, InputSource, ProviderSettings } from '../core/types';
-import { endpoint } from '../services/ai';
+import { MODEL_REQUIRED } from '../core/types';
+import { endpointAddress, modelConfigured } from '../services/ai';
 import { Markdown } from './Markdown';
 
 export function Dialog({
@@ -11,21 +14,26 @@ export function Dialog({
   children,
   close,
   wide = false,
+  footer,
 }: {
   title: string;
   subtitle?: string;
   children: ReactNode;
   close: () => void;
   wide?: boolean;
+  footer?: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const headingId = useId();
   useEffect(() => {
-    ref.current!.showModal();
-    return () => ref.current?.close();
+    const element = ref.current;
+    element?.showModal();
+    return () => element?.close();
   }, []);
   return (
     <dialog
       ref={ref}
+      aria-labelledby={headingId}
       className={`dialog ${wide ? 'dialog-wide' : ''}`}
       onCancel={(e) => {
         e.preventDefault();
@@ -37,7 +45,7 @@ export function Dialog({
     >
       <div className="dialog-heading">
         <div>
-          <h2>{title}</h2>
+          <h2 id={headingId}>{title}</h2>
           {subtitle && <p>{subtitle}</p>}
         </div>
         <button className="icon-button" aria-label="关闭窗口" onClick={close}>
@@ -45,6 +53,7 @@ export function Dialog({
         </button>
       </div>
       {children}
+      {footer && <div className="dialog-footer">{footer}</div>}
     </dialog>
   );
 }
@@ -61,7 +70,7 @@ export function AddSourceDialog({
   onText: (
     title: string,
     content: string,
-    kind: 'document' | 'conversation',
+    kind: 'document' | 'dialog',
     documentFormat?: DocumentFormat,
   ) => void;
   onNewChat: () => void;
@@ -71,7 +80,7 @@ export function AddSourceDialog({
   const [tab, setTab] = useState<'file' | 'text'>('file');
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
-  const [kind, setKind] = useState<'document' | 'conversation'>('document');
+  const [kind, setKind] = useState<'document' | 'dialog'>('document');
   const [format, setFormat] = useState<DocumentFormat>('markdown');
   const [preview, setPreview] = useState(false);
   return (
@@ -85,7 +94,7 @@ export function AddSourceDialog({
           <FileText size={16} />
           粘贴内容
         </button>
-        <button onClick={onNewChat}>新建 AI 对话</button>
+        <button onClick={onNewChat}>新建对话</button>
       </div>
       {tab === 'file' ? (
         <>
@@ -123,7 +132,7 @@ export function AddSourceDialog({
             e.preventDefault();
             if (content.trim())
               onText(
-                title.trim() || (kind === 'conversation' ? '已有对话' : '新文档'),
+                title.trim() || (kind === 'dialog' ? '已有对话' : '新文档'),
                 content,
                 kind,
                 kind === 'document' ? format : undefined,
@@ -135,7 +144,7 @@ export function AddSourceDialog({
               来源类型
               <select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
                 <option value="document">文档 / 笔记</option>
-                <option value="conversation">已有对话</option>
+                <option value="dialog">已有对话</option>
               </select>
             </label>
             {kind === 'document' && (
@@ -207,27 +216,28 @@ export function FileDialog({
   onSave,
   onOpen,
   onPdf,
+  readOnly,
 }: {
   close: () => void;
   onSave: () => void;
   onOpen: () => void;
   onPdf: () => void;
+  readOnly: boolean;
 }) {
   return (
-    <Dialog title="保存与导出" subtitle="工作区文件可继续编辑，PDF 适合阅读和分享。" close={close}>
+    <Dialog title="导出" close={close}>
       <div className="file-actions">
         <button onClick={onSave}>
           <FileText size={22} />
           <span>
-            <strong>保存工作区 .gllm</strong>
+            <strong>工程文件 (.gllm)</strong>
             <small>保留所有画布、原始文件、引用、笔迹和布局 · Ctrl/Cmd+S</small>
           </span>
         </button>
-        <button onClick={onOpen}>
+        <button onClick={onOpen} disabled={readOnly}>
           <FolderOpen size={22} />
           <span>
-            <strong>打开工作区</strong>
-            <small>支持 .gllm 和旧版 JSON，替换当前工作区</small>
+            <strong>打开 .gllm</strong>
           </span>
         </button>
         <button onClick={onPdf}>
@@ -257,98 +267,119 @@ export function SettingsDialog({
   const [key, setKey] = useState(apiKey);
   const [error, setError] = useState('');
   return (
-    <Dialog title="模型设置" subtitle="选择离线体验，或连接你使用的模型服务。" close={close}>
+    <Dialog title="模型设置" close={close}>
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          try {
-            if (value.mode === 'remote') {
-              endpoint(value);
-              if (!value.model.trim()) throw new Error('请填写模型名称。');
+          if (value.baseUrl.trim() || value.model.trim() || key.trim()) {
+            if (!modelConfigured(value, key)) {
+              setError(MODEL_REQUIRED);
+              return;
             }
-            save({ ...value, model: value.model.trim(), baseUrl: value.baseUrl.trim() }, key.trim());
-            close();
-          } catch (error) {
-            setError((error as Error).message);
+            const address = endpointAddress(value);
+            if ('error' in address) {
+              setError(address.error);
+              return;
+            }
           }
+          save({ ...value, model: value.model.trim(), baseUrl: value.baseUrl.trim() }, key.trim());
+          close();
         }}
       >
-        <div className="mode-options">
-          {(
-            [
-              ['demo', '离线演示', '查看引用效果，回复明确标注为演示'],
-              ['remote', '连接模型', '提交问题时发送所选的上游上下文'],
-            ] as const
-          ).map(([mode, title, description]) => (
-            <button
-              type="button"
-              className={value.mode === mode ? 'selected' : ''}
-              key={mode}
-              onClick={() => setValue({ ...value, mode })}
-            >
-              <span>
-                {title}
-                {value.mode === mode && <Check size={16} />}
-              </span>
-              <small>{description}</small>
-            </button>
-          ))}
-        </div>
-        {value.mode === 'remote' && (
-          <>
-            <label>
-              接口类型
-              <select
-                value={value.protocol}
-                onChange={(e) =>
-                  setValue({ ...value, protocol: e.target.value as ProviderSettings['protocol'] })
-                }
-              >
-                <option value="responses">OpenAI Responses</option>
-                <option value="chat">兼容 Chat Completions</option>
-              </select>
-            </label>
-            <label>
-              服务地址
-              <input
-                value={value.baseUrl}
-                onChange={(e) => setValue({ ...value, baseUrl: e.target.value })}
-                placeholder="https://api.openai.com/v1"
-                required
-              />
-            </label>
-            <label>
-              模型名称
-              <input
-                value={value.model}
-                onChange={(e) => setValue({ ...value, model: e.target.value })}
-                placeholder="填写你的服务提供的模型 ID"
-                required
-              />
-            </label>
-            <label>
-              <span>
-                <KeyRound size={14} /> API Key
-              </span>
-              <input
-                type="password"
-                autoComplete="off"
-                value={key}
-                onChange={(e) => setKey(e.target.value)}
-                placeholder="本机免鉴权服务可以留空"
-              />
-            </label>
-            <p className="form-note">
-              密钥仅保留在当前会话内，不写入工作区或导出文件。区域选区会附带图像，需要支持视觉输入的模型。浏览器运行时，服务需要允许跨域请求。
-            </p>
-          </>
-        )}
+        <label>
+          接口类型
+          <select
+            value={value.protocol}
+            onChange={(e) => setValue({ ...value, protocol: e.target.value as ProviderSettings['protocol'] })}
+          >
+            <option value="responses">OpenAI Responses</option>
+            <option value="chat">兼容 Chat Completions</option>
+          </select>
+        </label>
+        <label>
+          服务地址
+          <input
+            value={value.baseUrl}
+            onChange={(e) => setValue({ ...value, baseUrl: e.target.value })}
+            placeholder="https://api.openai.com/v1"
+          />
+        </label>
+        <label>
+          模型名称
+          <input
+            value={value.model}
+            onChange={(e) => setValue({ ...value, model: e.target.value })}
+            placeholder="填写你的服务提供的模型 ID"
+          />
+        </label>
+        <label>
+          <span>
+            <KeyRound size={14} /> API Key
+          </span>
+          <input
+            type="password"
+            autoComplete="off"
+            value={key}
+            onChange={(e) => setKey(e.target.value)}
+            placeholder="本机免鉴权服务可以留空"
+          />
+        </label>
         {error && <p className="inline-error">{error}</p>}
         <div className="dialog-footer">
           <button type="button" className="secondary-button" onClick={close}>
             取消
           </button>
-          <button className="primary-button">保存设置</button>
+          <button className="primary-button">保存</button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+export function ImportDialog({
+  close,
+  confirm,
+  busy,
+}: {
+  close: () => void;
+  confirm: (mode: ImportMode) => void;
+  busy: boolean;
+}) {
+  const [mode, setMode] = useState<ImportMode>('open');
+  return (
+    <Dialog title="打开 .gllm" close={close}>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          confirm(mode);
+        }}
+      >
+        {(
+          [
+            ['open', '作为新工作区打开'],
+            ['merge', '合并为新画布'],
+            ['replace', '替换当前工作区'],
+          ] as const
+        ).map(([value, label]) => (
+          <label key={value}>
+            <input
+              type="radio"
+              name="import-mode"
+              value={value}
+              checked={mode === value}
+              disabled={busy}
+              onChange={() => setMode(value)}
+            />
+            {label}
+          </label>
+        ))}
+        <div className="dialog-footer">
+          <button type="button" onClick={close}>
+            取消
+          </button>
+          <button className="primary-button" disabled={busy}>
+            保存
+          </button>
         </div>
       </form>
     </Dialog>
@@ -366,90 +397,74 @@ export function ContextDialog({
   close: () => void;
   locate: (source: InputSource) => void;
 }) {
-  const node = canvas.nodes.find((n) => n.id === id)!;
+  const node = canvas.nodes.find((item) => item.id === id);
   if (!node) return null;
-  const plan = buildContext(canvas, id);
-  const titles = new Map(canvas.nodes.map((n) => [n.id, n.title]));
+  const nodes = Object.fromEntries(canvas.nodes.map((item) => [item.id, item]));
+  const plan = contextBranches(nodes, node.references);
   return (
-    <Dialog title="这次问题，会带上什么？" subtitle={node.title} close={close} wide>
-      <div className="context-summary">
-        <Network size={20} />
-        <div>
-          <strong>
-            {node.references.length} 处直接引用 · {plan.ordered.length} 个上游来源
-          </strong>
-          <p>选区表示提问重点，同时提供整个来源节点及其上游上下文。位置、折叠和归档不改变上下文。</p>
-        </div>
-      </div>
-      {node.kind !== 'question' && (
-        <div className="context-section">
-          <h3>基底来源</h3>
-          <p>
-            这是独立的{node.kind === 'conversation' ? '对话' : '文档'}
-            来源，没有上游节点。它不会自动进入其他问题。
-          </p>
-        </div>
-      )}
+    <Dialog title="上下文" subtitle={node.title} close={close} wide>
       {plan.shared.length > 0 && (
         <section className="context-section">
-          <h3>
-            共享背景 <span>{plan.shared.length}</span>
-          </h3>
-          <p>这些共同祖先只提供一份背景，各条路径保留各自关系。</p>
-          {plan.shared.map((n) => (
+          <h3>共享背景</h3>
+          {plan.shared.map((block) => (
             <button
               className="context-entry"
-              key={n.id}
-              onClick={() => locate({ sourceId: n.id, selection: { kind: 'whole', quote: '' } })}
+              key={block.id}
+              onClick={() =>
+                locate({
+                  sourceId: block.sourceId,
+                  selection: {
+                    kind: 'whole',
+                    quote: '',
+                    turnId: block.kind === 'turn' ? block.id : undefined,
+                  },
+                })
+              }
             >
               <FileText size={15} />
-              <span>{n.title}</span>
-              {n.archivedAt && <small>已归档 · 仍在上下文中</small>}
-              {n.collapsed && <small>已折叠</small>}
+              <span>{block.sourceTitle}</span>
               <ArrowUpRight size={15} />
             </button>
           ))}
         </section>
       )}
-      {plan.branches.map((branch, i) => (
+      {plan.branches.length > 0 || node.frozenInputs?.length ? <h3>分支来源</h3> : null}
+      {plan.branches.map((branch) => (
         <section className="context-section" key={branch.reference.id}>
-          <h3>
-            来源 {i + 1} <span>{branch.reference.selection.kind === 'whole' ? '整个来源' : '选中片段'}</span>
-          </h3>
           <button className="context-entry" onClick={() => locate(branch.reference)}>
             <FileText size={15} />
-            <span>{titles.get(branch.reference.sourceId)}</span>
+            <span>{nodes[branch.reference.sourceId]?.title}</span>
             <ArrowUpRight size={15} />
           </button>
           {branch.reference.selection.quote && <blockquote>{branch.reference.selection.quote}</blockquote>}
-          {branch.reference.selection.image && (
-            <img className="context-image" src={branch.reference.selection.image} alt="引用的区域快照" />
+          {branch.reference.selection.imageAssetId && (
+            <AssetImage
+              className="context-image"
+              hash={branch.reference.selection.imageAssetId}
+              alt="引用的区域快照"
+            />
           )}
-          <div className="context-path">
-            {branch.pathIds.map((pathId, index) => (
-              <span key={pathId}>
-                {index > 0 && ' → '}
-                {titles.get(pathId)}
-                {canvas.nodes.find((n) => n.id === pathId)?.archivedAt ? '（已归档）' : ''}
-              </span>
-            ))}
-          </div>
-          <details>
-            <summary>查看此分支提供的内容（{branch.nodes.length} 个来源）</summary>
-            {branch.nodes.map((n) => (
-              <div className="context-evidence" key={n.id}>
-                <strong>{n.title}</strong>
-                <pre>{n.kind === 'question' ? `Q: ${n.question}\n\nA: ${n.answer}` : n.content}</pre>
-              </div>
-            ))}
-          </details>
+          {branch.blocks.map((block) => (
+            <details key={block.id} className="context-evidence">
+              <summary>{block.sourceTitle}</summary>
+              <pre>{block.text}</pre>
+            </details>
+          ))}
         </section>
       ))}
-      <div className="dialog-footer">
-        <button className="primary-button" onClick={close}>
-          回到画布
-        </button>
-      </div>
+      {node.frozenInputs?.map((block) => (
+        <details key={block.id} className="context-evidence">
+          <summary>{block.sourceTitle}</summary>
+          <pre>{block.text}</pre>
+          {(block.selection?.imageAssetId ?? block.imageAssetId) && (
+            <AssetImage
+              hash={block.selection?.imageAssetId ?? block.imageAssetId ?? ''}
+              className="context-image"
+              alt="引用的区域快照"
+            />
+          )}
+        </details>
+      ))}
     </Dialog>
   );
 }

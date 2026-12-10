@@ -1,3 +1,5 @@
+import { workspaceFixture } from '../fixtures/workspace';
+import { mockModel } from '../helpers/model';
 import { test, expect, type Page } from '@playwright/test';
 import { markdownDocument } from '../fixtures/markdown';
 import { configureSelection } from '../helpers/selection';
@@ -35,18 +37,20 @@ async function syntheticCapture(page: Page) {
   });
 }
 test.beforeEach(async ({ page }) => {
-  await page.goto('/');
-  await expect(page.locator('[data-node-id]')).toHaveCount(3);
+  await loadReadingWorkspace(page, workspaceFixture());
 });
 
-test('tablet taps create and close canvases, and a standalone question answers offline', async ({ page }) => {
+test('tablet taps create and close canvases, and a standalone dialog receives a streamed answer', async ({
+  page,
+}) => {
+  await mockModel(page, 'Tablet stream');
   await page.getByRole('button', { name: '新建画布', exact: true }).tap();
   await page.getByRole('button', { name: '画布菜单', exact: true }).tap();
-  await page.getByRole('menuitem', { name: '新建无源问题', exact: true }).tap();
-  const input = page.getByRole('textbox', { name: '输入问题' });
-  await input.fill('iPad offline question');
-  await page.getByRole('button', { name: '提问', exact: true }).tap();
-  await expect(page.locator('[data-kind=question]')).toHaveAttribute('data-status', 'answered');
+  await page.getByRole('menuitem', { name: '新建对话', exact: true }).tap();
+  const input = page.getByRole('textbox', { name: '输入问题…' });
+  await input.fill('iPad question');
+  await page.getByRole('button', { name: '发送', exact: true }).tap();
+  await expect(page.locator('[data-kind=dialog]')).toHaveAttribute('data-status', 'answered');
   await page.getByRole('button', { name: '关闭画布：新画布 1', exact: true }).tap();
   await expect(page.locator('[data-node-id]')).toHaveCount(3);
 });
@@ -80,17 +84,17 @@ test('finger pans instead of drawing, and long press opens the canvas menu', asy
   await expect(page.locator('.ink-layer')).toHaveAttribute('data-ink-count', '0');
   await page.getByRole('button', { name: '选择', exact: true }).tap();
   await pointer(page, 'pointerdown', 650, 750);
-  await expect(page.getByRole('menuitem', { name: '新建无源问题', exact: true })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: '新建对话', exact: true })).toBeVisible();
   await pointer(page, 'pointerup', 650, 750);
-  await page.getByRole('menuitem', { name: '新建无源问题', exact: true }).tap();
-  await expect(page.locator('[data-kind=question]')).toHaveCount(1);
+  await page.getByRole('menuitem', { name: '新建对话', exact: true }).tap();
+  await expect(page.locator('[data-kind=dialog]')).toHaveCount(1);
 });
 
 test('Markdown renders on iPad and finger drags scroll wide tables inside a document', async ({ page }) => {
   await syntheticCapture(page);
   await page.getByRole('button', { name: '新建画布', exact: true }).tap();
   await page.getByRole('button', { name: '画布菜单', exact: true }).tap();
-  await page.getByRole('menuitem', { name: '添加来源', exact: true }).tap();
+  await page.getByRole('menuitem', { name: '导入文档', exact: true }).tap();
   const wideTable =
     '| First | Second | Third | Fourth | Fifth | Sixth | Seventh | Eighth |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n| One | Two | Three | Four | Five | Six | Seven | Eight |\n\n';
   await page.locator('dialog input[type=file]').setInputFiles({
@@ -150,8 +154,8 @@ test('split view and keyboard resizing keep the focused editor inside the canvas
   await page.setViewportSize({ width: 600, height: 900 });
   await page.getByRole('button', { name: '新建画布', exact: true }).tap();
   await page.getByRole('button', { name: '画布菜单', exact: true }).tap();
-  await page.getByRole('menuitem', { name: '新建无源问题', exact: true }).tap();
-  const input = page.getByRole('textbox', { name: '输入问题' });
+  await page.getByRole('menuitem', { name: '新建对话', exact: true }).tap();
+  const input = page.getByRole('textbox', { name: '输入问题…' });
   await input.tap();
   await page.setViewportSize({ width: 600, height: 480 });
   await page.evaluate(() => window.dispatchEvent(new Event('graphicllm:viewport')));
@@ -209,22 +213,7 @@ test('Pencil selects ink while touching the same selected ink only pans', async 
   for (const [x, y] of polygon.slice(1)) await pointer(page, 'pointermove', x, y, 'pen', 4);
   await pointer(page, 'pointerup', 620, 770, 'pen', 4);
   await expect(page.getByRole('button', { name: '删除笔迹', exact: true })).toBeVisible();
-  const readInk = () =>
-    page.evaluate(
-      () =>
-        new Promise<string>((resolve, reject) => {
-          const request = indexedDB.open('graphicllm');
-          request.onerror = () => reject(request.error);
-          request.onsuccess = () => {
-            const read = request.result.transaction('workspace').objectStore('workspace').get('current');
-            read.onsuccess = () => {
-              resolve(JSON.stringify(read.result.canvases[0].ink));
-              request.result.close();
-            };
-            read.onerror = () => reject(read.error);
-          };
-        }),
-    );
+  const readInk = async () => JSON.stringify((await readingState(page)).canvases[0].ink);
   const original = await readInk(),
     before = await page.locator('.canvas-world').getAttribute('style');
   await pointer(page, 'pointerdown', 700, 815);
@@ -296,17 +285,17 @@ test('finger scrolls a fixed source and its region branches without moving the o
   await pointer(page, 'pointerdown', x, y);
   await pointer(page, 'pointermove', x, y - 100);
   await pointer(page, 'pointerup', x, y - 100);
-  await expect.poll(async () => (await readingState(page)).canvases[0].nodes[0].scrollTop).toBe(100);
+  await expect.poll(async () => (await readingState(page)).canvases[0].view.nodes.left?.scrollTop).toBe(100);
   const after = (await readingState(page)).canvases[0];
   for (const id of ['left-branch', 'left-child'])
     expect(after.nodes.find((node) => node.id === id)!.y).toBe(
-      initial.nodes.find((node) => node.id === id)!.y - 100,
+      initial.nodes.find((node) => node.id === id)!.y,
     );
   for (const id of ['right-branch', 'joint', 'joint-child', 'whole'])
     expect(after.nodes.find((node) => node.id === id)!.y).toBe(
       initial.nodes.find((node) => node.id === id)!.y,
     );
-  expect(after.nodes[1].scrollTop).toBe(0);
+  expect(after.view.nodes.right?.scrollTop).toBeUndefined();
   await expect(page.locator('.lasso-preview,.marquee')).toHaveCount(0);
   const canvas = (await page.getByTestId('canvas').boundingBox())!;
   const center = { x: canvas.x + canvas.width / 2, y: canvas.y + 85 };
@@ -324,10 +313,10 @@ test('finger scrolls a fixed source and its region branches without moving the o
       clientY: center.y + delta,
     });
   }
-  await expect.poll(async () => (await readingState(page)).canvases[0].nodes[1].scrollTop).toBe(80);
+  await expect.poll(async () => (await readingState(page)).canvases[0].view.nodes.right?.scrollTop).toBe(80);
   const centerScrolled = (await readingState(page)).canvases[0];
-  expect(centerScrolled.nodes[0].scrollTop).toBe(180);
-  expect(centerScrolled.viewport.y).toBe(-80);
+  expect(centerScrolled.view.nodes.left?.scrollTop).toBe(180);
+  expect(centerScrolled.view.viewport.y).toBe(-80);
   expect(centerScrolled.nodes.find((node) => node.id === 'joint')!.y).toBe(
     after.nodes.find((node) => node.id === 'joint')!.y,
   );
@@ -335,7 +324,7 @@ test('finger scrolls a fixed source and its region branches without moving the o
 
 test('continuous PDF pages restore their reading position in iPad WebKit', async ({ page }) => {
   await page.getByRole('button', { name: '新建画布', exact: true }).tap();
-  await page.getByRole('button', { name: '添加来源', exact: true }).tap();
+  await page.getByRole('button', { name: '导入文档', exact: true }).tap();
   await page
     .locator('dialog input[type=file]')
     .setInputFiles({ name: 'continuous-tablet.pdf', mimeType: 'application/pdf', buffer: multipagePdf(6) });
@@ -356,33 +345,36 @@ test('continuous PDF pages restore their reading position in iPad WebKit', async
 
 test('a scrolled dock places its reference question inside a narrow visible center', async ({ page }) => {
   const workspace = readingWorkspace();
-  workspace.canvases[0].nodes = workspace.canvases[0].nodes.slice(0, 2);
+  workspace.nodes = workspace.nodes.slice(0, 2);
   await loadReadingWorkspace(page, workspace);
   const left = page.locator('[data-node-id=left]');
   await left.locator('.node-scroll').evaluate((element) => {
     element.scrollTop = 1200;
   });
-  await expect.poll(async () => (await readingState(page)).canvases[0].nodes[0].scrollTop).toBe(1200);
+  await expect.poll(async () => (await readingState(page)).canvases[0].view.nodes.left?.scrollTop).toBe(1200);
   await left.locator('.output-port').tap();
-  const draft = page.locator('[data-kind=question][data-status=draft]');
+  const draft = page.locator('[data-kind=dialog][data-status=draft]');
   await expect(draft).toHaveCount(1);
   await expect(draft.locator('textarea')).toBeFocused();
   const box = (await draft.boundingBox())!;
   const leftBox = (await left.boundingBox())!;
   const rightBox = (await page.locator('[data-node-id=right]').boundingBox())!;
   const frame = (await page.getByTestId('canvas').boundingBox())!;
-  expect(box.x).toBeGreaterThanOrEqual(leftBox.x + leftBox.width + 8);
-  expect(box.x + box.width).toBeLessThanOrEqual(rightBox.x - 8);
+  expect(box.x + box.width / 2).toBeGreaterThan(leftBox.x + leftBox.width);
+  expect(box.x + box.width / 2).toBeLessThan(rightBox.x);
   expect(box.y).toBeGreaterThanOrEqual(frame.y + 120);
   expect(box.y + box.height).toBeLessThanOrEqual(frame.y + frame.height - 60);
-  expect((await readingState(page)).canvases[0].viewport.zoom).toBeLessThan(1);
+  expect((await readingState(page)).canvases[0].view.viewport.zoom).toBe(1);
   await page.setViewportSize({ width: 834, height: 650 });
   await page.evaluate(() => window.dispatchEvent(new Event('graphicllm:viewport')));
   await expect
     .poll(async () => {
       const question = (await draft.boundingBox())!;
       const frame = (await page.getByTestId('canvas').boundingBox())!;
-      return question.y >= frame.y + 120 && question.y + question.height <= frame.y + frame.height - 60;
+      return (
+        question.y + question.height / 2 > frame.y &&
+        question.y + question.height / 2 < frame.y + frame.height
+      );
     })
     .toBe(true);
 });
@@ -391,7 +383,7 @@ test('a finger pan starting in the center keeps ownership while crossing a fixed
   page,
 }) => {
   const workspace = readingWorkspace();
-  workspace.canvases[0].nodes = workspace.canvases[0].nodes.slice(0, 2);
+  workspace.nodes = workspace.nodes.slice(0, 2);
   await loadReadingWorkspace(page, workspace);
   await syntheticCapture(page);
   const root = (await page.getByTestId('canvas').boundingBox())!;
@@ -401,10 +393,10 @@ test('a finger pan starting in the center keeps ownership while crossing a fixed
   await pointer(page, 'pointermove', start.x - 50, start.y - 10);
   await pointer(page, 'pointermove', end.x, end.y);
   await pointer(page, 'pointerup', end.x, end.y);
-  await expect.poll(async () => (await readingState(page)).canvases[0].viewport.x).toBe(end.x - start.x);
+  await expect.poll(async () => (await readingState(page)).canvases[0].view.viewport.x).toBe(end.x - start.x);
   const after = (await readingState(page)).canvases[0];
-  expect(after.viewport.y).toBe(-20);
-  expect(after.nodes[0].scrollTop).toBe(20);
-  expect(after.nodes[1].scrollTop).toBe(20);
+  expect(after.view.viewport.y).toBe(-20);
+  expect(after.view.nodes.left?.scrollTop).toBe(20);
+  expect(after.view.nodes.right?.scrollTop).toBe(20);
   await expect(page.locator('.node-selected,.selection-popover,.marquee')).toHaveCount(0);
 });

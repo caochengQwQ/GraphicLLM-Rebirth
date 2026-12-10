@@ -1,5 +1,21 @@
-import { bounds, inPolygon, intersects, rotatePoint, rotateRect } from '../core/geometry';
+import { bounds, clampUnitRect, inPolygon, intersects, rotatePoint, rotateRect } from '../core/geometry';
 import type { InputSource, Point, Rect, SourceSelection } from '../core/types';
+
+import { makeAsset, parseDataUrl } from './assets';
+import { putAsset } from './persistence';
+
+const snapshots = new WeakMap<SourceSelection, string>();
+export async function persistSelectionSources(sources: InputSource[]) {
+  return Promise.all(
+    sources.map(async (source) => {
+      const data = snapshots.get(source.selection);
+      if (!data) return source;
+      const asset = await makeAsset(parseDataUrl(data), '');
+      await putAsset(asset);
+      return { ...source, selection: { ...source.selection, imageAssetId: asset.hash } };
+    }),
+  );
+}
 
 const referenceTextFilter: NodeFilter = {
   acceptNode: (node) =>
@@ -48,11 +64,12 @@ export function textAtPoint(surface: HTMLElement, point: Point): boolean {
   return false;
 }
 
-export function findSurface(nodeId: string, pageIndex?: number): HTMLElement | null {
+export function findSurface(nodeId: string, pageIndex?: number, turnId?: string): HTMLElement | null {
   return (
     [...document.querySelectorAll<HTMLElement>('[data-source-surface]')].find(
       (el) =>
         el.dataset.sourceSurface === nodeId &&
+        (turnId === undefined || el.dataset.turnId === turnId) &&
         (pageIndex === undefined || Number(el.dataset.pageIndex) === pageIndex),
     ) ?? null
   );
@@ -84,17 +101,18 @@ function normalizedRect(surface: HTMLElement, rect: DOMRect): Rect {
 function snapshot(surface: HTMLElement, rect: Rect, polygon?: Point[]): string | undefined {
   const source = surface.querySelector('canvas');
   if (!source || !source.width) return;
-  const x = Math.max(0, rect.x) * source.width,
-    y = Math.max(0, rect.y) * source.height;
-  const width = Math.min(1 - Math.max(0, rect.x), rect.width) * source.width;
-  const height = Math.min(1 - Math.max(0, rect.y), rect.height) * source.height;
+  const clipped = clampUnitRect(rect);
+  const x = clipped.x * source.width,
+    y = clipped.y * source.height;
+  const width = clipped.width * source.width,
+    height = clipped.height * source.height;
   if (width < 1 || height < 1) return;
   const canvas = document.createElement('canvas');
   const scale = Math.min(1, 1600 / Math.max(width, height));
   canvas.width = Math.ceil(width * scale);
   canvas.height = Math.ceil(height * scale);
   const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#fff';
+  ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   if (polygon) {
     ctx.beginPath();
@@ -116,7 +134,8 @@ export function selectedTextSource(): InputSource | undefined {
       ? (range.startContainer as Element)
       : range.startContainer.parentElement;
   const surface = startElement?.closest<HTMLElement>('[data-source-surface]');
-  if (!surface || !surface.contains(range.endContainer)) return;
+  const sourceId = surface?.dataset.sourceSurface;
+  if (!surface || !sourceId || !surface.contains(range.endContainer)) return;
   const contents = range.cloneContents();
   const quote = contents.querySelector('button,.katex-mathml')
     ? referenceText(contents).trim()
@@ -131,6 +150,7 @@ export function selectedTextSource(): InputSource | undefined {
   const startOffset = referenceText(before.cloneContents()).length;
   const result: SourceSelection = {
     kind: 'text',
+    turnId: surface.dataset.turnId,
     quote,
     rects,
     startOffset,
@@ -138,21 +158,26 @@ export function selectedTextSource(): InputSource | undefined {
   };
   if (surface.dataset.pageIndex !== undefined) {
     result.pageIndex = Number(surface.dataset.pageIndex);
-    if (rects.length)
-      result.image = snapshot(
+    if (rects.length) {
+      const image = snapshot(
         surface,
         bounds(rects.flatMap((r) => [r, { x: r.x + r.width, y: r.y + r.height }])),
       );
+      if (image) snapshots.set(result, image);
+    }
   }
-  return { sourceId: surface.dataset.sourceSurface!, selection: result };
+  return { sourceId, selection: result };
 }
 export function regionSource(
   surface: HTMLElement,
   clientPoints: Point[],
   kind: 'rect' | 'lasso',
-): InputSource {
+): InputSource | undefined {
+  const sourceId = surface.dataset.sourceSurface;
+  if (!sourceId) return;
   const normalized = clientPoints.map((p) => normalizedPoint(surface, p));
-  const box = bounds(normalized);
+  const box =
+    surface.dataset.pageIndex === undefined ? bounds(normalized) : clampUnitRect(bounds(normalized));
   const polygon =
     kind === 'lasso'
       ? normalized
@@ -189,6 +214,7 @@ export function regionSource(
   }
   const selection: SourceSelection = {
     kind,
+    turnId: surface.dataset.turnId,
     quote: quote.trim(),
     rects: [box],
     polygon: kind === 'lasso' ? polygon : undefined,
@@ -197,9 +223,10 @@ export function regionSource(
   };
   if (surface.dataset.pageIndex !== undefined) {
     selection.pageIndex = Number(surface.dataset.pageIndex);
-    selection.image = snapshot(surface, box, kind === 'lasso' ? polygon : undefined);
+    const image = snapshot(surface, box, kind === 'lasso' ? polygon : undefined);
+    if (image) snapshots.set(selection, image);
   }
-  return { sourceId: surface.dataset.sourceSurface!, selection };
+  return { sourceId, selection };
 }
 
 export function selectionRects(surface: HTMLElement, selection: SourceSelection): Rect[] {

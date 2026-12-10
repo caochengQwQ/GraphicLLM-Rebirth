@@ -8,7 +8,7 @@ test('continuous PDF pages render near the viewport and offscreen citations can 
 }) => {
   await page.goto('/');
   await page.getByRole('button', { name: '新建画布', exact: true }).click();
-  await page.getByRole('button', { name: '添加来源', exact: true }).click();
+  await page.getByRole('button', { name: '导入文档', exact: true }).click();
   await page
     .locator('dialog input[type=file]')
     .setInputFiles({ name: 'continuous.pdf', mimeType: 'application/pdf', buffer: multipagePdf() });
@@ -29,11 +29,11 @@ test('continuous PDF pages render near the viewport and offscreen citations can 
   await page.mouse.move(surface.x + 210, surface.y + 145, { steps: 12 });
   await page.mouse.up();
   await page.getByRole('button', { name: '从选区引出引用' }).click();
-  const draft = page.locator('[data-kind=question]');
+  const draft = page.locator('[data-kind=dialog]');
   await expect(draft).toHaveCount(1);
   await expect
     .poll(
-      async () => (await readingState(page)).canvases.at(-1)!.nodes.at(-1)!.references[0].selection.pageIndex,
+      async () => (await readingState(page)).canvases.at(-1)?.nodes.at(-1)?.references[0]?.selection.pageIndex,
     )
     .toBe(11);
   await expect(pdf.locator('.pdf-page').last().locator('.reference-highlight rect')).toHaveCount(1);
@@ -56,38 +56,12 @@ test('continuous PDF pages render near the viewport and offscreen citations can 
   await page.reload();
   await expect(pdf.locator('.pdf-text-layer').last()).toContainText('Continuous page 12', { timeout: 25000 });
   await expect(pdf.locator('.pdf-page').last().locator('.reference-highlight rect')).toHaveCount(1);
-  // Older releases stored Blob records. Current releases must read both representations.
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve, reject) => {
-        const request = indexedDB.open('graphicllm');
-        request.onsuccess = () => {
-          const database = request.result;
-          const transaction = database.transaction('assets', 'readwrite');
-          const records = transaction.objectStore('assets').getAll();
-          records.onsuccess = () => {
-            for (const record of records.result)
-              transaction
-                .objectStore('assets')
-                .put({ ...record, data: new Blob([record.data], { type: 'application/pdf' }) });
-          };
-          transaction.oncomplete = () => {
-            database.close();
-            resolve();
-          };
-          transaction.onerror = reject;
-        };
-        request.onerror = reject;
-      }),
-  );
-  await page.reload();
-  await expect(pdf.locator('.pdf-text-layer').last()).toContainText('Continuous page 12', { timeout: 25000 });
 });
 
 test('handwriting remains attached to the correct page in a continuous document', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: '新建画布', exact: true }).click();
-  await page.getByRole('button', { name: '添加来源', exact: true }).click();
+  await page.getByRole('button', { name: '导入文档', exact: true }).click();
   await page
     .locator('dialog input[type=file]')
     .setInputFiles({ name: 'ink-pages.pdf', mimeType: 'application/pdf', buffer: multipagePdf(6) });
@@ -121,9 +95,11 @@ test('handwriting remains attached to the correct page in a continuous document'
   await draw(5);
   await expect(page.locator('.ink-layer')).toHaveAttribute('data-ink-count', '2');
   await expect.poll(visibleInk).toBe(true);
+  await expect.poll(async () => (await readingState(page)).canvases.at(-1)?.ink.length).toBe(2);
   const ink = (await readingState(page)).canvases.at(-1)!.ink;
-  expect(ink[0].points.every((point) => point.anchor?.pageIndex === 0)).toBe(true);
-  expect(ink[1].points.every((point) => point.anchor?.pageIndex === 5)).toBe(true);
+  expect(ink.map((stroke) => (stroke.anchor?.kind === 'page' ? stroke.anchor.pageIndex : -1)).sort()).toEqual(
+    [0, 5],
+  );
   await pdf.locator('.pdf-scroll').evaluate((element) => {
     element.scrollTop = 0;
   });

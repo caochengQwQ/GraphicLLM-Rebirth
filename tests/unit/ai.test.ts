@@ -1,29 +1,20 @@
 import { describe, expect, it, vi } from 'vitest';
 import { endpoint, generate, requestBody, sseEvents } from '../../src/services/ai';
-import { buildContext, createQuestion } from '../../src/core/graph';
-import { initialWorkspace } from '../../src/core/seed';
+import { SYSTEM_INSTRUCTIONS } from '../../src/core/context';
+import { modelConfigured, type ModelContext } from '../../src/services/ai';
 import type { ProviderSettings } from '../../src/core/types';
 
 const settings: ProviderSettings = {
-  mode: 'remote',
   protocol: 'responses',
   baseUrl: 'https://api.openai.com/v1',
   model: 'configured-model',
 };
-function plan() {
-  const canvas = initialWorkspace().canvases[0];
-  const result = createQuestion(
-    canvas,
-    [
-      {
-        sourceId: canvas.nodes[0].id,
-        selection: { kind: 'rect', quote: '', pageIndex: 2, image: 'data:image/png;base64,AQ==' },
-      },
-    ],
-    { x: 1, y: 1 },
-  );
-  return buildContext(result.canvas, result.node.id);
-}
+const plan = (): ModelContext => ({
+  materials: '[BLOCK id=source type=text]\nEvidence',
+  tail: '[TITLES]\nsource: The source\n\n[FOCUS]\n{"sourceId":"source","pageIndex":2}\n\n[QUESTION]\nWhat is in the figure?',
+  upstreamImages: [],
+  turnImages: ['data:image/png;base64,AQ=='],
+});
 const stream = (chunks: string[]) =>
   new ReadableStream<Uint8Array>({
     start(controller) {
@@ -46,14 +37,14 @@ describe('model protocol', () => {
     expect(events).toEqual(['{"delta":"中文"}', '[DONE]']);
   });
   it('includes selected region images and branch identity in both supported protocols', () => {
-    const responseBody = requestBody(settings, plan(), 'What is in the figure?');
+    const responseBody = requestBody(settings, plan());
     expect(responseBody.model).toBe('configured-model');
-    expect(responseBody.store).toBe(false);
+    expect(responseBody).toMatchObject({ store: false, instructions: SYSTEM_INSTRUCTIONS });
     expect(JSON.stringify(responseBody)).toContain('input_image');
-    expect(JSON.stringify(responseBody)).toContain('page 3');
-    const chatBody = requestBody({ ...settings, protocol: 'chat' }, plan(), 'Compare');
+    expect(JSON.stringify(responseBody)).toContain('pageIndex');
+    const chatBody = requestBody({ ...settings, protocol: 'chat' }, plan());
     expect(JSON.stringify(chatBody)).toContain('image_url');
-    expect(JSON.stringify(chatBody)).toContain('sharedBackground');
+    expect(chatBody.messages?.[0]).toEqual({ role: 'system', content: SYSTEM_INSTRUCTIONS });
   });
   it('permits HTTPS and local HTTP services while rejecting credentialed or unsafe URLs', () => {
     expect(endpoint(settings)).toBe('https://api.openai.com/v1/responses');
@@ -91,17 +82,16 @@ describe('model protocol', () => {
       settings,
       'test-only-key',
       plan(),
-      'Q',
       new AbortController().signal,
       (delta) => (output += delta),
     );
     expect(output).toBe('Hello');
-    await expect(generate(settings, '', plan(), 'Q', new AbortController().signal, () => {})).rejects.toThrow(
-      /中断/,
-    );
+    await expect(
+      generate(settings, 'test-only-key', plan(), new AbortController().signal, () => {}),
+    ).rejects.toThrow(/中断/);
     vi.unstubAllGlobals();
   });
-  it('surfaces remote failures instead of silently switching to a demo answer', async () => {
+  it('surfaces remote failures', async () => {
     vi.stubGlobal('window', {});
     vi.stubGlobal(
       'fetch',
@@ -112,8 +102,16 @@ describe('model protocol', () => {
         ),
     );
     await expect(
-      generate(settings, 'invalid', plan(), 'Q', new AbortController().signal, () => {}),
+      generate(settings, 'invalid', plan(), new AbortController().signal, () => {}),
     ).rejects.toThrow('401');
     vi.unstubAllGlobals();
   });
+});
+
+it('requires an API key for remote models and accepts a named localhost model without a key', () => {
+  expect(modelConfigured(settings, '')).toBe(false);
+  expect(modelConfigured(settings, ' secret ')).toBe(true);
+  expect(modelConfigured({ ...settings, baseUrl: ' http://localhost:11434/v1 ' }, '')).toBe(true);
+  expect(modelConfigured({ ...settings, model: '  ' }, 'secret')).toBe(false);
+  expect(modelConfigured({ ...settings, baseUrl: '  ' }, 'secret')).toBe(false);
 });

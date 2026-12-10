@@ -14,7 +14,7 @@ import { isNativeApp, nativeCapture } from '../services/native';
 import type { Point, Rect } from '../core/types';
 import { bounds } from '../core/geometry';
 import { readSavedWorkspace } from '../services/persistence';
-import type { GraphNode } from '../core/types';
+import type { CaptureResult } from '../core/types';
 import { Markdown } from './Markdown';
 
 export function CaptureWindow() {
@@ -25,7 +25,8 @@ export function CaptureWindow() {
   const [syncToCanvas, setSyncToCanvas] = useState(false);
   const [receiptSync, setReceiptSync] = useState(false);
   const [receiptId, setReceiptId] = useState<string>(),
-    [receipt, setReceipt] = useState<GraphNode>();
+    [receipt, setReceipt] = useState<CaptureResult>();
+  const [receiptImage, setReceiptImage] = useState<string>();
   const [message, setMessage] = useState(''),
     [busy, setBusy] = useState(false);
   const picker = useRef<HTMLInputElement>(null),
@@ -77,12 +78,23 @@ export function CaptureWindow() {
       let finished = false;
       try {
         const workspace = receiptSync ? await readSavedWorkspace() : undefined;
-        const node = receiptSync
-          ? workspace?.canvases.flatMap((canvas) => canvas.nodes).find((node) => node.captureId === receiptId)
+        const node = workspace?.nodes.find((item) => item.captureId === receiptId);
+        const turn = node?.turns.at(-1);
+        const draft = workspace?.drafts.find((item) => item.nodeId === node?.id);
+        const result = receiptSync
+          ? node && (turn || receiptMode !== 'ask')
+            ? {
+                id: receiptId,
+                question: turn?.question ?? draft?.text ?? '',
+                answer: turn?.answer ?? '',
+                status: turn?.status ?? ('answered' as const),
+                error: turn?.error,
+              }
+            : undefined
           : await readCaptureResult(receiptId);
-        if (!disposed && node) {
-          setReceipt(node);
-          finished = receiptMode !== 'ask' || node.status === 'answered' || node.status === 'error';
+        if (!disposed && result) {
+          setReceipt(result);
+          finished = result.status !== 'streaming';
         }
       } finally {
         if (!disposed && !finished)
@@ -114,7 +126,9 @@ export function CaptureWindow() {
     setMessage('');
     try {
       const id = uid();
-      await submitCapture({ id, image: await selectedImage(), mode, question, syncToCanvas });
+      const cropped = await selectedImage();
+      await submitCapture({ id, image: cropped, mode, question, syncToCanvas });
+      setReceiptImage(cropped);
       setReceiptMode(mode);
       setReceiptSync(syncToCanvas);
       setReceiptId(id);
@@ -331,32 +345,17 @@ export function CaptureWindow() {
         </>
       )}
       {receipt && (
-        <section
-          className="capture-receipt prose"
-          aria-label={receipt.kind === 'question' ? '摘录回答' : '摘录内容'}
-        >
-          <strong>{receipt.kind === 'question' ? receipt.question || '附图问题' : receipt.title}</strong>
-          {receipt.image && <img className="markdown-image" src={receipt.image} alt="已保留的摘录" />}
-          {receipt.answer ? (
-            <Markdown>{receipt.answer}</Markdown>
-          ) : (
-            <p>
-              {receipt.status === 'generating'
-                ? '正在回答…'
-                : receipt.status === 'draft'
-                  ? receiptSync
-                    ? '问题已准备好，可在画布继续输入或发送。'
-                    : '内容已保留，可继续编辑并在此窗口提问。'
-                  : receipt.error || '等待主窗口处理…'}
-            </p>
-          )}
+        <section className="capture-receipt prose" aria-label="摘录回答">
+          {receipt.question && <strong>{receipt.question}</strong>}
+          {receiptImage && <img className="markdown-image" src={receiptImage} alt="已保留的摘录" />}
+          {receipt.answer && <Markdown>{receipt.answer}</Markdown>}
           {receipt.error && <p>{receipt.error}</p>}
           <button
             className="secondary-button"
-            disabled={receipt.status === 'generating'}
+            disabled={receipt.status === 'streaming'}
             onClick={() => {
-              setImage(receipt.image);
-              setQuestion(receipt.question || receipt.content);
+              setImage(receiptImage);
+              setQuestion(receipt.question);
               setRegion(undefined);
               setReceiptId(undefined);
               setReceipt(undefined);

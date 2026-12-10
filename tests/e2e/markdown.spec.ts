@@ -1,3 +1,4 @@
+import { confirmImport, readingState } from '../helpers/reading';
 import { test, expect, type Page } from '@playwright/test';
 import { strFromU8, unzipSync } from 'fflate';
 import { readFile } from 'node:fs/promises';
@@ -5,12 +6,12 @@ import { markdownDocument, embeddedPng } from '../fixtures/markdown';
 
 async function addSource(page: Page) {
   await page.getByRole('button', { name: '画布菜单', exact: true }).click();
-  await page.getByRole('menuitem', { name: '添加来源', exact: true }).click();
+  await page.getByRole('menuitem', { name: '导入文档', exact: true }).click();
 }
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
-  await expect(page.locator('[data-node-id]')).toHaveCount(3);
+  await expect(page.getByTestId('canvas')).toBeVisible();
   await page.getByRole('button', { name: '新建画布', exact: true }).click();
 });
 
@@ -24,7 +25,7 @@ test('imports Markdown, renders offline, follows a local heading, and survives p
     buffer: Buffer.from(markdownDocument),
   });
   const node = page.locator('[data-kind=document]');
-  await expect(node.locator('.node-eyebrow')).toHaveText('Markdown 文档');
+  await expect(node.locator('h1')).toHaveText('Markdown reading');
   await expect(node.locator('table tbody tr')).toHaveCount(2);
   await expect(node.locator('input[type=checkbox]')).toHaveCount(2);
   await expect(node.locator('.hljs-keyword')).toHaveText('const');
@@ -48,15 +49,16 @@ test('imports Markdown, renders offline, follows a local heading, and survives p
 
   await page.getByRole('button', { name: '导出工作区', exact: true }).click();
   const saving = page.waitForEvent('download');
-  await page.getByRole('button', { name: /保存工作区 .gllm/ }).click();
+  await page.getByRole('button', { name: /工程文件 \(.gllm\)/ }).click();
   const bundle = (await (await saving).path())!;
   const manifest = JSON.parse(strFromU8(unzipSync(await readFile(bundle))['workspace.json']));
-  const saved = manifest.workspace.canvases.find(
-    (canvas: { id: string }) => canvas.id === manifest.workspace.activeCanvasId,
-  ).nodes[0];
+  const saved = manifest.nodes.find(
+    (item: { canvasId: string }) => item.canvasId === manifest.workspace.activeCanvasId,
+  );
   expect(saved).toMatchObject({ content: markdownDocument, documentFormat: 'markdown' });
   await page.getByRole('button', { name: '新建画布', exact: true }).click();
   await page.locator('input[accept=".gllm,.json"]').setInputFiles(bundle);
+  await confirmImport(page);
   await expect(node.locator('table')).toHaveCount(1);
   await expect(node.locator('.katex-display')).toHaveCount(1);
   await page.reload();
@@ -78,13 +80,12 @@ test('previews pasted documents and preserves plain-text formatting', async ({ p
   await page.getByRole('button', { name: '添加到画布', exact: true }).click();
   const node = page.locator('[data-kind=document]');
   await expect(node.locator('.plain-text-content')).toContainText('# Markdown reading');
+  await expect.poll(async () => (await readingState(page)).canvases.at(-1)?.nodes.length).toBe(1);
   await page.reload();
   await expect(node.locator('.plain-text-content')).toContainText('**formatted evidence**');
 });
 
-test('loads external images on request and keeps text reference offsets stable afterward', async ({
-  page,
-}) => {
+test('blocks external Markdown images and keeps text reference offsets stable', async ({ page }) => {
   let requests = 0;
   await page.route('https://images.example.test/figure.png', (route) => {
     requests++;
@@ -100,7 +101,7 @@ test('loads external images on request and keeps text reference offsets stable a
     .locator('dialog input[type=file]')
     .setInputFiles({ name: 'references.md', mimeType: 'text/markdown', buffer: Buffer.from(content) });
   const node = page.locator('[data-kind=document]');
-  await expect(node.getByRole('button', { name: '加载外链图片：Remote figure' })).toBeVisible();
+  await expect(node.locator('.image-placeholder')).toHaveText('Remote figure');
   expect(requests).toBe(0);
   await node.locator('p').last().selectText();
   await node.locator('p').last().dispatchEvent('pointerup', { pointerType: 'mouse' });
@@ -112,9 +113,8 @@ test('loads external images on request and keeps text reference offsets stable a
   await page.mouse.up();
   const reference = page.locator('.reference-chip button').first();
   await expect(reference).toContainText('A stable passage to reference.');
-  await node.getByRole('button', { name: '加载外链图片：Remote figure' }).click();
-  await expect(node.locator('.markdown-image')).toHaveJSProperty('naturalWidth', 1);
-  expect(requests).toBe(1);
+  await expect(node.locator('.markdown-image')).toHaveCount(0);
+  expect(requests).toBe(0);
   await reference.click();
   const highlight = (await node.locator('.text-selection-highlight').boundingBox())!;
   const paragraph = await node

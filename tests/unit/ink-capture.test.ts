@@ -1,16 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { hitInk, selectInk } from '../../src/core/ink';
-import { buildContext, createQuestion } from '../../src/core/graph';
-import { makeCanvas, makeNode, wholeSource } from '../../src/core/types';
-import { requestBody } from '../../src/services/ai';
+import { hitInk, inkBounds, selectInk } from '../../src/core/ink';
+import { buildContext } from '../../src/core/context';
+import { makeNode, wholeSource } from '../../src/core/types';
 import { validateCapture } from '../../src/services/capture';
+import { clampUnitRect } from '../../src/core/geometry';
+import { pageAtOffset } from '../../src/services/readingPosition';
+import { nativeHttpResponse } from '../../src/services/native';
 const image = 'data:image/png;base64,aGVsbG8=';
-const settings = {
-  mode: 'remote' as const,
-  protocol: 'responses' as const,
-  model: 'vision',
-  baseUrl: 'https://model.test/v1',
-};
 
 describe('editable ink', () => {
   const parts = [
@@ -60,32 +56,20 @@ describe('editable ink', () => {
 });
 
 describe('capture attachments', () => {
-  it('sends an attached image with a sourceless question on both protocols', () => {
-    const canvas = makeCanvas(),
-      node = makeNode('question', { x: 0, y: 0 });
-    node.image = image;
-    node.question = 'Read this';
-    canvas.nodes.push(node);
-    const plan = buildContext(canvas, node.id);
-    expect(plan.ordered).toHaveLength(0);
-    expect(node.references).toHaveLength(0);
-    expect(JSON.stringify(requestBody(settings, plan, node.question))).toContain('input_image');
-    expect(JSON.stringify(requestBody({ ...settings, protocol: 'chat' }, plan, node.question))).toContain(
-      'image_url',
+  it('includes pasted and upstream image assets while excluding unrelated screenshots', () => {
+    const target = makeNode('dialog', { x: 0, y: 0 });
+    const source = { ...makeNode('document', { x: 100, y: 100 }), imageAssetId: 'upstream' };
+    const unrelated = { ...makeNode('document', { x: 300, y: 300 }), imageAssetId: 'unrelated' };
+    target.references = [{ id: 'image-ref', ...wholeSource(source) }];
+    const context = buildContext(
+      { [source.id]: source, [unrelated.id]: unrelated },
+      target,
+      'Read this',
+      {},
+      ['pasted'],
     );
-  });
-  it('includes upstream image nodes but excludes unrelated screenshots', () => {
-    let canvas = makeCanvas();
-    const source = makeNode('document', { x: 0, y: 0 });
-    source.image = image;
-    const unrelated = makeNode('document', { x: 0, y: 0 });
-    unrelated.image = 'data:image/png;base64,dW5yZWxhdGVk';
-    canvas.nodes = [source, unrelated];
-    const result = createQuestion(canvas, [wholeSource(source)], { x: 100, y: 100 });
-    canvas = result.canvas;
-    const body = JSON.stringify(requestBody(settings, buildContext(canvas, result.node.id), 'Read this'));
-    expect(body).toContain(image);
-    expect(body).not.toContain(unrelated.image);
+    expect(context.upstreamImages).toEqual(['upstream']);
+    expect(context.turnImages).toEqual(['pasted']);
   });
   it('rejects malformed capture ids, remote image references, and unintentional empty submissions', () => {
     expect(() => validateCapture({ id: '../escape', image, mode: 'image', question: '' })).toThrow();
@@ -102,4 +86,46 @@ describe('capture attachments', () => {
       validateCapture({ id: 'test', image, mode: 'question', question: '', syncToCanvas: 'false' }),
     ).toThrow();
   });
+});
+
+it('clamps all four PDF crop edges before calculating width and height', () => {
+  expect(clampUnitRect({ x: -0.25, y: -0.5, width: 0.75, height: 2 })).toEqual({
+    x: 0,
+    y: 0,
+    width: 0.5,
+    height: 1,
+  });
+  expect(clampUnitRect({ x: 0.5, y: 0.75, width: 0.9, height: 0.8 })).toEqual({
+    x: 0.5,
+    y: 0.75,
+    width: 0.5,
+    height: 0.25,
+  });
+  expect(clampUnitRect({ x: -2, y: 2, width: 1, height: 1 })).toEqual({ x: 0, y: 1, width: 0, height: 0 });
+});
+
+it('measures ink with hundreds of thousands of points', () => {
+  const points = Array.from({ length: 250000 }, (_, n) => ({ x: 10 - n, y: n / 2, pressure: 1 }));
+  expect(
+    inkBounds([{ id: 'long', canvasId: 'canvas', points, color: '#1C1F22', width: 3 }], {
+      sample: (point, pressure) => ({ ...point, pressure }),
+      project: (point) => point,
+      world: (point) => point,
+      anchor: (stroke) => stroke,
+    }),
+  ).toEqual({ x: -249997, y: -8, width: 250015, height: 125015.5 });
+});
+
+it('uses no body for native HTTP 204 and keeps a body for success with content', () => {
+  expect(nativeHttpResponse(new ReadableStream(), 204).body).toBeNull();
+  const body = new ReadableStream<Uint8Array>();
+  expect(nativeHttpResponse(body, 200).body).toBe(body);
+});
+
+it('looks up pages at boundaries in long documents', () => {
+  const tops = Array.from({ length: 1000 }, (_, i) => i * 743);
+  expect(pageAtOffset(tops, -5)).toBe(0);
+  expect(pageAtOffset(tops, 743 * 540 - 1)).toBe(539);
+  expect(pageAtOffset(tops, 743 * 540)).toBe(540);
+  expect(pageAtOffset(tops, 1e9)).toBe(999);
 });

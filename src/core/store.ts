@@ -1,101 +1,597 @@
 import { useSyncExternalStore } from 'react';
-import type { Canvas, GraphNode, Workspace } from './types';
-import { applyReadingScroll, dockNode, normalizeDocking } from './docking';
+import { setDock, updateDockBindings, dockSides } from './docking';
+import { resolveFocusScope } from './shortcuts';
+import { changedFields, entityPatches, History, type HistoryCommand } from './history';
+import {
+  defaultCanvasView,
+  defaultNodeView,
+  INTERRUPTED,
+  uid,
+  type Canvas,
+  type CanvasMeta,
+  type CanvasViewState,
+  type Draft,
+  type GenerationRun,
+  type GenerationRuntime,
+  type GraphDocument,
+  type GraphNode,
+  type InkStroke,
+  type FocusScope,
+  type InteractionState,
+  type NodeViewState,
+  type PatchOp,
+  type Turn,
+  type WorkspaceMeta,
+  type WorkspaceRecords,
+} from './types';
 
-let workspace: Workspace;
-const listeners = new Set<() => void>();
-let past: Workspace[] = [];
-let future: Workspace[] = [];
-const emit = () => listeners.forEach((listener) => listener());
-const recoverHistory = (value: Workspace): Workspace => ({
-  ...workspace,
-  canvases: workspace.canvases.map((currentCanvas) => {
-    const canvas = value.canvases.find((c) => c.id === currentCanvas.id) ?? currentCanvas;
-    const restored = {
-      ...canvas,
-      viewport: currentCanvas.viewport,
-      nodes: canvas.nodes.map((node) =>
-        node.status === 'generating'
-          ? { ...node, status: 'error' as const, error: '历史中的生成已中断，可以重试。' }
-          : node,
-      ),
-    };
-    return {
-      ...applyReadingScroll(
-        restored,
-        new Map(
-          currentCanvas.nodes
-            .filter((node) => node.scrollTop !== undefined)
-            .map((node) => [node.id, { top: node.scrollTop!, left: node.scrollLeft ?? 0 }]),
-        ),
-        { x: 0, y: currentCanvas.viewport.y - canvas.viewport.y },
-      ),
-      viewport: currentCanvas.viewport,
-    };
-  }),
+type StoreTables = {
+  workspaces: WorkspaceMeta;
+  canvases: CanvasMeta;
+  nodes: GraphNode;
+  ink: InkStroke;
+  drafts: Draft;
+  view_state: CanvasViewState;
+};
+export type StoreWrite = {
+  [Table in keyof StoreTables]: { table: Table; id: string; value?: StoreTables[Table] };
+}[keyof StoreTables];
+type Publish = (writes: StoreWrite[], immediate?: boolean) => void;
+type State = {
+  document: GraphDocument;
+  runtime: GenerationRuntime;
+  viewStateByCanvasId: Record<string, CanvasViewState>;
+  interaction: InteractionState;
+  draftsByNodeId: Record<string, Draft>;
+};
+
+const byKey = <T>(rows: T[], key: keyof T): Record<string, T> =>
+  Object.fromEntries(rows.map((row) => [row[key], row]));
+const byId = <T extends { id: string }>(rows: T[]) => byKey(rows, 'id');
+
+const idleInteraction = (readOnly: boolean): InteractionState => ({
+  selectedNodeIds: [],
+  selectedInkIds: [],
+  arrowState: { kind: 'idle' },
+  focusScope: 'canvas',
+  readOnly,
 });
-export const store = {
-  initialize(value: Workspace) {
-    workspace = value;
-    past = [];
-    future = [];
-    emit();
-  },
-  get: () => workspace,
-  subscribe(listener: () => void) {
-    listeners.add(listener);
-    return () => {
-      listeners.delete(listener);
+
+export function reconcileInteractionState(state: InteractionState, doc: GraphDocument): InteractionState {
+  const canvasId = doc.workspace.activeCanvasId;
+  const visible = (id: string) => {
+    const node = doc.nodesById[id];
+    return node?.canvasId === canvasId && !node.archivedAt && !node.collapsed;
+  };
+  const valid = (source: NonNullable<InteractionState['activeSelection']>) =>
+    visible(source.sourceId) &&
+    (!source.selection.turnId ||
+      doc.nodesById[source.sourceId].turns.some(
+        (turn) => turn.id === source.selection.turnId && turn.status === 'answered',
+      ));
+  const arrow = state.arrowState;
+  const invalidArrow =
+    arrow.kind !== 'idle' &&
+    (arrow.sources.some((source) => !valid(source)) ||
+      (arrow.kind === 'placing' && arrow.viaIds.some((id) => !visible(id))));
+  const cut = state.cutState;
+  return {
+    ...state,
+    selectedNodeIds: state.selectedNodeIds.filter(visible),
+    selectedInkIds: state.selectedInkIds.filter((id) => doc.inkById[id]?.canvasId === canvasId),
+    activeSelection:
+      state.activeSelection && valid(state.activeSelection) ? state.activeSelection : undefined,
+    arrowState: invalidArrow ? { kind: 'idle' } : arrow,
+    cutState: cut?.nodeIds.every((id) => doc.nodesById[id]?.canvasId === cut.canvasId) ? cut : undefined,
+  };
+}
+
+export function cleanView(view: CanvasViewState, nodes: GraphDocument['nodesById']) {
+  let next = view;
+  const exists = (id: string) => nodes[id]?.canvasId === view.canvasId;
+  for (const side of dockSides) {
+    const id = next.dock[side];
+    if (id && (!exists(id) || nodes[id].archivedAt || nodes[id].collapsed)) next = setDock(next, id);
+  }
+  return {
+    ...next,
+    nodes: Object.fromEntries(Object.entries(next.nodes).filter(([id]) => exists(id))),
+    dockBaselines: Object.fromEntries(Object.entries(next.dockBaselines).filter(([id]) => exists(id))),
+  };
+}
+
+export class WorkspaceStore {
+  private state: State;
+  private history = new History();
+  private listeners = new Set<() => void>();
+  private runCheckpoints = new Map<string, ReturnType<typeof setTimeout>>();
+  private canvasRows = new Map<
+    string,
+    {
+      nodesById: GraphDocument['nodesById'];
+      inkById: GraphDocument['inkById'];
+      nodes: GraphNode[];
+      ink: InkStroke[];
+    }
+  >();
+
+  constructor(
+    records: WorkspaceRecords,
+    readOnly = false,
+    private publish: Publish = () => {},
+  ) {
+    const document = {
+      workspace: records.workspace,
+      canvasesById: byId(records.canvases),
+      nodesById: byId(records.nodes),
+      inkById: byId(records.ink),
     };
-  },
-  checkpoint() {
-    past = [...past.slice(-49), workspace];
-    future = [];
-  },
-  update(update: (value: Workspace) => Workspace, history = true) {
-    if (history) store.checkpoint();
-    workspace = update(workspace);
-    emit();
-  },
-  canvas(id: string, update: (canvas: Canvas) => Canvas, history = true) {
-    store.update(
-      (w) => ({
-        ...w,
-        canvases: w.canvases.map((c) => {
-          if (c.id !== id) return c;
-          const next = update(c);
-          return { ...next, nodes: normalizeDocking(next.nodes) };
-        }),
-      }),
-      history,
+    this.state = {
+      document,
+      runtime: { runsByNodeId: {} },
+      viewStateByCanvasId: byKey(
+        records.viewStates.map((view) => cleanView(view, document.nodesById)),
+        'canvasId',
+      ),
+      interaction: idleInteraction(readOnly),
+      draftsByNodeId: byKey(records.drafts, 'nodeId'),
+    };
+  }
+
+  get = () => this.state;
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+  private emit(writes: StoreWrite[] = [], immediate = false) {
+    if (writes.length && !this.state.interaction.readOnly) this.publish(writes, immediate);
+    this.listeners.forEach((listener) => listener());
+  }
+
+  getCanvas(id: string): Canvas | undefined {
+    const { document, viewStateByCanvasId } = this.state;
+    const meta = document.canvasesById[id];
+    if (!meta) return;
+    const { nodesById, inkById } = document;
+    const observed = this.canvasRows.get(id);
+    const nodes =
+      observed?.nodesById === nodesById
+        ? observed.nodes
+        : Object.values(nodesById)
+            .filter((node) => node.canvasId === id)
+            .sort((a, b) => a.seq - b.seq);
+    const ink =
+      observed?.inkById === inkById
+        ? observed.ink
+        : Object.values(inkById).filter((stroke) => stroke.canvasId === id);
+    this.canvasRows.set(id, { nodesById, inkById, nodes, ink });
+    return { ...meta, nodes, ink, view: viewStateByCanvasId[id] ?? defaultCanvasView(id) };
+  }
+
+  records(): WorkspaceRecords {
+    const { document, viewStateByCanvasId, draftsByNodeId } = this.state;
+    return {
+      workspace: document.workspace,
+      canvases: Object.values(document.canvasesById),
+      nodes: Object.values(document.nodesById),
+      ink: Object.values(document.inkById),
+      viewStates: Object.values(viewStateByCanvasId).map((view) => cleanView(view, document.nodesById)),
+      drafts: Object.values(draftsByNodeId).filter((draft) => document.nodesById[draft.nodeId]),
+    };
+  }
+
+  interact(patch: Partial<Omit<InteractionState, 'readOnly'>>) {
+    const interaction = { ...this.state.interaction, ...patch };
+    if (!patch.focusScope && interaction.focusScope !== 'input')
+      interaction.focusScope = interaction.activeSelection
+        ? 'text'
+        : interaction.selectedNodeIds.length || interaction.selectedInkIds.length
+          ? 'objects'
+          : 'canvas';
+    this.state = { ...this.state, interaction };
+    this.emit();
+  }
+
+  updateWorkspace(update: (document: GraphDocument) => GraphDocument) {
+    const { document, interaction } = this.state;
+    if (interaction.readOnly) return;
+    const next = update(document);
+    if (next === document) return;
+    const workspace = { ...next.workspace, updatedAt: new Date().toISOString() };
+    const writes: StoreWrite[] = [{ table: 'workspaces', id: workspace.id, value: workspace }];
+    for (const [id, canvas] of Object.entries(next.canvasesById)) {
+      if (canvas !== document.canvasesById[id]) writes.push({ table: 'canvases', id, value: canvas });
+    }
+    this.state = { ...this.state, document: { ...next, workspace } };
+    if (workspace.activeCanvasId !== document.workspace.activeCanvasId)
+      this.state.interaction = { ...idleInteraction(false), cutState: interaction.cutState };
+    this.emit(writes);
+  }
+
+  browseCanvas(id: string) {
+    const { document, interaction } = this.state;
+    if (!document.canvasesById[id]) return;
+    this.state = {
+      ...this.state,
+      document: { ...document, workspace: { ...document.workspace, activeCanvasId: id } },
+      interaction: idleInteraction(interaction.readOnly),
+    };
+    this.emit();
+  }
+
+  view(id: string, update: (view: CanvasViewState) => CanvasViewState) {
+    const canvas = this.getCanvas(id);
+    if (!canvas) return;
+    const next = update(canvas.view);
+    if (next === canvas.view) return;
+    this.saveView(next);
+    this.emit([{ table: 'view_state', id, value: cleanView(next, this.state.document.nodesById) }]);
+  }
+
+  dock(canvasId: string, nodeId: string, side?: keyof CanvasViewState['dock']) {
+    if (this.state.interaction.readOnly) return;
+    const canvas = this.getCanvas(canvasId);
+    const node = this.state.document.nodesById[nodeId];
+    if (
+      !canvas ||
+      node?.canvasId !== canvasId ||
+      (node.kind !== 'document' && side) ||
+      node.archivedAt ||
+      node.collapsed
+    )
+      return;
+    this.view(canvasId, (view) =>
+      updateDockBindings(canvas, { ...canvas, view: setDock(view, nodeId, side) }),
     );
-  },
-  node(canvasId: string, id: string, patch: Partial<GraphNode>, history = true) {
-    if ('question' in patch) future = [];
-    store.canvas(
+  }
+
+  nodeView(canvasId: string, nodeId: string, patch: Partial<NodeViewState>) {
+    if (this.state.document.nodesById[nodeId]?.canvasId !== canvasId) return;
+    this.view(canvasId, (view) => {
+      const previous = view.nodes[nodeId] ?? defaultNodeView;
+      const next = { ...previous, ...patch };
+      return Object.keys(changedFields(previous, next)[0]).length
+        ? { ...view, nodes: { ...view.nodes, [nodeId]: next } }
+        : view;
+    });
+  }
+
+  private saveView(view: CanvasViewState) {
+    this.state = {
+      ...this.state,
+      viewStateByCanvasId: { ...this.state.viewStateByCanvasId, [view.canvasId]: view },
+    };
+  }
+
+  draft(nodeId: string, text: string, imageAssetIds?: string[]) {
+    if (this.state.interaction.readOnly || this.state.document.nodesById[nodeId]?.kind !== 'dialog') return;
+    const previous = this.state.draftsByNodeId[nodeId];
+    const images = imageAssetIds ?? previous?.imageAssetIds ?? [];
+    if (previous?.text === text && previous.imageAssetIds === images) return;
+    const value = { nodeId, text, imageAssetIds: images, updatedAt: new Date().toISOString() };
+    this.state = { ...this.state, draftsByNodeId: { ...this.state.draftsByNodeId, [nodeId]: value } };
+    this.emit([{ table: 'drafts', id: nodeId, value }]);
+  }
+
+  canvas(id: string, update: (canvas: Canvas) => Canvas, label = 'Edit canvas') {
+    if (this.state.interaction.readOnly) return;
+    const before = this.getCanvas(id);
+    if (!before) return;
+    const after = update(before);
+    const remaining = byId(after.nodes);
+    for (const node of before.nodes) {
+      if (!remaining[node.id] || (!node.archivedAt && remaining[node.id].archivedAt))
+        this.abortRun(node.id, false);
+    }
+    const current = { ...before, nodes: before.nodes.map((node) => this.state.document.nodesById[node.id]) };
+    const operations = this.canvasPatches(current, after);
+    this.history.record(id, label, operations.forward, operations.inverse);
+    this.applyPatches(operations.forward, [current], operations.workspace);
+  }
+
+  replaceCanvases(canvases: Canvas[]) {
+    if (this.state.interaction.readOnly) return;
+    const previous = canvases
+      .map(({ id }) => this.getCanvas(id))
+      .filter((canvas): canvas is Canvas => !!canvas);
+    const beforeById = byId(previous);
+    const operations = canvases.flatMap((canvas) => {
+      const before = beforeById[canvas.id];
+      if (!before) return [];
+      const result = this.canvasPatches(before, canvas);
+      const changed = new Set(result.forward.map((op) => op.id));
+      this.history.prune(canvas.id, (op) => changed.has(op.id));
+      return result.forward;
+    });
+    // Delete the old canvas records before reassigning the same IDs.
+    this.applyPatches(
+      [...operations.filter((op) => op.op === 'delete'), ...operations.filter((op) => op.op !== 'delete')],
+      previous,
+    );
+  }
+
+  private canvasPatches(before: Canvas, after: Canvas) {
+    let workspace = this.state.document.workspace;
+    let nextSeq = workspace.nextSeq;
+    const assign = (node: GraphNode) => {
+      if (this.state.document.nodesById[node.id]?.id === node.id) return node;
+      const seq = nextSeq++;
+      const turns = node.turns.map((turn) => ({ ...turn, seq: nextSeq++ }));
+      return { ...node, canvasId: before.id, seq, turns };
+    };
+    const nodes = entityPatches('nodes', before.nodes, after.nodes.map(assign), (a, b) => {
+      const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])] as (keyof GraphNode)[];
+      return changedFields(
+        a,
+        b,
+        keys.filter((key) => key !== 'turns'),
+      );
+    });
+    const ink = entityPatches('ink', before.ink, after.ink, changedFields);
+    if (nextSeq !== workspace.nextSeq)
+      workspace = { ...workspace, nextSeq, updatedAt: new Date().toISOString() };
+    return {
+      forward: [...nodes.forward, ...ink.forward],
+      inverse: [...nodes.inverse, ...ink.inverse],
+      workspace,
+    };
+  }
+
+  node(canvasId: string, id: string, fields: Partial<GraphNode>, label = 'Edit node') {
+    if (this.state.interaction.readOnly) return;
+    const before = this.getCanvas(canvasId);
+    const node = this.state.document.nodesById[id];
+    if (!before || node?.canvasId !== canvasId) return;
+    this.canvas(
       canvasId,
-      (c) =>
-        'dock' in patch
-          ? dockNode(c, id, patch)
-          : { ...c, nodes: c.nodes.map((n) => (n.id === id ? { ...n, ...patch } : n)) },
-      history,
+      (canvas) => ({
+        ...canvas,
+        nodes: canvas.nodes.map((item) => (item.id === id ? { ...item, ...fields } : item)),
+      }),
+      label,
     );
-  },
-  undo() {
-    if (!past.length) return;
-    future = [workspace, ...future];
-    workspace = recoverHistory(past.at(-1)!);
-    past = past.slice(0, -1);
-    emit();
-  },
-  redo() {
-    if (!future.length) return;
-    past = [...past, workspace];
-    workspace = recoverHistory(future[0]);
-    future = future.slice(1);
-    emit();
-  },
-  canUndo: () => past.length > 0,
-  canRedo: () => future.length > 0,
+  }
+
+  private applyPatches(ops: PatchOp[], canvases: Canvas[], workspace = this.state.document.workspace) {
+    if (!ops.length) return;
+    const writes: StoreWrite[] = [];
+    const { document, draftsByNodeId } = this.state;
+    const nodesById = ops.some((op) => op.table === 'nodes') ? { ...document.nodesById } : document.nodesById;
+    const inkById = ops.some((op) => op.table === 'ink') ? { ...document.inkById } : document.inkById;
+    if (workspace !== document.workspace)
+      writes.push({ table: 'workspaces', id: workspace.id, value: workspace });
+    for (const op of ops) {
+      const { id } = op;
+      if (op.table === 'nodes') {
+        const existing = nodesById[id];
+        if (existing && (op.op === 'delete' || (op.op === 'patch' && op.fields.archivedAt))) {
+          this.abortRun(id, false);
+          nodesById[id] = this.state.document.nodesById[id];
+        }
+        if (op.op === 'delete') {
+          delete nodesById[id];
+          if (draftsByNodeId[id]) writes.push({ table: 'drafts', id });
+        } else if (op.op === 'put') {
+          nodesById[id] = op.value as GraphNode;
+          if (draftsByNodeId[id]) writes.push({ table: 'drafts', id, value: draftsByNodeId[id] });
+        } else if (nodesById[id]) nodesById[id] = { ...nodesById[id], ...op.fields };
+        writes.push({ table: 'nodes', id, value: nodesById[id] });
+      } else {
+        if (op.op === 'delete') delete inkById[id];
+        else if (op.op === 'put') inkById[id] = op.value as InkStroke;
+        else if (inkById[id]) inkById[id] = { ...inkById[id], ...op.fields };
+        writes.push({ table: 'ink', id, value: inkById[id] });
+      }
+    }
+    const next = { ...document, workspace, nodesById, inkById };
+    this.canvasRows.clear();
+    this.state = {
+      ...this.state,
+      document: next,
+      interaction: reconcileInteractionState(this.state.interaction, next),
+    };
+    for (const before of canvases) {
+      const after = this.getCanvas(before.id);
+      if (!after) continue;
+      let view = after.view;
+      for (const side of dockSides) {
+        const id = view.dock[side];
+        const node = id ? nodesById[id] : undefined;
+        if (id && (node?.canvasId !== after.id || node.archivedAt || node.collapsed))
+          view = setDock(view, id);
+      }
+      const changedBindings =
+        before.nodes.length !== after.nodes.length ||
+        after.nodes.some((node) => {
+          const previous = document.nodesById[node.id];
+          return previous?.references !== node.references || previous?.archivedAt !== node.archivedAt;
+        });
+      if (changedBindings || view !== after.view) view = updateDockBindings(before, { ...after, view });
+      if (view !== after.view) {
+        this.saveView(view);
+        writes.push({ table: 'view_state', id: after.id, value: cleanView(view, nodesById) });
+      }
+    }
+    this.emit(writes);
+  }
+
+  canUndo = () =>
+    !this.state.interaction.readOnly &&
+    this.history.can(this.state.document.workspace.activeCanvasId, 'undo');
+  canRedo = () =>
+    !this.state.interaction.readOnly &&
+    this.history.can(this.state.document.workspace.activeCanvasId, 'redo');
+
+  executeHistoryCommand(command: HistoryCommand, scope: FocusScope = this.state.interaction.focusScope) {
+    const { document, interaction } = this.state;
+    if (interaction.readOnly || scope === 'input') return;
+    const canvas = this.getCanvas(document.workspace.activeCanvasId);
+    if (!canvas) return;
+    this.state = {
+      ...this.state,
+      interaction: reconcileInteractionState(
+        {
+          ...interaction,
+          arrowState: { kind: 'idle' },
+          activeSelection: undefined,
+          contextMenu: undefined,
+          focusScope:
+            interaction.selectedNodeIds.length || interaction.selectedInkIds.length ? 'objects' : 'canvas',
+        },
+        document,
+      ),
+    };
+    this.applyPatches(this.history.take(canvas.id, command), [canvas]);
+    this.emit();
+  }
+
+  beginRun(
+    canvasId: string,
+    nodeId: string,
+    question: string,
+    images: string[],
+    retry?: Turn,
+  ): GenerationRun | undefined {
+    const { document, runtime, interaction } = this.state;
+    const node = document.nodesById[nodeId];
+    if (
+      interaction.readOnly ||
+      runtime.runsByNodeId[nodeId] ||
+      node?.canvasId !== canvasId ||
+      node.kind !== 'dialog' ||
+      node.archivedAt
+    )
+      return;
+    const { workspace } = document;
+    const turn: Turn = {
+      id: retry?.id ?? uid(),
+      seq: retry?.seq ?? workspace.nextSeq,
+      createdAt: retry?.createdAt ?? new Date().toISOString(),
+      question,
+      answer: '',
+      status: 'streaming',
+      imageAssetIds: images.length ? images : undefined,
+    };
+    const run: GenerationRun = {
+      runId: uid(),
+      turnId: turn.id,
+      status: 'streaming',
+      streamingAnswer: '',
+      abortController: new AbortController(),
+    };
+    const nextWorkspace = retry
+      ? workspace
+      : { ...workspace, nextSeq: workspace.nextSeq + 1, updatedAt: turn.createdAt };
+    const value = {
+      ...node,
+      title: !node.turns.length && node.title === '新建对话' ? question.slice(0, 40) : node.title,
+      turns: retry ? node.turns.map((item) => (item.id === retry.id ? turn : item)) : [...node.turns, turn],
+    };
+    const draftsByNodeId = { ...this.state.draftsByNodeId };
+    const writes: StoreWrite[] = [{ table: 'nodes', id: nodeId, value }];
+    if (!retry && draftsByNodeId[nodeId]) {
+      delete draftsByNodeId[nodeId];
+      writes.push({ table: 'drafts', id: nodeId });
+    }
+    if (nextWorkspace !== workspace)
+      writes.push({ table: 'workspaces', id: workspace.id, value: nextWorkspace });
+    if (!node.turns.length) this.history.protectFirstTurn(canvasId, nodeId);
+    this.canvasRows.clear();
+    this.state = {
+      ...this.state,
+      draftsByNodeId,
+      document: {
+        ...document,
+        workspace: nextWorkspace,
+        nodesById: { ...document.nodesById, [nodeId]: value },
+      },
+      runtime: { runsByNodeId: { ...runtime.runsByNodeId, [nodeId]: run } },
+    };
+    this.emit(writes, true);
+    return run;
+  }
+
+  appendDelta(nodeId: string, runId: string, delta: string) {
+    const run = this.state.runtime.runsByNodeId[nodeId];
+    if (run?.runId !== runId) return;
+    this.state = {
+      ...this.state,
+      runtime: {
+        runsByNodeId: {
+          ...this.state.runtime.runsByNodeId,
+          [nodeId]: { ...run, streamingAnswer: run.streamingAnswer + delta },
+        },
+      },
+    };
+    if (!this.runCheckpoints.has(nodeId)) {
+      this.runCheckpoints.set(
+        nodeId,
+        setTimeout(() => {
+          this.runCheckpoints.delete(nodeId);
+          this.persistRun(nodeId, runId, 'streaming');
+        }, 1000),
+      );
+    }
+    this.emit();
+  }
+
+  finishRun(nodeId: string, runId: string, error?: string) {
+    this.persistRun(nodeId, runId, error ? 'error' : 'answered', error);
+  }
+
+  abortRun(nodeId: string, emit = true) {
+    const run = this.state.runtime.runsByNodeId[nodeId];
+    if (!run) return;
+    run.abortController.abort();
+    this.persistRun(nodeId, run.runId, 'error', INTERRUPTED, emit);
+  }
+
+  abortAll() {
+    for (const id of Object.keys(this.state.runtime.runsByNodeId)) this.abortRun(id);
+  }
+
+  private persistRun(nodeId: string, runId: string, status: Turn['status'], error?: string, emit = true) {
+    const { document, runtime } = this.state;
+    const run = runtime.runsByNodeId[nodeId];
+    const node = document.nodesById[nodeId];
+    if (run?.runId !== runId || !node) return;
+    const runsByNodeId = { ...runtime.runsByNodeId };
+    if (status !== 'streaming') {
+      clearTimeout(this.runCheckpoints.get(nodeId));
+      this.runCheckpoints.delete(nodeId);
+      delete runsByNodeId[nodeId];
+    }
+    const value = {
+      ...node,
+      turns: node.turns.map((turn) =>
+        turn.id === run.turnId ? { ...turn, status, error, answer: run.streamingAnswer } : turn,
+      ),
+    };
+    this.canvasRows.clear();
+    this.state = {
+      ...this.state,
+      runtime: { runsByNodeId },
+      document: { ...document, nodesById: { ...document.nodesById, [nodeId]: value } },
+    };
+    if (emit) this.emit([{ table: 'nodes', id: nodeId, value }], true);
+  }
+}
+
+export let store: WorkspaceStore;
+export const initializeStore = (value: WorkspaceStore) => {
+  store = value;
 };
 export const useWorkspace = () => useSyncExternalStore(store.subscribe, store.get);
+export const executeHistoryCommand = (command: HistoryCommand) => {
+  const { interaction } = store.get();
+  const selection = window.getSelection();
+  const scope = resolveFocusScope(
+    document.activeElement,
+    Boolean(interaction.activeSelection || selection?.toString()),
+    Boolean(interaction.selectedNodeIds.length || interaction.selectedInkIds.length),
+  );
+  if (scope === 'text' && !interaction.readOnly) selection?.removeAllRanges();
+  store.executeHistoryCommand(command, scope);
+};

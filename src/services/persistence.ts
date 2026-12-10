@@ -1,16 +1,42 @@
-import { openDB } from 'idb';
-import { ancestors } from '../core/graph';
-import type { Asset, Workspace } from '../core/types';
-import { normalizeDocking } from '../core/docking';
-import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
+import { openDB, type IDBPDatabase } from 'idb';
+import {
+  emptyWorkspace,
+  uid,
+  type Asset,
+  type DocumentManifest,
+  type WorkspaceData,
+  type WorkspaceRecords,
+} from '../core/types';
+import type { StoreWrite } from '../core/store';
+import { migrateV1ToV2, resetStreaming, type LegacyAsset } from './migrations';
+import { assert, validateLegacyWorkspace, validateRecords } from './workspaceRecords';
 import { isNativeApp, saveNativeFile } from './native';
 
+const TABLES = {
+  workspaces: 'id',
+  canvases: 'id',
+  nodes: 'id',
+  ink: 'id',
+  drafts: 'nodeId',
+  view_state: 'canvasId',
+  assets: 'hash',
+  document_manifests: 'hash',
+  document_pages: ['hash', 'pageIndex'],
+  compressions: 'unitHash',
+  backups: 'id',
+};
+type Table = keyof typeof TABLES;
+const tables = Object.keys(TABLES) as Table[];
+type Backup = { id: string; createdAt: string; records: Omit<WorkspaceRecords, 'drafts'> };
 let connection: ReturnType<typeof openDB> | undefined;
 const db = () =>
-  (connection ??= openDB('graphicllm', 1, {
+  (connection ??= openDB('graphicllm-v2', 1, {
     upgrade(database) {
-      database.createObjectStore('workspace');
-      database.createObjectStore('assets', { keyPath: 'id' });
+      for (const table of tables) {
+        const store = database.createObjectStore(table, { keyPath: TABLES[table] });
+        if (table === 'canvases') store.createIndex('by_workspace', 'workspaceId');
+        if (table === 'nodes' || table === 'ink') store.createIndex('by_canvas', 'canvasId');
+      }
     },
     blocking() {
       void connection?.then((database) => database.close());
@@ -23,304 +49,455 @@ const db = () =>
     connection = undefined;
     throw error;
   }));
-export const readSavedWorkspace = async (): Promise<Workspace | undefined> =>
-  (await db()).get('workspace', 'current');
-/** Array buffers avoid WebKit's intermittent failure to prepare Blob data for IndexedDB. */
-export const getAsset = async (id: string): Promise<Asset | undefined> => {
-  const asset = await (await db()).get('assets', id);
-  if (!asset) return;
-  return asset.data instanceof Blob
-    ? asset
-    : { ...asset, data: new Blob([asset.data], { type: 'application/pdf' }) };
-};
-export const putAsset = async (asset: Asset) => {
-  const data = await asset.data.arrayBuffer();
-  return (await db()).put('assets', { ...asset, data });
-};
-let saveSequence: Promise<unknown> = Promise.resolve();
-export const saveWorkspace = (workspace: Workspace) => {
-  const save = saveSequence
-    .catch(() => {})
-    .then(async () => (await db()).put('workspace', workspace, 'current'));
-  saveSequence = save;
-  return save;
-};
-export const loadWorkspace = async (): Promise<Workspace | undefined> => {
-  const raw = await (await db()).get('workspace', 'current');
-  return raw ? validateWorkspace(raw) : undefined;
-};
 
-function assert(condition: unknown, message = '工作区文件格式不正确。'): asserts condition {
-  if (!condition) throw new Error(message);
+async function legacyDatabase() {
+  let missing = false;
+  try {
+    return await openDB('graphicllm', undefined, {
+      upgrade(_database, version, _next, transaction) {
+        if (version === 0) {
+          missing = true;
+          transaction.abort();
+        }
+      },
+    });
+  } catch (error) {
+    if (missing && error instanceof DOMException && error.name === 'AbortError') return undefined;
+    throw error;
+  }
 }
-const finite = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
-const string = (v: unknown) => typeof v === 'string';
 
-export function validateWorkspace(value: unknown): Workspace {
-  const w = structuredClone(value) as Workspace;
-  assert(w && w.version === 1, '不支持这个工作区版本。');
-  assert(Array.isArray(w.canvases) && w.canvases.length > 0 && w.canvases.length <= 200);
-  const canvasIds = new Set<string>();
-  for (const c of w.canvases) {
-    assert(c && string(c.id) && !canvasIds.has(c.id) && string(c.title));
-    canvasIds.add(c.id);
-    assert(
-      c.viewport &&
-        finite(c.viewport.x) &&
-        finite(c.viewport.y) &&
-        finite(c.viewport.zoom) &&
-        c.viewport.zoom >= 0.15 &&
-        c.viewport.zoom <= 3,
-    );
-    assert(Array.isArray(c.nodes) && c.nodes.length <= 10000 && Array.isArray(c.ink));
-    assert(
-      c.referenceOpacity === undefined ||
-        (finite(c.referenceOpacity) && c.referenceOpacity >= 0 && c.referenceOpacity <= 1),
-    );
-    const ids = new Set<string>();
-    for (const n of c.nodes) {
-      assert(n && string(n.id) && !ids.has(n.id));
-      ids.add(n.id);
-      assert(['document', 'conversation', 'question'].includes(n.kind));
-      assert(
-        n.image === undefined ||
-          (string(n.image) &&
-            n.image.length <= 24 * 1024 * 1024 &&
-            /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(n.image)),
-      );
-      assert(n.captureId === undefined || (string(n.captureId) && /^[a-zA-Z0-9-]{1,80}$/.test(n.captureId)));
-      assert(['draft', 'generating', 'answered', 'error'].includes(n.status));
-      assert([n.title, n.content, n.question, n.answer, n.createdAt].every(string));
-      assert(
-        n.documentFormat === undefined ||
-          (n.kind === 'document' && ['markdown', 'text'].includes(n.documentFormat)),
-      );
-      assert([n.x, n.y, n.width, n.height, n.pageIndex, n.pdfZoom, n.rotation].every(finite));
-      assert(
-        n.width >= 250 &&
-          n.width <= 4000 &&
-          n.height >= 180 &&
-          n.height <= 8000 &&
-          n.pageIndex >= 0 &&
-          Number.isInteger(n.pageIndex) &&
-          n.pdfZoom >= 0.5 &&
-          n.pdfZoom <= 3 &&
-          [0, 90, 180, 270].includes(n.rotation),
-      );
-      assert(
-        typeof n.collapsed === 'boolean' &&
-          (!n.archivedAt || string(n.archivedAt)) &&
-          (!n.assetId || string(n.assetId)),
-      );
-      assert(Array.isArray(n.references) && (n.kind === 'question' || !n.references.length));
-      assert(
-        n.dock === undefined ||
-          (n.kind !== 'question' && ['left', 'right', 'top', 'bottom'].includes(n.dock)),
-      );
-      assert(n.dockSize === undefined || (finite(n.dockSize) && n.dockSize >= 100 && n.dockSize <= 3000));
-      for (const value of [n.scrollTop, n.scrollLeft])
-        assert(value === undefined || (finite(value) && value >= 0));
-      assert(n.conversationPrefix === undefined || string(n.conversationPrefix));
-      if (n.messages !== undefined) {
-        assert(Array.isArray(n.messages));
-        n.messages.forEach((m) =>
-          assert(m && string(m.id) && ['user', 'assistant'].includes(m.role) && string(m.content)),
-        );
-      }
-      if (n.status === 'generating') {
-        n.status = 'error';
-        n.error = '上次生成已中断，可以重试。';
-      }
-      const refIds = new Set<string>();
-      for (const ref of n.references) {
-        assert(ref && string(ref.id) && !refIds.has(ref.id) && string(ref.sourceId));
-        refIds.add(ref.id);
-        const s = ref.selection;
-        assert(s && ['whole', 'text', 'rect', 'lasso'].includes(s.kind) && string(s.quote));
-        assert(s.conversationSnapshot === undefined || string(s.conversationSnapshot));
-        assert(
-          s.image === undefined ||
-            (string(s.image) && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(s.image)),
-        );
-        assert(s.pageIndex === undefined || (Number.isInteger(s.pageIndex) && s.pageIndex >= 0));
-        assert(s.startOffset === undefined || (Number.isInteger(s.startOffset) && s.startOffset >= 0));
-        assert(
-          s.endOffset === undefined || (Number.isInteger(s.endOffset) && s.endOffset >= (s.startOffset ?? 0)),
-        );
-        for (const p of s.polygon ?? []) assert(finite(p.x) && finite(p.y));
-        for (const r of s.rects ?? []) assert([r.x, r.y, r.width, r.height].every(finite));
-        if (ref.route) assert(finite(ref.route.x) && finite(ref.route.y));
-      }
-    }
-    c.nodes = normalizeDocking(c.nodes);
-    for (const n of c.nodes) {
-      n.references.forEach((r) => assert(ids.has(r.sourceId), '引用来源不在当前画布中。'));
-      ancestors(c, n.id);
-    }
-    for (const ink of c.ink) {
-      assert(ink && string(ink.id) && string(ink.color) && Array.isArray(ink.points));
-      assert(!ink.sourceId || ids.has(ink.sourceId));
-      assert(ink.width === undefined || (finite(ink.width) && ink.width > 0 && ink.width <= 100));
-      ink.points.forEach((p) => {
-        assert(finite(p.x) && finite(p.y) && finite(p.pressure));
-        if (p.anchor)
-          assert(
-            ids.has(p.anchor.sourceId) &&
-              finite(p.anchor.point.x) &&
-              finite(p.anchor.point.y) &&
-              (p.anchor.pageIndex === undefined || Number.isInteger(p.anchor.pageIndex)),
-          );
-      });
+async function readLegacy() {
+  const database = await legacyDatabase();
+  if (!database) return;
+  try {
+    const transaction = database.transaction(['workspace', 'assets']);
+    const [workspace, assets] = await Promise.all([
+      transaction.objectStore('workspace').get('current'),
+      transaction.objectStore('assets').getAll() as Promise<LegacyAsset[]>,
+      transaction.done,
+    ]);
+    return workspace ? { workspace, assets } : undefined;
+  } finally {
+    database.close();
+  }
+}
+
+export const getAsset = async (hash: string): Promise<Asset | undefined> => (await db()).get('assets', hash);
+export const getManifest = async (hash: string): Promise<DocumentManifest | undefined> =>
+  (await db()).get('document_manifests', hash);
+export const putAsset = async (asset: Asset) => {
+  const database = await db();
+  const transaction = database.transaction('assets', 'readwrite');
+  const exists = await transaction.store.getKey(asset.hash);
+  if (exists === undefined) await transaction.store.put(asset);
+  await transaction.done;
+};
+
+export function referencedAssets(
+  records: Pick<WorkspaceRecords, 'nodes'> & Partial<Pick<WorkspaceRecords, 'drafts'>>,
+) {
+  const hashes = new Set<string>();
+  const add = (hash?: string) => {
+    if (hash) hashes.add(hash);
+  };
+  for (const node of records.nodes) {
+    add(node.assetId);
+    add(node.imageAssetId);
+    for (const turn of node.turns) turn.imageAssetIds?.forEach(add);
+    for (const ref of node.references) add(ref.selection.imageAssetId);
+    for (const block of node.frozenInputs ?? []) {
+      add(block.assetId);
+      add(block.imageAssetId);
+      add(block.selection?.imageAssetId);
     }
   }
-  assert(canvasIds.has(w.activeCanvasId));
-  w.openCanvasIds ??= w.canvases.map((c) => c.id);
-  w.closedTabs ??= [];
-  assert(
-    Array.isArray(w.openCanvasIds) &&
-      w.openCanvasIds.length > 0 &&
-      new Set(w.openCanvasIds).size === w.openCanvasIds.length &&
-      w.openCanvasIds.every((id) => canvasIds.has(id)) &&
-      w.openCanvasIds.includes(w.activeCanvasId),
-  );
-  assert(
-    Array.isArray(w.closedTabs) &&
-      new Set(w.closedTabs.map((tab) => tab.canvasId)).size === w.closedTabs.length &&
-      w.closedTabs.every(
-        (tab) =>
-          canvasIds.has(tab.canvasId) &&
-          !w.openCanvasIds.includes(tab.canvasId) &&
-          Number.isInteger(tab.index) &&
-          tab.index >= 0,
-      ),
-  );
-  assert(
-    w.provider &&
-      ['demo', 'remote'].includes(w.provider.mode) &&
-      ['responses', 'chat'].includes(w.provider.protocol) &&
-      string(w.provider.baseUrl) &&
-      string(w.provider.model),
-  );
-  w.provider = {
-    mode: w.provider.mode,
-    protocol: w.provider.protocol,
-    baseUrl: w.provider.baseUrl,
-    model: w.provider.model,
+  records.drafts?.forEach((draft) => draft.imageAssetIds.forEach(add));
+  return hashes;
+}
+
+export async function readWorkspaceRecords(id: string): Promise<WorkspaceRecords> {
+  const transaction = (await db()).transaction([
+    'workspaces',
+    'canvases',
+    'nodes',
+    'ink',
+    'drafts',
+    'view_state',
+  ]);
+  const [workspace, canvases] = await Promise.all([
+    transaction.objectStore('workspaces').get(id),
+    transaction.objectStore('canvases').index('by_workspace').getAll(id),
+  ]);
+  const readByCanvas = (table: 'nodes' | 'ink') =>
+    Promise.all(
+      canvases.map((canvas) => transaction.objectStore(table).index('by_canvas').getAll(canvas.id)),
+    ).then((groups) => groups.flat());
+  const [nodes, ink, views] = await Promise.all([
+    readByCanvas('nodes'),
+    readByCanvas('ink'),
+    Promise.all(canvases.map((canvas) => transaction.objectStore('view_state').get(canvas.id))),
+  ]);
+  const drafts = await Promise.all(nodes.map((node) => transaction.objectStore('drafts').get(node.id)));
+  await transaction.done;
+  return validateRecords({
+    workspace,
+    canvases,
+    nodes,
+    ink,
+    viewStates: views.filter(Boolean),
+    drafts: drafts.filter(Boolean),
+  });
+}
+
+const activeWorkspaceKey = 'graphicllm-active-workspace';
+export async function readSavedWorkspace(): Promise<WorkspaceRecords | undefined> {
+  const id = localStorage.getItem(activeWorkspaceKey);
+  return id ? readWorkspaceRecords(id) : undefined;
+}
+
+function recordWrites(records: WorkspaceRecords): StoreWrite[] {
+  return [
+    { table: 'workspaces', id: records.workspace.id, value: records.workspace },
+    ...records.canvases.map((value): StoreWrite => ({ table: 'canvases', id: value.id, value })),
+    ...records.nodes.map((value): StoreWrite => ({ table: 'nodes', id: value.id, value })),
+    ...records.ink.map((value): StoreWrite => ({ table: 'ink', id: value.id, value })),
+    ...records.drafts.map((value): StoreWrite => ({ table: 'drafts', id: value.nodeId, value })),
+    ...records.viewStates.map((value): StoreWrite => ({ table: 'view_state', id: value.canvasId, value })),
+  ];
+}
+
+async function writeRecords(writes: StoreWrite[]) {
+  if (!writes.length) return;
+  const transaction = (await db()).transaction([...new Set(writes.map(({ table }) => table))], 'readwrite');
+  await Promise.all([
+    ...writes.map(({ table, id, value }) =>
+      value === undefined
+        ? transaction.objectStore(table).delete(id)
+        : transaction.objectStore(table).put(value),
+    ),
+    transaction.done,
+  ]);
+}
+
+export function createPersistence(reportError: (error?: Error) => void) {
+  const graph = new Map<string, StoreWrite>();
+  const view = new Map<string, StoreWrite>();
+  const key = (write: StoreWrite) => JSON.stringify([write.table, write.id]);
+  let graphTimer: ReturnType<typeof setTimeout> | undefined;
+  let maxTimer: ReturnType<typeof setTimeout> | undefined;
+  let viewTimer: ReturnType<typeof setTimeout> | undefined;
+  let sequence: Promise<void> = Promise.resolve();
+
+  const flush = (pending: Map<string, StoreWrite>, only?: string[]) => {
+    if (!only) {
+      if (pending === graph) {
+        clearTimeout(graphTimer);
+        clearTimeout(maxTimer);
+        maxTimer = undefined;
+      } else clearTimeout(viewTimer);
+    }
+    const work = async () => {
+      const batch = new Map<string, StoreWrite>();
+      for (const id of only ?? [...pending.keys()]) {
+        const write = pending.get(id);
+        if (!write) continue;
+        pending.delete(id);
+        batch.set(id, write);
+      }
+      try {
+        await writeRecords([...batch.values()]);
+      } catch (error) {
+        for (const [id, item] of batch) if (!pending.has(id)) pending.set(id, item);
+        reportError(error as Error);
+        throw error;
+      }
+    };
+    const next = sequence.then(work, work);
+    sequence = next;
+    return next;
   };
-  return w;
+
+  const flushBackground = (pending: Map<string, StoreWrite>, only?: string[]) =>
+    void flush(pending, only).catch(() => {});
+  return {
+    enqueue(writes: StoreWrite[], immediate = false) {
+      const graphIds: string[] = [];
+      let viewChanged = false;
+      for (const write of writes) {
+        const id = key(write);
+        if (write.table === 'view_state') {
+          viewChanged = true;
+          view.set(id, write);
+        } else {
+          graph.set(id, write);
+          graphIds.push(id);
+        }
+      }
+      if (viewChanged) {
+        clearTimeout(viewTimer);
+        viewTimer = setTimeout(() => flushBackground(view), 800);
+      }
+      if (graphIds.length) {
+        if (immediate) flushBackground(graph, graphIds);
+        else {
+          clearTimeout(graphTimer);
+          graphTimer = setTimeout(() => flushBackground(graph), 300);
+          maxTimer ??= setTimeout(() => flushBackground(graph), 1500);
+        }
+      }
+    },
+    async flushNow() {
+      await Promise.all([flush(graph), flush(view)]);
+    },
+  };
+}
+
+const startupLock = 'graphicllm-startup';
+const workspaceLock = 'graphicllm-ws-';
+const nativeWriter = () => isNativeApp() || Boolean(window.graphicllmDesktop);
+const exclusiveStartup = <T>(work: () => Promise<T>) =>
+  navigator.locks ? navigator.locks.request(startupLock, work) : work();
+
+export interface WorkspaceSession {
+  records: WorkspaceRecords;
+  readOnly: boolean;
+  release: () => void;
+}
+
+async function lease(workspaceId: string): Promise<Omit<WorkspaceSession, 'records'>> {
+  if (nativeWriter()) return { readOnly: false, release: () => {} };
+  if (!navigator.locks) return { readOnly: true, release: () => {} };
+  let release = () => {};
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return new Promise((resolve, reject) => {
+    void navigator.locks
+      .request(workspaceLock + workspaceId, { ifAvailable: true, mode: 'exclusive' }, (lock) => {
+        resolve({ readOnly: !lock, release });
+        if (lock) return hold;
+      })
+      .catch(reject);
+  });
+}
+
+async function collectGarbage(database: IDBPDatabase) {
+  const tx = database.transaction(
+    [
+      'workspaces',
+      'canvases',
+      'nodes',
+      'drafts',
+      'backups',
+      'assets',
+      'document_manifests',
+      'document_pages',
+    ],
+    'readwrite',
+  );
+  const [workspaces, canvases, nodes, drafts, backups] = await Promise.all([
+    tx.objectStore('workspaces').getAll(),
+    tx.objectStore('canvases').getAll(),
+    tx.objectStore('nodes').getAll(),
+    tx.objectStore('drafts').getAll(),
+    tx.objectStore('backups').getAll() as Promise<Backup[]>,
+  ]);
+  const workspaceIds = new Set(workspaces.map(({ id }) => id));
+  const canvasIds = new Set(
+    canvases.filter((canvas) => workspaceIds.has(canvas.workspaceId)).map(({ id }) => id),
+  );
+  const liveNodes = nodes.filter((node) => canvasIds.has(node.canvasId));
+  const dialogIds = new Set(liveNodes.map(({ id }) => id));
+  const used = referencedAssets({
+    nodes: liveNodes,
+    drafts: drafts.filter((draft) => dialogIds.has(draft.nodeId)),
+  });
+  for (const backup of backups) for (const hash of referencedAssets(backup.records)) used.add(hash);
+  await Promise.all(
+    (['assets', 'document_manifests', 'document_pages'] as const).map(async (table) => {
+      const store = tx.objectStore(table);
+      const keys = await store.getAllKeys();
+      await Promise.all(
+        keys
+          .filter((key) => !used.has(String(Array.isArray(key) ? key[0] : key)))
+          .map((key) => store.delete(key)),
+      );
+    }),
+  );
+  await tx.done;
+}
+
+export async function loadWorkspace(): Promise<WorkspaceSession> {
+  return exclusiveStartup(async () => {
+    const database = await db();
+    const all = (await database.getAll('workspaces')) as WorkspaceRecords['workspace'][];
+    const saved = localStorage.getItem(activeWorkspaceKey);
+    const id =
+      all.find((meta) => meta.id === saved)?.id ??
+      all.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]?.id;
+    let records: WorkspaceRecords;
+    if (id) records = await readWorkspaceRecords(id);
+    else {
+      if (!nativeWriter() && !navigator.locks) throw new Error('无法读取本地工作区');
+      const legacy = await readLegacy();
+      if (legacy) {
+        const { assets, ...migrated } = await migrateV1ToV2(
+          validateLegacyWorkspace(legacy.workspace),
+          legacy.assets,
+        );
+        records = validateRecords(migrated);
+        await writeImport({ ...records, assets });
+      } else {
+        records = emptyWorkspace();
+        await writeRecords(recordWrites(records));
+      }
+    }
+    const locks = await navigator.locks?.query();
+    if (
+      (locks && !locks.held?.some((lock) => lock.name?.startsWith(workspaceLock))) ||
+      (!locks && nativeWriter())
+    )
+      await collectGarbage(database);
+    const lock = await lease(records.workspace.id);
+    try {
+      const nodes = records.nodes.map(resetStreaming);
+      if (!lock.readOnly) {
+        await writeRecords(
+          nodes.flatMap((value, index): StoreWrite[] =>
+            value === records.nodes[index] ? [] : [{ table: 'nodes', id: value.id, value }],
+          ),
+        );
+        localStorage.setItem(activeWorkspaceKey, records.workspace.id);
+      }
+      return { records: { ...records, nodes }, ...lock };
+    } catch (error) {
+      lock.release();
+      throw error;
+    }
+  });
+}
+
+export async function startEmptyWorkspace(): Promise<WorkspaceSession> {
+  return exclusiveStartup(async () => {
+    const records = emptyWorkspace();
+    const lock = await lease(records.workspace.id);
+    try {
+      assert(!lock.readOnly);
+      await writeRecords(recordWrites(records));
+      localStorage.setItem(activeWorkspaceKey, records.workspace.id);
+      return { records, ...lock };
+    } catch (error) {
+      lock.release();
+      throw error;
+    }
+  });
+}
+
+async function writeImport(data: WorkspaceData, previous?: WorkspaceRecords, replace = false) {
+  const transaction = (await db()).transaction(
+    ['workspaces', 'canvases', 'nodes', 'ink', 'drafts', 'view_state', 'assets', 'backups'],
+    'readwrite',
+  );
+  const requests: Promise<unknown>[] = [transaction.done];
+  if (previous) {
+    const { drafts: _drafts, ...records } = previous;
+    const store = transaction.objectStore('backups');
+    const backups = (await store.getAll()) as Backup[];
+    backups.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const value: Backup = { id: uid(), createdAt: new Date().toISOString(), records };
+    requests.push(store.put(value), ...backups.slice(4).map((backup) => store.delete(backup.id)));
+    if (replace) {
+      for (const item of recordWrites(previous)) {
+        if (item.table !== 'workspaces') requests.push(transaction.objectStore(item.table).delete(item.id));
+      }
+    }
+  }
+  for (const value of data.assets) requests.push(transaction.objectStore('assets').put(value));
+  for (const { table, value } of recordWrites(data)) requests.push(transaction.objectStore(table).put(value));
+  await Promise.all(requests);
+}
+
+export async function commitImport(
+  data: WorkspaceData,
+  current: WorkspaceSession,
+  previous: WorkspaceRecords,
+  replace = false,
+) {
+  assert(!current.readOnly);
+  return exclusiveStartup(async () => {
+    const { assets: _assets, ...records } = data;
+    const switched = current.records.workspace.id !== records.workspace.id;
+    const lock = switched ? await lease(records.workspace.id) : current;
+    try {
+      assert(!lock.readOnly);
+      await writeImport(data, previous, replace);
+      if (switched) {
+        localStorage.setItem(activeWorkspaceKey, records.workspace.id);
+        current.release();
+      }
+      return { ...lock, records };
+    } catch (error) {
+      if (switched) lock.release();
+      throw error;
+    }
+  });
 }
 
 export async function download(blob: Blob, filename: string) {
   if (isNativeApp()) return saveNativeFile(blob, filename);
-  const url = URL.createObjectURL(blob),
-    anchor = document.createElement('a');
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
   anchor.href = url;
   anchor.download = filename;
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-export async function encodeWorkspace(workspace: Workspace): Promise<Blob> {
-  const assetIds = [
-    ...new Set(workspace.canvases.flatMap((c) => c.nodes.flatMap((n) => (n.assetId ? [n.assetId] : [])))),
-  ];
-  const assets = await Promise.all(
-    assetIds.map(async (id) => {
-      const asset = await getAsset(id);
-      if (!asset) throw new Error('找不到部分 PDF 原文件，无法完整导出。');
-      return { id, name: asset.name, data: new Uint8Array(await asset.data.arrayBuffer()) };
+
+async function rawRecords(database: IDBPDatabase) {
+  const names = Array.from(database.objectStoreNames);
+  if (!names.length) return {};
+  const tx = database.transaction(names);
+  const binary = (value: unknown) => {
+    if (!(value instanceof ArrayBuffer) && !(value instanceof Blob)) return Promise.resolve(value);
+    const blob = value instanceof Blob ? value : new Blob([value]);
+    return new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(blob);
+    });
+  };
+  const raw = await Promise.all(
+    names.map(async (name) => {
+      const table = tx.objectStore(name);
+      const [keys, records] = await Promise.all([table.getAllKeys(), table.getAll()]);
+      const rows = await Promise.all(
+        records.map(async (row) =>
+          row && (row.data instanceof ArrayBuffer || row.data instanceof Blob)
+            ? { ...row, data: await binary(row.data) }
+            : row,
+        ),
+      );
+      return [name, table.keyPath ? rows : keys.map((key, index) => ({ key, value: rows[index] }))];
     }),
   );
-  const files: Record<string, Uint8Array> = {
-    'workspace.json': strToU8(
-      JSON.stringify({
-        format: 'graphicllm',
-        workspace,
-        assets: assets.map((a) => ({ id: a.id, name: a.name, file: `assets/${a.id}.pdf` })),
-      }),
-    ),
-  };
-  for (const asset of assets) files[`assets/${asset.id}.pdf`] = asset.data;
-  const bytes = zipSync(files, { level: 6 });
-  return new Blob([bytes as BlobPart], { type: 'application/x-graphicllm' });
-}
-export async function exportWorkspace(workspace: Workspace) {
-  await download(await encodeWorkspace(workspace), 'GraphicLLM.gllm');
-}
-export async function importWorkspace(file: File): Promise<Workspace> {
-  if (file.size > 250 * 1024 * 1024) throw new Error('工作区文件不能超过 250 MB。');
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  let entries: Record<string, Uint8Array> | undefined;
-  if (bytes[0] === 0x50 && bytes[1] === 0x4b) {
-    let total = 0;
-    entries = unzipSync(bytes, {
-      filter: (entry) => {
-        total += entry.originalSize;
-        if (entry.originalSize > 150 * 1024 * 1024 || total > 500 * 1024 * 1024)
-          throw new Error('工作区解压后的体积过大。');
-        return entry.name === 'workspace.json' || /^assets\/[\w-]+\.pdf$/.test(entry.name);
-      },
-    });
-    assert(entries['workspace.json'], '缺少工作区清单。');
-  }
-  const bundle = JSON.parse(entries ? strFromU8(entries['workspace.json']) : new TextDecoder().decode(bytes));
-  assert(bundle.format === 'graphicllm' && Array.isArray(bundle.assets));
-  const workspace = validateWorkspace(bundle.workspace);
-  const assetIds = new Set(
-    workspace.canvases.flatMap((c) => c.nodes.flatMap((n) => (n.assetId ? [n.assetId] : []))),
-  );
-  const assets: Asset[] = [];
-  for (const a of bundle.assets) {
-    if (entries) {
-      assert(
-        a &&
-          string(a.id) &&
-          string(a.name) &&
-          string(a.file) &&
-          a.file === `assets/${a.id}.pdf` &&
-          entries[a.file],
-      );
-      assets.push({
-        id: a.id,
-        name: a.name,
-        data: new Blob([entries[a.file] as BlobPart], { type: 'application/pdf' }),
-      });
-      continue;
-    }
-    assert(
-      a &&
-        string(a.id) &&
-        string(a.name) &&
-        string(a.data) &&
-        /^data:application\/pdf;base64,[A-Za-z0-9+/=]+$/.test(a.data),
-    );
-    assets.push({ id: a.id, name: a.name, data: await (await fetch(a.data)).blob() });
-  }
-  assert(
-    [...assetIds].every((id) => assets.some((a) => a.id === id)),
-    '工作区缺少 PDF 原文件。',
-  );
-  const storedAssets = await Promise.all(
-    assets.map(async (asset) => ({ ...asset, data: await asset.data.arrayBuffer() })),
-  );
-  const database = await db(),
-    tx = database.transaction(['workspace', 'assets'], 'readwrite');
-  for (const a of storedAssets) await tx.objectStore('assets').put(a);
-  await tx.objectStore('workspace').put(workspace, 'current');
   await tx.done;
-  return workspace;
+  return Object.fromEntries(raw);
 }
 
-export function conversationText(raw: string): string {
-  const value = JSON.parse(raw);
-  const messages = Array.isArray(value) ? value : value.messages;
-  assert(
-    Array.isArray(messages) && messages.length > 0,
-    '对话 JSON 需要包含 messages 数组，每项具有 role 和 content。',
-  );
-  return messages
-    .map((m) => {
-      assert(m && string(m.role) && string(m.content), '对话消息的 role 和 content 必须是文本。');
-      return `**${m.role === 'user' ? '我' : m.role === 'assistant' ? 'AI' : m.role}：** ${m.content}`;
-    })
-    .join('\n\n');
+export async function exportRawData() {
+  const database = await db();
+  const legacy = await legacyDatabase();
+  try {
+    const [current, previous] = await Promise.all([rawRecords(database), legacy && rawRecords(legacy)]);
+    await download(
+      new Blob([JSON.stringify({ 'graphicllm-v2': current, graphicllm: previous })], {
+        type: 'application/json',
+      }),
+      'GraphicLLM-raw.json',
+    );
+  } finally {
+    legacy?.close();
+  }
 }

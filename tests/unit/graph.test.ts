@@ -2,189 +2,117 @@ import { describe, expect, it } from 'vitest';
 import {
   ancestors,
   autoLayout,
-  buildContext,
   canCollapse,
   createQuestion,
   exclusiveBranch,
   resolveArrow,
-  serializeContext,
   visibleEdges,
 } from '../../src/core/graph';
-import { makeCanvas, makeNode, wholeSource, type Canvas, type GraphNode } from '../../src/core/types';
+import { WorkspaceStore } from '../../src/core/store';
+import { buildContext } from '../../src/core/context';
+import { wholeSource } from '../../src/core/types';
+import { readingWorkspace } from '../fixtures/reading';
 
 function fixture() {
-  let canvas = makeCanvas('Test');
-  const root = makeNode('document', { x: 0, y: 0 }, 'Root');
-  root.content = 'Common source';
-  const unrelated = makeNode('document', { x: 10, y: 10 }, 'Unrelated');
-  unrelated.content = 'Never included';
-  canvas.nodes = [root, unrelated];
-  const add = (sources: GraphNode[], title: string) => {
-    const result = createQuestion(canvas, sources.map(wholeSource), { x: 600, y: 0 });
-    result.node.question = title;
-    result.node.title = title;
-    result.node.answer = title + ' answer';
-    result.node.status = 'answered';
-    canvas = result.canvas;
-    return result.node;
-  };
-  const a = add([root], 'Branch A');
-  const b = add([root], 'Branch B');
-  const follow = add([a], 'Follow A');
-  const joint = add([follow, b], 'Joint');
-  return { canvas, root, unrelated, a, b, follow, joint };
+  const records = readingWorkspace();
+  const canvas = new WorkspaceStore(records).getCanvas(records.workspace.activeCanvasId)!;
+  const [left, right, branch, other, child, joint] = canvas.nodes;
+  return { canvas, left, right, branch, other, child, joint };
 }
 
-describe('context graph invariants', () => {
-  it('inherits the selected branch and common source, excluding siblings and colocated bases', () => {
-    const { canvas, root, a, follow, b, unrelated } = fixture();
-    const context = buildContext(canvas, follow.id);
-    expect(context.ordered.map((n) => n.id)).toEqual([root.id, a.id]);
-    expect(context.ordered).not.toContain(b);
-    expect(context.ordered).not.toContain(unrelated);
-  });
-  it('deduplicates shared ancestors while retaining the distinct paths of a joint question', () => {
-    const { canvas, root, a, b, follow, joint } = fixture();
-    const plan = buildContext(canvas, joint.id);
-    expect(plan.shared.map((n) => n.id)).toEqual([root.id]);
-    expect(plan.branches[0].nodes.map((n) => n.id)).toEqual([a.id, follow.id]);
-    expect(plan.branches[1].nodes.map((n) => n.id)).toEqual([b.id]);
-    expect(plan.branches[0].pathIds).toEqual([root.id, a.id, follow.id]);
-    expect(plan.ordered.map((n) => n.id)).toEqual([root.id, a.id, follow.id, b.id]);
-  });
-  it('preserves the complete context under archive, collapse, resize, routing, and layout changes', () => {
-    const { canvas, joint } = fixture();
-    const original = serializeContext(buildContext(canvas, joint.id));
-    const changed = autoLayout({
-      ...canvas,
-      nodes: canvas.nodes.map((n) => ({
-        ...n,
-        archivedAt: new Date().toISOString(),
-        collapsed: true,
-        width: 900,
-        references: n.references.map((r) => ({ ...r, route: { x: 999, y: -200 } })),
-      })),
-    });
-    expect(serializeContext(buildContext(changed, joint.id))).toBe(original);
-  });
-  it('retains separate focused passages from the same source and stores common background once', () => {
-    const { canvas, root } = fixture();
-    const selections = ['first passage', 'second passage'].map((quote) => ({
-      sourceId: root.id,
-      selection: { kind: 'text' as const, quote },
-    }));
-    const result = createQuestion(canvas, selections, { x: 20, y: 20 });
-    const plan = buildContext(result.canvas, result.node.id);
-    expect(plan.shared.map((n) => n.id)).toEqual([root.id]);
-    expect(plan.branches).toHaveLength(2);
-    expect(
-      JSON.parse(serializeContext(plan)).selectedBranches.map(
-        (b: { focus: { quote: string } }) => b.focus.quote,
-      ),
-    ).toEqual(['first passage', 'second passage']);
-  });
-  it('rejects dangling inputs, unfinished sources, and cyclic imported graphs', () => {
-    const { canvas, root } = fixture();
-    expect(() =>
-      createQuestion(canvas, [{ sourceId: 'missing', selection: { kind: 'whole', quote: '' } }], root),
-    ).toThrow();
-    const draft = createQuestion(canvas, [wholeSource(root)], root);
-    expect(() => createQuestion(draft.canvas, [wholeSource(draft.node)], root)).toThrow();
-    const cyclic: Canvas = {
-      ...canvas,
-      nodes: canvas.nodes.map((n) =>
-        n.id === root.id
-          ? { ...n, references: [{ id: 'loop', sourceId: root.id, selection: { kind: 'whole', quote: '' } }] }
-          : n,
-      ),
-    };
-    expect(() => ancestors(cyclic, root.id)).toThrow(/循环/);
-  });
-});
-
-describe('arrow destination state machine', () => {
-  it('creates a blank node exactly at the release point without submitting', () => {
-    const { canvas, root } = fixture();
+describe('arrow destination semantics', () => {
+  it('creates an empty dialog at the release point', () => {
+    const { canvas, left } = fixture();
     const at = { x: 850, y: 740 };
-    const result = resolveArrow(canvas, [wholeSource(root)], at);
-    expect(result.kind).toBe('created');
-    if (result.kind === 'placing') throw new Error();
-    const node = result.canvas.nodes.at(-1)!;
-    expect(node).toMatchObject({ ...at, question: '', answer: '', status: 'draft' });
-    expect(node.references[0].sourceId).toBe(root.id);
-  });
-  it('adds references to an existing draft without replacing text or creating another node', () => {
-    const { canvas, root, unrelated } = fixture();
-    const draft = createQuestion(canvas, [wholeSource(root)], root);
-    draft.node.question = 'An unfinished question';
-    const result = resolveArrow(draft.canvas, [wholeSource(unrelated)], root, draft.node.id);
-    if (result.kind === 'placing') throw new Error();
-    expect(result.kind).toBe('added');
-    expect(result.canvas.nodes.length).toBe(draft.canvas.nodes.length);
-    expect(result.canvas.nodes.at(-1)).toMatchObject({
-      question: 'An unfinished question',
-      references: [{ sourceId: root.id }, { sourceId: unrelated.id }],
+    const result = resolveArrow(canvas, [wholeSource(left)], at);
+    expect(result).toMatchObject({
+      kind: 'created',
+      node: { ...at, turns: [], references: [{ sourceId: left.id }] },
     });
   });
-  it('ignores duplicate references but allows distinct passages', () => {
-    const { canvas, root } = fixture();
-    const draft = createQuestion(canvas, [wholeSource(root)], root);
-    const result = resolveArrow(draft.canvas, [wholeSource(root)], root, draft.node.id);
-    if (result.kind === 'placing') throw new Error();
-    expect(result.canvas.nodes.at(-1)!.references).toHaveLength(1);
+
+  it('accepts distinct selections from one source and leaves existing draft references intact', () => {
+    const { canvas, left } = fixture();
+    const draft = createQuestion(canvas, [wholeSource(left)], left);
+    const withDraft = { ...canvas, nodes: [...canvas.nodes, draft] };
+    expect(resolveArrow(withDraft, [wholeSource(left)], left, draft.id)).toMatchObject({
+      kind: 'added',
+      node: { references: draft.references },
+    });
+    const result = resolveArrow(
+      withDraft,
+      [{ sourceId: left.id, selection: { kind: 'text', quote: 'A quote' } }],
+      left,
+      draft.id,
+    );
+    expect(result).toMatchObject({
+      kind: 'added',
+      node: { references: [draft.references[0], { sourceId: left.id }] },
+    });
   });
-  it('does not mutate or create a node when an answered destination is confirmed', () => {
-    const { canvas, a, unrelated } = fixture();
-    const before = JSON.stringify(canvas);
-    const result = resolveArrow(canvas, [wholeSource(unrelated)], { x: 2, y: 3 }, a.id);
-    expect(result.kind).toBe('placing');
-    expect(JSON.stringify(canvas)).toBe(before);
-    if (result.kind !== 'placing') throw new Error();
-    expect(result.sources.map((s) => s.sourceId)).toEqual([unrelated.id, a.id]);
-    const placed = createQuestion(canvas, result.sources, { x: 999, y: 888 });
-    expect(placed.node).toMatchObject({ x: 999, y: 888, status: 'draft' });
-    expect(placed.canvas.nodes.find((n) => n.id === a.id)).toEqual(a);
+
+  it('returns placement for answered destinations without editing the graph', () => {
+    const { canvas, branch, child } = fixture();
+    const before = structuredClone(canvas);
+    const result = resolveArrow(canvas, [wholeSource(child)], child, branch.id);
+    expect(result).toMatchObject({
+      kind: 'placing',
+      viaIds: [branch.id],
+      sources: [wholeSource(child), wholeSource(branch)],
+    });
+    expect(canvas).toEqual(before);
   });
-  it('rejects self references, base destinations, generating destinations, and empty inputs', () => {
-    const { canvas, root, a } = fixture();
-    expect(() => resolveArrow(canvas, [wholeSource(a)], root, a.id)).toThrow();
-    expect(() => resolveArrow(canvas, [wholeSource(a)], root, root.id)).toThrow();
-    expect(() => resolveArrow(canvas, [], root)).toThrow();
-    expect(createQuestion(canvas, [], root).node.references).toEqual([]);
-    const busy = {
+
+  it('rejects dangling sources, unfinished sources, self references and document destinations', () => {
+    const { canvas, left, branch } = fixture();
+    const draft = createQuestion(canvas, [], left);
+    const withDraft = { ...canvas, nodes: [...canvas.nodes, draft] };
+    expect(resolveArrow(withDraft, [wholeSource(draft)], left).kind).toBe('invalid');
+    expect(resolveArrow(canvas, [wholeSource(branch)], left, branch.id).kind).toBe('invalid');
+    expect(resolveArrow(canvas, [wholeSource(branch)], left, left.id).kind).toBe('invalid');
+    expect(resolveArrow(canvas, [], left).kind).toBe('invalid');
+    expect(resolveArrow(canvas, [{ ...wholeSource(left), sourceId: 'missing' }], left).kind).toBe('invalid');
+    const cyclic = {
       ...canvas,
-      nodes: canvas.nodes.map((n) => (n.id === a.id ? { ...n, status: 'generating' as const } : n)),
+      nodes: canvas.nodes.map((node) =>
+        node.id === left.id ? { ...node, references: [{ id: 'loop', ...wholeSource(branch) }] } : node,
+      ),
     };
-    expect(() => resolveArrow(busy, [wholeSource(root)], root, a.id)).toThrow();
+    expect(() => ancestors(cyclic, left.id)).toThrow(/循环/);
   });
 });
 
 describe('visual organization', () => {
-  it('stops branch archive at junctions with external upstream inputs', () => {
-    const { canvas, a, follow, b, joint } = fixture();
-    expect(exclusiveBranch(canvas, [a.id])).toEqual([a.id, follow.id]);
-    expect(exclusiveBranch(canvas, [a.id, b.id])).toContain(joint.id);
+  it('stops branch archive at junctions with external inputs', () => {
+    const { canvas, branch, child, other, joint } = fixture();
+    expect(exclusiveBranch(canvas, [branch.id])).toEqual([branch.id, child.id]);
+    expect(exclusiveBranch(canvas, [branch.id, other.id])).toContain(joint.id);
   });
-  it('projects a collapsed chain onto the connecting arrow and preserves recoverable node IDs', () => {
-    const { canvas, root, a, follow, joint } = fixture();
+
+  it('projects collapsed chains onto their visible ancestors', () => {
+    const { canvas, left, branch, child } = fixture();
     const hidden = {
       ...canvas,
-      nodes: canvas.nodes.map((n) => ([a.id, follow.id].includes(n.id) ? { ...n, collapsed: true } : n)),
+      nodes: canvas.nodes.map((node) => (node.id === branch.id ? { ...node, collapsed: true } : node)),
     };
-    const edge = visibleEdges(hidden).find((e) => e.from.id === root.id && e.to.id === joint.id)!;
-    expect(edge.collapsedIds).toEqual([follow.id, a.id]);
-    expect(canCollapse(canvas, a.id)).toBe(true);
-    expect(canCollapse(canvas, joint.id)).toBe(false);
+    expect(
+      visibleEdges(hidden).find((edge) => edge.from.id === left.id && edge.to.id === child.id)?.collapsedIds,
+    ).toEqual([branch.id]);
+    expect(canCollapse(canvas, branch.id)).toBe(true);
+    expect(autoLayout(canvas).nodes.find((node) => node.id === left.id)).toEqual(left);
   });
-  it('does not render edges from archived sources and does not mutate logical references', () => {
-    const { canvas, a, follow } = fixture();
-    const before = JSON.stringify(follow.references);
-    const archived = {
-      ...canvas,
-      nodes: canvas.nodes.map((n) => (n.id === a.id ? { ...n, archivedAt: new Date().toISOString() } : n)),
-    };
-    expect(visibleEdges(archived).some((e) => e.from.id === a.id)).toBe(false);
-    expect(JSON.stringify(archived.nodes.find((n) => n.id === follow.id)!.references)).toBe(before);
-    expect(buildContext(archived, follow.id).ordered.some((n) => n.id === a.id)).toBe(true);
+
+  it('keeps archived material in context while removing its visible edges', () => {
+    const { canvas, branch, child } = fixture();
+    const nodes = canvas.nodes.map((node) =>
+      node.id === branch.id ? { ...node, archivedAt: 'today' } : node,
+    );
+    expect(visibleEdges({ ...canvas, nodes }).some((edge) => edge.from.id === branch.id)).toBe(false);
+    const context = buildContext(
+      Object.fromEntries(nodes.map((node) => [node.id, node])),
+      { ...child, turns: [] },
+      'Next',
+    );
+    expect(context.ordered.some((block) => block.id === branch.turns[0].id)).toBe(true);
   });
 });

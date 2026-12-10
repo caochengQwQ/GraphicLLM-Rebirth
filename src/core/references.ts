@@ -1,6 +1,6 @@
 import type { SourceSelection } from './types';
 
-export const REFERENCE_COLORS = ['#92b9ad', '#c5b086', '#95a9c4'];
+export const REFERENCE_COLORS = ['#0D9488', '#C27803', '#2563EB', '#9333EA', '#BE185D', '#4D7C0F'];
 
 /** Identity keeps arrows, chips, and persistent source highlights in the same color. */
 export function referenceColor(id: string): string {

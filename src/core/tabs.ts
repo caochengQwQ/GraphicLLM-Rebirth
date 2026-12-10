@@ -1,82 +1,88 @@
-import { makeCanvas, type Workspace } from './types';
+import { makeCanvas, type CanvasMeta, type GraphDocument } from './types';
 
 const defaultNumber = (title: string) => {
   const match = /^新画布\s*(\d+)$/.exec(title);
   return match ? Number(match[1]) : undefined;
 };
-export function availableCanvasTitle(workspace: Workspace): string {
-  const numbers = new Set(
-    workspace.canvases
-      .filter((canvas) => workspace.openCanvasIds.includes(canvas.id))
-      .map((canvas) => defaultNumber(canvas.title)),
-  );
+export function availableCanvasTitle(doc: GraphDocument): string {
+  const numbers = new Set(doc.workspace.openCanvasIds.map((id) => defaultNumber(doc.canvasesById[id].title)));
   let number = 1;
   while (numbers.has(number)) number++;
   return `新画布 ${number}`;
 }
-function titleForOpening(workspace: Workspace, id: string): Workspace['canvases'] {
-  const canvas = workspace.canvases.find((canvas) => canvas.id === id)!;
+
+function canvasForOpening(doc: GraphDocument, canvas: CanvasMeta) {
   const number = defaultNumber(canvas.title);
   const collision =
     number !== undefined &&
-    workspace.canvases.some(
-      (other) =>
-        other.id !== id &&
-        workspace.openCanvasIds.includes(other.id) &&
-        defaultNumber(other.title) === number,
+    doc.workspace.openCanvasIds.some(
+      (id) => id !== canvas.id && defaultNumber(doc.canvasesById[id].title) === number,
     );
-  return collision
-    ? workspace.canvases.map((canvas) =>
-        canvas.id === id ? { ...canvas, title: availableCanvasTitle(workspace) } : canvas,
-      )
-    : workspace.canvases;
+  return collision ? { ...canvas, title: availableCanvasTitle(doc) } : canvas;
 }
 
-export function newTab(workspace: Workspace): Workspace {
-  const canvas = makeCanvas(availableCanvasTitle(workspace));
+export function newTab(doc: GraphDocument): GraphDocument {
+  const canvas = makeCanvas(doc.workspace.id, availableCanvasTitle(doc));
   return {
-    ...workspace,
-    canvases: [...workspace.canvases, canvas],
-    openCanvasIds: [...workspace.openCanvasIds, canvas.id],
-    activeCanvasId: canvas.id,
+    ...doc,
+    canvasesById: { ...doc.canvasesById, [canvas.id]: canvas },
+    workspace: {
+      ...doc.workspace,
+      openCanvasIds: [...doc.workspace.openCanvasIds, canvas.id],
+      activeCanvasId: canvas.id,
+    },
   };
 }
-export function openTab(workspace: Workspace, id: string): Workspace {
-  if (!workspace.canvases.some((c) => c.id === id)) return workspace;
+export function openTab(doc: GraphDocument, id: string): GraphDocument {
+  const canvas = doc.canvasesById[id];
+  if (!canvas || doc.workspace.activeCanvasId === id) return doc;
+  const { workspace } = doc;
+  const open = workspace.openCanvasIds.includes(id);
   return {
-    ...workspace,
-    canvases: workspace.openCanvasIds.includes(id) ? workspace.canvases : titleForOpening(workspace, id),
-    activeCanvasId: id,
-    openCanvasIds: workspace.openCanvasIds.includes(id)
-      ? workspace.openCanvasIds
-      : [...workspace.openCanvasIds, id],
-    closedTabs: workspace.closedTabs.filter((tab) => tab.canvasId !== id),
+    ...doc,
+    canvasesById: open ? doc.canvasesById : { ...doc.canvasesById, [id]: canvasForOpening(doc, canvas) },
+    workspace: {
+      ...workspace,
+      activeCanvasId: id,
+      openCanvasIds: open ? workspace.openCanvasIds : [...workspace.openCanvasIds, id],
+      closedTabs: workspace.closedTabs.filter((tab) => tab.canvasId !== id),
+    },
   };
 }
-export function closeTab(workspace: Workspace, id: string): Workspace {
+export function closeTab(doc: GraphDocument, id: string): GraphDocument {
+  const { workspace } = doc;
   const index = workspace.openCanvasIds.indexOf(id);
-  if (index < 0) return workspace;
+  if (index < 0) return doc;
   const openCanvasIds = workspace.openCanvasIds.filter((value) => value !== id);
-  let result = {
-    ...workspace,
-    openCanvasIds,
-    closedTabs: [...workspace.closedTabs.filter((tab) => tab.canvasId !== id), { canvasId: id, index }],
+  const result = {
+    ...doc,
+    workspace: {
+      ...workspace,
+      openCanvasIds,
+      closedTabs: [...workspace.closedTabs, { canvasId: id, index }],
+      activeCanvasId:
+        workspace.activeCanvasId === id
+          ? (openCanvasIds[Math.min(index, openCanvasIds.length - 1)] ?? id)
+          : workspace.activeCanvasId,
+    },
   };
-  if (!openCanvasIds.length) result = newTab(result);
-  else if (workspace.activeCanvasId === id)
-    result.activeCanvasId = openCanvasIds[Math.min(index, openCanvasIds.length - 1)];
-  return result;
+  return openCanvasIds.length ? result : newTab(result);
 }
-export function reopenTab(workspace: Workspace): Workspace {
+export function reopenTab(doc: GraphDocument): GraphDocument {
+  const { workspace } = doc;
   const last = workspace.closedTabs.at(-1);
-  if (!last) return workspace;
+  if (!last) return doc;
+  const canvas = canvasForOpening(doc, doc.canvasesById[last.canvasId]);
   const openCanvasIds = [...workspace.openCanvasIds];
   openCanvasIds.splice(Math.min(last.index, openCanvasIds.length), 0, last.canvasId);
   return {
-    ...workspace,
-    canvases: titleForOpening(workspace, last.canvasId),
-    openCanvasIds,
-    closedTabs: workspace.closedTabs.slice(0, -1),
-    activeCanvasId: last.canvasId,
+    ...doc,
+    canvasesById: { ...doc.canvasesById, [canvas.id]: canvas },
+    workspace: {
+      ...workspace,
+      openCanvasIds,
+      closedTabs: workspace.closedTabs.slice(0, -1),
+      activeCanvasId: canvas.id,
+    },
   };
 }

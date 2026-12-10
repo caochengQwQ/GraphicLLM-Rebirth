@@ -1,10 +1,13 @@
+import { mockModel } from '../helpers/model';
+import { confirmImport } from '../helpers/reading';
+import { workspaceFixture } from '../fixtures/workspace';
+import { loadReadingWorkspace, readingState as state } from '../helpers/reading';
 import { test, expect, type Page, type Locator } from '@playwright/test';
 import { configureSelection } from '../helpers/selection';
 import { samplePdf } from '../fixtures/pdf';
-import type { Workspace } from '../../src/core/types';
 
 const nodes = (page: Page) => page.locator('[data-node-id]');
-const questions = (page: Page) => page.locator('[data-kind="question"]');
+const questions = (page: Page) => page.locator('[data-kind="dialog"]:not([data-node-id="related"])');
 async function drag(page: Page, from: Locator, to: { x: number; y: number }) {
   const b = await from.boundingBox();
   if (!b) throw new Error('Missing source');
@@ -13,29 +16,12 @@ async function drag(page: Page, from: Locator, to: { x: number; y: number }) {
   await page.mouse.move(to.x, to.y, { steps: 12 });
   await page.mouse.up();
 }
-async function state(page: Page): Promise<Workspace> {
-  return page.evaluate(
-    async () =>
-      new Promise((resolve, reject) => {
-        const request = indexedDB.open('graphicllm', 1);
-        request.onsuccess = () => {
-          const read = request.result.transaction('workspace').objectStore('workspace').get('current');
-          read.onsuccess = () => {
-            resolve(read.result);
-            request.result.close();
-          };
-          read.onerror = reject;
-        };
-        request.onerror = reject;
-      }),
-  );
-}
 async function blank(page: Page) {
-  await drag(page, page.getByRole('button', { name: '引出引用：让问题跟随你的思考', exact: true }), {
+  await drag(page, page.getByRole('button', { name: '引出引用：Reading notes', exact: true }), {
     x: 685,
     y: 705,
   });
-  const draft = page.locator('[data-status="draft"][data-kind="question"]');
+  const draft = page.locator('[data-status="draft"][data-kind="dialog"]');
   await expect(draft).toHaveCount(1);
   return page.locator(`[data-node-id="${await draft.getAttribute('data-node-id')}"]`);
 }
@@ -45,7 +31,7 @@ async function clearCanvas(page: Page) {
 }
 async function pasteSource(page: Page, title: string, content: string) {
   await page.getByRole('button', { name: '画布菜单', exact: true }).click();
-  await page.getByRole('menuitem', { name: '添加来源', exact: true }).click();
+  await page.getByRole('menuitem', { name: '导入文档', exact: true }).click();
   await page.getByRole('button', { name: '粘贴内容', exact: true }).click();
   await page.getByLabel('标题', { exact: true }).fill(title);
   await page.getByLabel('内容', { exact: true }).fill(content);
@@ -53,25 +39,24 @@ async function pasteSource(page: Page, title: string, content: string) {
 }
 
 test.beforeEach(async ({ page }) => {
-  await page.goto('/');
-  await expect(nodes(page)).toHaveCount(3);
+  await loadReadingWorkspace(page, workspaceFixture());
 });
 
 test('creates focused blank questions and adds a second source without submitting', async ({ page }) => {
   const draft = await blank(page);
-  await expect(draft.getByRole('textbox', { name: '输入问题' })).toBeFocused();
+  await expect(draft.getByRole('textbox', { name: '输入问题…' })).toBeFocused();
   await draft.getByRole('textbox').fill('Compare both sources');
   const box = (await draft.boundingBox())!;
-  await drag(page, page.getByRole('button', { name: '引出引用：已有对话 · 阅读策略', exact: true }), {
+  await drag(page, page.getByRole('button', { name: '引出引用：Related material', exact: true }), {
     x: box.x + 30,
     y: box.y + 50,
   });
   await expect(questions(page)).toHaveCount(2);
   await expect(draft.locator('.reference-chip')).toHaveCount(2);
   await expect(draft.getByRole('textbox')).toHaveValue('Compare both sources');
-  await draft.getByRole('button', { name: /上下文/ }).click();
-  await expect(page.getByRole('dialog')).toContainText('2 处直接引用');
-  await expect(page.getByRole('dialog')).not.toContainText('为什么让分支保持独立？');
+  await draft.getByRole('button', { name: /处引用/ }).click();
+  await expect(page.getByRole('dialog')).toContainText('分支来源');
+  await expect(page.getByRole('dialog')).not.toContainText('Branch reasoning');
 });
 
 test('answered targets enter pending placement until a subsequent press, and Escape cancels', async ({
@@ -80,7 +65,7 @@ test('answered targets enter pending placement until a subsequent press, and Esc
   const answer = questions(page).first(),
     original = await answer.locator('.node-content').innerText();
   const box = (await answer.boundingBox())!;
-  await drag(page, page.getByRole('button', { name: '引出引用：已有对话 · 阅读策略', exact: true }), {
+  await drag(page, page.getByRole('button', { name: '引出引用：Related material', exact: true }), {
     x: box.x + 60,
     y: box.y + 130,
   });
@@ -94,18 +79,18 @@ test('answered targets enter pending placement until a subsequent press, and Esc
   await page.mouse.down();
   await expect(questions(page)).toHaveCount(2);
   await page.mouse.up();
-  const draft = page.locator('[data-status="draft"][data-kind="question"]');
+  const draft = page.locator('[data-status="draft"][data-kind="dialog"]');
   await expect(draft.locator('.reference-chip')).toHaveCount(2);
   await expect(draft.getByRole('textbox')).toBeFocused();
   expect(await answer.locator('.node-content').innerText()).toBe(original);
-  await drag(page, page.getByRole('button', { name: '引出引用：已有对话 · 阅读策略', exact: true }), {
+  await drag(page, page.getByRole('button', { name: '引出引用：Related material', exact: true }), {
     x: box.x + 60,
     y: box.y + 130,
   });
   await page.keyboard.press('Escape');
   await expect(page.locator('.placement-banner')).toHaveCount(0);
   await expect(questions(page)).toHaveCount(2);
-  await drag(page, page.getByRole('button', { name: '引出引用：已有对话 · 阅读策略', exact: true }), {
+  await drag(page, page.getByRole('button', { name: '引出引用：Related material', exact: true }), {
     x: box.x + 60,
     y: box.y + 130,
   });
@@ -129,20 +114,23 @@ test('selects a passage inside an answer and retains its upstream path', async (
     .locator('.node-content')
     .dispatchEvent('pointerup', { pointerId: 1, pointerType: 'mouse', bubbles: true });
   await expect(page.getByRole('button', { name: '从选区引出引用' })).toBeVisible();
-  await drag(page, page.getByRole('button', { name: '从选区引出引用' }), { x: 1135, y: 735 });
-  const draft = page.locator('[data-status="draft"][data-kind="question"]');
-  await expect(draft.locator('.reference-chip')).toContainText('共享背景');
-  await draft.getByRole('button', { name: /上下文/ }).click();
-  await expect(page.getByRole('dialog')).toContainText('2 个上游来源');
+  await drag(page, page.getByRole('button', { name: '从选区引出引用' }), { x: 880, y: 680 });
+  const draft = page.locator('[data-status="draft"][data-kind="dialog"]');
+  await expect(draft.locator('.reference-chip')).toContainText('Shared background');
+  await draft.getByRole('button', { name: /处引用/ }).click();
+  await expect(page.getByRole('dialog')).toContainText('Reading notes');
 });
 
-test('generates an explicitly labelled demo in the node and persists it across reloads', async ({ page }) => {
+test('streams an answer in the node and persists it across reloads', async ({ page }) => {
+  await mockModel(page, 'The model sees the referenced evidence.');
   const draft = await blank(page);
   await draft.getByRole('textbox').fill('Explain context isolation');
   await draft.getByRole('textbox').press('Control+Enter');
-  await expect(page.locator('[data-status="answered"]')).toHaveCount(2);
-  await expect(questions(page).last()).toContainText('这是离线演示回复');
-  await expect.poll(async () => (await state(page)).canvases[0].nodes.at(-1)?.status).toBe('answered');
+  await expect(questions(page).filter({ has: page.locator('.output-port') })).toHaveCount(2);
+  await expect(questions(page).last()).toContainText('The model sees the referenced evidence.');
+  await expect
+    .poll(async () => (await state(page)).canvases[0].nodes.at(-1)?.turns.at(-1)?.status)
+    .toBe('answered');
   await page.reload();
   await expect(questions(page)).toHaveCount(2);
   await expect(questions(page).last()).toContainText('Explain context isolation');
@@ -151,14 +139,14 @@ test('generates an explicitly labelled demo in the node and persists it across r
 test('archives and restores a source on a separate page without removing downstream context', async ({
   page,
 }) => {
-  await page.getByRole('button', { name: '更多操作：让问题跟随你的思考', exact: true }).click();
-  await page.getByRole('button', { name: '归档此节点', exact: true }).click();
+  await page.getByRole('button', { name: '更多操作：Reading notes', exact: true }).click();
+  await page.locator('.node-menu').getByRole('button', { name: '归档', exact: true }).click();
   await expect(nodes(page)).toHaveCount(2);
   await questions(page)
-    .getByRole('button', { name: /上下文/ })
+    .getByRole('button', { name: /处引用/ })
     .click();
-  await expect(page.getByRole('dialog')).toContainText('让问题跟随你的思考（已归档）');
-  await page.getByRole('button', { name: '回到画布', exact: true }).click();
+  await expect(page.getByRole('dialog')).toContainText('Reading notes');
+  await page.getByRole('button', { name: '关闭窗口', exact: true }).click();
   await page.getByRole('button', { name: /^归档/ }).first().click();
   await expect(page.locator('.archive-page')).toBeVisible();
   await expect(page.getByTestId('canvas')).toHaveCount(0);
@@ -169,9 +157,9 @@ test('archives and restores a source on a separate page without removing downstr
 });
 
 test('collapses an intermediate answer onto an expandable connecting marker', async ({ page }) => {
-  await drag(page, questions(page).getByRole('button', { name: /引出引用/ }), { x: 1135, y: 735 });
-  await page.getByRole('button', { name: '更多操作：为什么让分支保持独立？', exact: true }).click();
-  await page.locator('.node-menu').getByRole('button', { name: '折叠中间节点', exact: true }).click();
+  await drag(page, questions(page).getByRole('button', { name: /引出引用/ }), { x: 880, y: 680 });
+  await page.getByRole('button', { name: '更多操作：Branch reasoning', exact: true }).click();
+  await page.locator('.node-menu').getByRole('button', { name: '折叠', exact: true }).click();
   await expect(questions(page)).toHaveCount(1);
   await expect(page.getByRole('button', { name: '展开 1 个折叠节点' })).toBeVisible();
   await page.getByRole('button', { name: '展开 1 个折叠节点' }).click();
@@ -200,9 +188,9 @@ test('supports rectangle content selection, native text selection, and whole-nod
   await page.mouse.move(content.x + 330, content.y + 85, { steps: 12 });
   await page.mouse.up();
   await expect(page.locator('.selection-popover')).toContainText('区域选区');
-  await drag(page, page.getByRole('button', { name: '从选区引出引用' }), { x: 1135, y: 735 });
-  await expect(page.locator('[data-status="draft"][data-kind="question"] .reference-chip')).toContainText(
-    '阅读',
+  await drag(page, page.getByRole('button', { name: '从选区引出引用' }), { x: 880, y: 680 });
+  await expect(page.locator('[data-status="draft"][data-kind="dialog"] .reference-chip')).toContainText(
+    'Reading notes',
   );
   await page.keyboard.press('Escape');
   await configureSelection(page, '矩形', { nodes: true, ink: false });
@@ -230,7 +218,7 @@ test('drawn arrows trigger the same destination semantics and ordinary ink stays
   await page.mouse.move(615, 478, { steps: 3 });
   await page.mouse.up();
   await expect(questions(page)).toHaveCount(2);
-  await expect(page.locator('[data-status="draft"][data-kind="question"] textarea')).toBeFocused();
+  await expect(page.locator('[data-status="draft"][data-kind="dialog"] textarea')).toBeFocused();
 });
 
 test('PDFium renders local PDFs, anchors region snapshots, rotates pages and persists assets', async ({
@@ -238,7 +226,7 @@ test('PDFium renders local PDFs, anchors region snapshots, rotates pages and per
 }) => {
   await clearCanvas(page);
   await page.getByRole('button', { name: '画布菜单', exact: true }).click();
-  await page.getByRole('menuitem', { name: '添加来源', exact: true }).click();
+  await page.getByRole('menuitem', { name: '导入文档', exact: true }).click();
   await page
     .locator('dialog input[type="file"]')
     .setInputFiles({ name: 'sample.pdf', mimeType: 'application/pdf', buffer: samplePdf() });
@@ -270,21 +258,27 @@ test('PDFium renders local PDFs, anchors region snapshots, rotates pages and per
   await drag(page, page.getByRole('button', { name: '从选区引出引用' }), { x: 850, y: 400 });
   await expect(questions(page)).toHaveCount(1);
   await questions(page)
-    .getByRole('button', { name: /上下文/ })
+    .getByRole('button', { name: /处引用/ })
     .click();
   await expect(page.locator('.context-image')).toBeVisible();
   await page.screenshot({ path: 'test-results/pdf-selection-context.png' });
-  await page.getByRole('button', { name: '回到画布' }).click();
+  await page.getByRole('button', { name: '关闭窗口' }).click();
+  await expect.poll(async () => (await state(page)).canvases[1]?.nodes.length).toBe(2);
   const originalRef = (await state(page)).canvases[1].nodes[1].references[0];
   expect(originalRef.selection.pageIndex).toBe(0);
-  expect(originalRef.selection.image).toMatch(/^data:image\/png;base64,/);
+  expect(originalRef.selection.imageAssetId).toMatch(/^[a-f0-9]{64}$/);
   await pdf.getByTitle('旋转页面', { exact: true }).click();
   await expect(pdf.locator('[data-source-surface]').first()).toHaveAttribute('data-rotation', '90');
   await pdf.locator('.pdf-scroll').evaluate((element) => {
     element.scrollTop = (element.querySelector('[data-page-frame="1"]') as HTMLElement).offsetTop;
   });
   await expect(pdf.locator('.pdf-text-layer').nth(1)).toContainText('Second page');
-  await expect.poll(async () => (await state(page)).canvases[1].nodes[0].pageIndex).toBe(1);
+  await expect
+    .poll(
+      async () =>
+        (await state(page)).canvases[1].view.nodes[(await state(page)).canvases[1].nodes[0].id]?.pageIndex,
+    )
+    .toBe(1);
   await page.reload();
   await expect(page.locator('.pdf-text-layer').nth(1)).toContainText('Second page', { timeout: 25000 });
   const persisted = (await state(page)).canvases[1].nodes[1].references[0];
@@ -292,12 +286,16 @@ test('PDFium renders local PDFs, anchors region snapshots, rotates pages and per
   await page.screenshot({ path: 'test-results/pdf-workspace.png' });
   const exported = page.waitForEvent('download');
   await page.getByRole('button', { name: '导出工作区', exact: true }).click();
-  await page.getByRole('button', { name: /保存工作区 .gllm/ }).click();
+  await page.getByRole('button', { name: /工程文件 \(.gllm\)/ }).click();
   const bundle = await (await exported).path();
   await clearCanvas(page);
   await page.locator('input[type="file"][accept=".gllm,.json"]').setInputFiles(bundle!);
+  await confirmImport(page);
   await expect(page.locator('.pdf-text-layer').nth(1)).toContainText('Second page');
-  expect((await state(page)).canvases[1].nodes[1].references[0]).toEqual(originalRef);
+  expect(
+    (await state(page)).canvases.find((canvas) => canvas.nodes.some((node) => node.assetId))?.nodes[1]
+      .references[0].selection,
+  ).toEqual(originalRef.selection);
 });
 
 test('streams a configured model, shows failures, retries, and excludes API keys from stored state', async ({
@@ -320,23 +318,23 @@ test('streams a configured model, shows failures, retries, and excludes API keys
     });
   });
   await page.getByRole('button', { name: '模型设置', exact: true }).click();
-  await page.getByRole('button', { name: /连接模型/ }).click();
   await page.getByLabel('服务地址', { exact: true }).fill('https://model.test/v1');
   await page.getByLabel('模型名称', { exact: true }).fill('test-model');
   await page.getByLabel('API Key', { exact: true }).fill('test-secret');
-  await page.getByRole('button', { name: '保存设置' }).click();
+  await page.getByRole('button', { name: '保存' }).click();
   const draft = await blank(page);
   await draft.getByRole('textbox').fill('Summarize the source');
   await draft.getByRole('textbox').press('Control+Enter');
   await expect(draft.locator('.inline-error')).toContainText('401');
-  await expect(draft.locator('.inline-error')).not.toContainText('离线演示');
   await expect(draft.locator('.inline-error')).not.toContainText('test-secret');
-  await expect.poll(async () => (await state(page)).canvases[0].nodes.at(-1)?.status).toBe('error');
+  await expect
+    .poll(async () => (await state(page)).canvases[0].nodes.at(-1)?.turns.at(-1)?.status)
+    .toBe('error');
   expect(JSON.stringify(await state(page))).not.toContain('test-secret');
   await draft.getByRole('button', { name: '重试', exact: true }).click();
   await expect(questions(page).last()).toContainText('A real protocol response');
   expect(payload?.model).toBe('test-model');
-  expect(JSON.stringify(payload)).not.toContain('为什么让分支保持独立？');
+  expect(JSON.stringify(payload)).not.toContain('Branch reasoning');
   expect(JSON.stringify(await state(page))).not.toContain('test-secret');
 });
 
@@ -344,13 +342,14 @@ test('exports and restores a complete workspace bundle', async ({ page }) => {
   await pasteSource(page, 'Exported source', 'Persistent evidence');
   const downloadPromise = page.waitForEvent('download');
   await page.getByRole('button', { name: '导出工作区', exact: true }).click();
-  await page.getByRole('button', { name: /保存工作区 .gllm/ }).click();
+  await page.getByRole('button', { name: /工程文件 \(.gllm\)/ }).click();
   const download = await downloadPromise,
     file = await download.path();
   expect(file).toBeTruthy();
   await clearCanvas(page);
   await expect(nodes(page)).toHaveCount(0);
   await page.locator('input[type="file"][accept=".gllm,.json"]').setInputFiles(file!);
+  await confirmImport(page);
   await expect(nodes(page)).toHaveCount(4);
   await expect(nodes(page).last()).toContainText('Exported source');
 });
@@ -366,7 +365,7 @@ test('initial workspace has no runtime exceptions and produces a review screensh
 test('pen dragging uses both empty-space and answered-node placement rules', async ({ page }) => {
   const cdp = await page.context().newCDPSession(page);
   const port = (await page
-    .getByRole('button', { name: '引出引用：让问题跟随你的思考', exact: true })
+    .getByRole('button', { name: '引出引用：Reading notes', exact: true })
     .boundingBox())!;
   const pen = async (type: 'mousePressed' | 'mouseMoved' | 'mouseReleased', x: number, y: number) =>
     cdp.send('Input.dispatchMouseEvent', {
@@ -383,15 +382,15 @@ test('pen dragging uses both empty-space and answered-node placement rules', asy
   await pen('mouseMoved', 685, 705);
   await pen('mouseReleased', 685, 705);
   await expect(questions(page)).toHaveCount(2);
-  await expect(page.getByRole('textbox', { name: '输入问题', exact: true })).toBeFocused();
+  await expect(page.getByRole('textbox', { name: '输入问题…', exact: true })).toBeFocused();
   await pen('mousePressed', port.x + 12, port.y + 12);
   await pen('mouseMoved', 800, 410);
   await pen('mouseReleased', 800, 410);
   await expect(page.locator('.placement-banner')).toBeVisible();
   await expect(questions(page)).toHaveCount(2);
-  await pen('mousePressed', 1125, 730);
+  await pen('mousePressed', 1180, 220);
   await expect(questions(page)).toHaveCount(3);
-  await pen('mouseReleased', 1125, 730);
+  await pen('mouseReleased', 1180, 220);
   await expect(questions(page).last().locator('.reference-chip')).toHaveCount(2);
 });
 
@@ -400,8 +399,7 @@ test('source moves, resizes and arrow routing preserve context and quotes', asyn
     id: n.id,
     references: n.references,
     content: n.content,
-    question: n.question,
-    answer: n.answer,
+    turns: n.turns,
   }));
   const document = page.locator('[data-kind="document"]');
   await drag(page, document.locator('.node-header'), { x: 350, y: 340 });
@@ -413,8 +411,7 @@ test('source moves, resizes and arrow routing preserve context and quotes', asyn
     id: n.id,
     references: n.references.map(({ route: _route, ...r }) => r),
     content: n.content,
-    question: n.question,
-    answer: n.answer,
+    turns: n.turns,
   }));
   expect(after).toEqual(before);
   await page.getByRole('button', { name: '画布菜单', exact: true }).click();
@@ -426,7 +423,7 @@ test('source moves, resizes and arrow routing preserve context and quotes', asyn
 test('continuous PDF windows retain independent scroll positions', async ({ page }) => {
   await clearCanvas(page);
   await page.getByRole('button', { name: '画布菜单', exact: true }).click();
-  await page.getByRole('menuitem', { name: '添加来源', exact: true }).click();
+  await page.getByRole('menuitem', { name: '导入文档', exact: true }).click();
   await page.locator('dialog input[type="file"]').setInputFiles([
     { name: 'first.pdf', mimeType: 'application/pdf', buffer: samplePdf() },
     { name: 'second.pdf', mimeType: 'application/pdf', buffer: samplePdf(90) },
@@ -466,6 +463,6 @@ test('touch pinch zooms the canvas while preserving the world point under the ge
     ],
   });
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  await expect.poll(async () => (await state(page)).canvases[1].viewport.zoom).toBeCloseTo(2, 1);
+  await expect.poll(async () => (await state(page)).canvases[1]?.view.viewport.zoom).toBeCloseTo(2, 1);
   await expect(nodes(page)).toHaveCount(0);
 });

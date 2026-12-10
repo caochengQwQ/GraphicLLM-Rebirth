@@ -1,224 +1,251 @@
-import { useSyncExternalStore } from 'react';
-import { ancestors } from '../core/graph';
+import { freezeReference } from '../core/context';
 import { bounds } from '../core/geometry';
-import { uid, type Canvas, type GraphNode, type InkStroke, type Point, type Workspace } from '../core/types';
-import { validateWorkspace } from './persistence';
+import {
+  uid,
+  type Canvas,
+  type FrozenContextBlock,
+  type GraphNode,
+  type InkStroke,
+  type Point,
+  type Reference,
+} from '../core/types';
+import { resetStreaming } from './migrations';
+import { validateRecords } from './workspaceRecords';
 
 export const NODE_CLIPBOARD_TYPE = 'application/x-graphicllm-nodes';
+interface ExternalReference {
+  reference: Reference;
+  blocks: FrozenContextBlock[];
+}
 export interface NodeClipboard {
   format: 'graphicllm-nodes';
-  version: 1;
+  version: 2;
   id: string;
   sourceCanvasId: string;
-  selectedIds: string[];
   nodes: GraphNode[];
   ink: InkStroke[];
+  external: Record<string, ExternalReference[]>;
 }
+
 let clipboard: NodeClipboard | undefined;
-let cutId: string | undefined;
-const listeners = new Set<() => void>();
 export const clipboardState = {
   get: () => clipboard,
-  cut: () => cutId,
-  set(value: NodeClipboard, cut: boolean) {
+  set(value: NodeClipboard) {
     clipboard = value;
-    cutId = cut ? value.id : undefined;
-    listeners.forEach((fn) => fn());
-  },
-  cancelCut() {
-    cutId = undefined;
-    listeners.forEach((fn) => fn());
   },
   reset() {
     clipboard = undefined;
-    cutId = undefined;
-    listeners.forEach((fn) => fn());
   },
-  subscribe(listener: () => void) {
-    listeners.add(listener);
-    return () => {
-      listeners.delete(listener);
-    };
-  },
-};
-export const useCutClipboard = () => {
-  useSyncExternalStore(clipboardState.subscribe, clipboardState.cut);
-  return cutId ? clipboard : undefined;
 };
 
-export function copyNodes(canvas: Canvas, ids: string[]): NodeClipboard {
-  const selectedIds = canvas.nodes
-    .filter((n) => ids.includes(n.id) && !n.archivedAt && !n.collapsed)
-    .map((n) => n.id);
-  if (!selectedIds.length) throw new Error('请先选择节点。');
-  const nodes = [
-    ...new Map(selectedIds.flatMap((id) => ancestors(canvas, id)).map((n) => [n.id, n])).values(),
-  ];
-  const included = new Set(nodes.map((n) => n.id));
+const index = <T extends { id: string }>(values: T[]): Record<string, T> =>
+  Object.fromEntries(values.map((value) => [value.id, value]));
+
+function combineFrozen(node: GraphNode, entries: ExternalReference[]) {
+  const blocks = new Map((node.frozenInputs ?? []).map((block) => [block.id, block]));
+  for (const { blocks: inputs } of entries) {
+    for (const block of inputs) {
+      if (!blocks.has(block.id) || block.selection) blocks.set(block.id, block);
+    }
+  }
+  return blocks.size ? [...blocks.values()] : undefined;
+}
+
+export function copyNodes(canvas: Canvas, nodeIds: string[], inkIds: string[] = []): NodeClipboard {
+  const selected = new Set(nodeIds);
+  const nodes = index(canvas.nodes);
+  const external: NodeClipboard['external'] = {};
+  const copied = canvas.nodes
+    .filter((node) => selected.has(node.id))
+    .map((node) => {
+      external[node.id] = node.references
+        .filter((ref) => !selected.has(ref.sourceId))
+        .map((reference) => ({ reference, blocks: freezeReference(nodes, reference) }));
+      return {
+        ...resetStreaming(node),
+        references: node.references.filter((ref) => selected.has(ref.sourceId)),
+      };
+    });
+  const ink = canvas.ink.filter(
+    (stroke) => inkIds.includes(stroke.id) || (stroke.anchor && selected.has(stroke.anchor.sourceId)),
+  );
   return structuredClone({
     format: 'graphicllm-nodes',
-    version: 1,
+    version: 2,
     id: uid(),
     sourceCanvasId: canvas.id,
-    selectedIds,
-    nodes,
-    ink: canvas.ink.filter((s) =>
-      s.sourceId
-        ? included.has(s.sourceId)
-        : s.points.some((p) => p.anchor && included.has(p.anchor.sourceId)),
-    ),
+    nodes: copied,
+    ink,
+    external,
   });
 }
+
 export function parseNodeClipboard(text: string): NodeClipboard {
   if (text.length > 80 * 1024 * 1024) throw new Error('剪贴板中的节点内容过大。');
   const value = JSON.parse(text) as NodeClipboard;
   if (
     value?.format !== 'graphicllm-nodes' ||
-    value.version !== 1 ||
+    value.version !== 2 ||
     typeof value.id !== 'string' ||
     typeof value.sourceCanvasId !== 'string' ||
-    !Array.isArray(value.selectedIds) ||
-    !value.selectedIds.length
+    !Array.isArray(value.nodes) ||
+    !Array.isArray(value.ink) ||
+    (!value.nodes.length && !value.ink.length) ||
+    !value.external ||
+    typeof value.external !== 'object'
   )
     throw new Error('不是有效的节点数据。');
-  const w = validateWorkspace({
-    version: 1,
-    activeCanvasId: value.sourceCanvasId,
-    openCanvasIds: [value.sourceCanvasId],
-    closedTabs: [],
-    provider: { mode: 'demo', protocol: 'responses', baseUrl: '', model: '' },
-    canvases: [
-      {
-        id: value.sourceCanvasId,
-        title: 'Clipboard',
-        nodes: value.nodes,
-        ink: value.ink,
-        viewport: { x: 0, y: 0, zoom: 1 },
-      },
-    ],
-  });
-  if (
-    new Set(value.selectedIds).size !== value.selectedIds.length ||
-    !value.selectedIds.every((id) => w.canvases[0].nodes.some((n) => n.id === id))
-  )
-    throw new Error('剪贴板缺少选中的节点。');
-  return { ...value, nodes: w.canvases[0].nodes, ink: w.canvases[0].ink };
-}
-export function pasteNodes(
-  workspace: Workspace,
-  payload: NodeClipboard,
-  targetId: string,
-  at: Point,
-  move = false,
-) {
-  const target = workspace.canvases.find((c) => c.id === targetId);
-  if (!target) throw new Error('目标画布已不存在。');
-  const source = workspace.canvases.find((c) => c.id === payload.sourceCanvasId);
-  const canMove =
-    move && !!source && payload.selectedIds.every((id) => source.nodes.some((n) => n.id === id));
-  if (canMove)
-    payload = copyNodes(
-      {
-        ...source!,
-        nodes: source!.nodes.map((n) =>
-          payload.selectedIds.includes(n.id) ? { ...n, archivedAt: undefined, collapsed: false } : n,
-        ),
-      },
-      payload.selectedIds,
-    );
-  const selected = payload.nodes.filter((n) => payload.selectedIds.includes(n.id));
-  const origin = bounds(selected),
-    dx = at.x - origin.x,
-    dy = at.y - origin.y;
-  if (canMove && targetId === source!.id) {
-    return {
-      workspace: {
-        ...workspace,
-        canvases: workspace.canvases.map((c) =>
-          c.id === targetId
-            ? {
-                ...c,
-                nodes: c.nodes.map((n) =>
-                  payload.selectedIds.includes(n.id)
-                    ? {
-                        ...n,
-                        x: n.x + dx,
-                        y: n.y + dy,
-                        dock: undefined,
-                        references: n.references.map(({ route: _route, ...ref }) => ref),
-                      }
-                    : n,
-                ),
-              }
-            : c,
-        ),
-      },
-      ids: payload.selectedIds,
-      supportCount: 0,
-      moved: true,
-    };
+  let nextSeq = 1;
+  for (const node of value.nodes) {
+    if (!Array.isArray(node?.turns)) throw new Error('不是有效的节点数据。');
+    nextSeq = Math.max(nextSeq, node.seq + 1, ...node.turns.map((turn) => turn.seq + 1));
   }
-  const needed = new Set(payload.selectedIds);
-  for (const n of payload.nodes)
-    if (payload.sourceCanvasId !== targetId || !target.nodes.some((existing) => existing.id === n.id))
-      needed.add(n.id);
-  const mapping = new Map([...needed].map((id) => [id, uid()]));
-  const copied = payload.nodes
-    .filter((n) => needed.has(n.id))
-    .map((n) => ({
-      ...structuredClone(n),
-      id: mapping.get(n.id)!,
-      x: n.x + dx,
-      y: n.y + dy,
-      dock: undefined,
-      collapsed: false,
-      createdAt: new Date().toISOString(),
-      archivedAt: payload.selectedIds.includes(n.id) ? undefined : new Date().toISOString(),
-      ...(n.status === 'generating'
-        ? { status: 'error' as const, error: '复制时回答尚未完成，可以重试。' }
-        : {}),
-      references: n.references.map(({ route: _route, ...ref }) => ({
-        ...structuredClone(ref),
-        id: uid(),
-        sourceId: mapping.get(ref.sourceId) ?? ref.sourceId,
-      })),
-    }));
-  const ink = payload.ink
-    .filter((s) =>
-      s.sourceId ? needed.has(s.sourceId) : s.points.some((p) => p.anchor && needed.has(p.anchor.sourceId)),
-    )
-    .map((s) => ({
-      ...structuredClone(s),
-      id: uid(),
-      sourceId: s.sourceId ? mapping.get(s.sourceId) : undefined,
-      points: s.points.map((p) => ({
-        ...p,
-        x: s.sourceId ? p.x : p.x + dx,
-        y: s.sourceId ? p.y : p.y + dy,
-        anchor:
-          p.anchor && mapping.has(p.anchor.sourceId)
-            ? { ...p.anchor, sourceId: mapping.get(p.anchor.sourceId)! }
-            : undefined,
-      })),
-    }));
-  return {
+  const id = value.sourceCanvasId;
+  const nodes = value.nodes.map((node) => ({
+    ...node,
+    frozenInputs: combineFrozen(node, value.external[node.id] ?? []),
+  }));
+  validateRecords({
     workspace: {
-      ...workspace,
-      canvases: workspace.canvases.map((c) =>
-        c.id === targetId
-          ? { ...c, nodes: [...c.nodes, ...copied], ink: [...c.ink, ...ink] }
-          : canMove && c.id === source!.id
-            ? {
-                ...c,
-                nodes: c.nodes.map((n) =>
-                  payload.selectedIds.includes(n.id) ? { ...n, archivedAt: new Date().toISOString() } : n,
-                ),
-              }
-            : c,
-      ),
+      id,
+      version: 2,
+      name: '',
+      activeCanvasId: id,
+      openCanvasIds: [id],
+      closedTabs: [],
+      provider: { protocol: 'responses', baseUrl: '', model: '' },
+      updatedAt: '',
+      nextSeq,
     },
-    ids: payload.selectedIds.map((id) => mapping.get(id)!),
-    supportCount: copied.length - selected.length,
-    moved: canMove,
+    canvases: [{ id, workspaceId: id, title: '', createdAt: '' }],
+    nodes,
+    ink: value.ink,
+    viewStates: [],
+    drafts: [],
+  });
+  return value;
+}
+
+export function pasteNodes(
+  payload: NodeClipboard,
+  target: Canvas,
+  offset: Point,
+  moving = false,
+  source?: Canvas,
+) {
+  const moves =
+    moving &&
+    source?.id === payload.sourceCanvasId &&
+    payload.nodes.every(({ id }) => source.nodes.some((node) => node.id === id)) &&
+    payload.ink.every(({ id }) => source.ink.some((stroke) => stroke.id === id));
+  if (moves && source)
+    payload = copyNodes(
+      source,
+      payload.nodes.map(({ id }) => id),
+      payload.ink.map(({ id }) => id),
+    );
+
+  const nodeIds = new Map(payload.nodes.map((node) => [node.id, moves ? node.id : uid()]));
+  const turnIds = new Map(
+    payload.nodes.flatMap((node) => node.turns.map((turn) => [turn.id, moves ? turn.id : uid()] as const)),
+  );
+  const movedStrokeIds = new Set(payload.ink.map((stroke) => stroke.id));
+  const fromSameCanvas = payload.sourceCanvasId === target.id;
+  const targetNodes = index(target.nodes);
+  const movePoint = (point: Point) => ({ x: point.x + offset.x, y: point.y + offset.y });
+  const copied = payload.nodes.map((node) => {
+    const external = payload.external[node.id] ?? [];
+    const keep = fromSameCanvas ? external.filter(({ reference }) => targetNodes[reference.sourceId]) : [];
+    return {
+      ...node,
+      ...movePoint(node),
+      id: nodeIds.get(node.id) ?? node.id,
+      canvasId: target.id,
+      turns: node.turns.map((turn) => ({ ...turn, id: turnIds.get(turn.id) ?? turn.id })),
+      references: [...node.references, ...keep.map(({ reference }) => reference)].map((ref) => {
+        const turnId = ref.selection.turnId;
+        return {
+          ...ref,
+          id: moves ? ref.id : uid(),
+          sourceId: nodeIds.get(ref.sourceId) ?? ref.sourceId,
+          route: ref.route ? movePoint(ref.route) : undefined,
+          selection: { ...ref.selection, turnId: turnId ? (turnIds.get(turnId) ?? turnId) : undefined },
+        };
+      }),
+      frozenInputs: combineFrozen(
+        node,
+        external.filter((entry) => !keep.includes(entry)),
+      ),
+    };
+  });
+  const ink = payload.ink.map((stroke) => {
+    const anchor = stroke.anchor;
+    const sourceId =
+      anchor && (nodeIds.get(anchor.sourceId) ?? (fromSameCanvas ? anchor.sourceId : undefined));
+    const movedAnchor =
+      anchor && sourceId
+        ? {
+            ...anchor,
+            sourceId,
+            ...(anchor.kind === 'text' && anchor.turnId
+              ? { turnId: turnIds.get(anchor.turnId) ?? anchor.turnId }
+              : {}),
+          }
+        : undefined;
+    return {
+      ...stroke,
+      id: moves ? stroke.id : uid(),
+      canvasId: target.id,
+      anchor: movedAnchor,
+      points: movedAnchor ? stroke.points : stroke.points.map((point) => ({ ...point, ...movePoint(point) })),
+    };
+  });
+  const copyById = index(copied);
+  const inkById = index(ink);
+  const sameCanvasMove = moves && fromSameCanvas;
+  const nextTarget = {
+    ...target,
+    nodes: sameCanvasMove
+      ? target.nodes.map((node) => copyById[node.id] ?? node)
+      : [...target.nodes, ...copied],
+    ink: sameCanvasMove ? target.ink.map((stroke) => inkById[stroke.id] ?? stroke) : [...target.ink, ...ink],
   };
+  const sourceNodes = source ? index(source.nodes) : {};
+  const nextSource =
+    moves && source && !fromSameCanvas
+      ? {
+          ...source,
+          nodes: source.nodes
+            .filter((node) => !nodeIds.has(node.id))
+            .map((node) => {
+              const lost = node.references.filter((ref) => nodeIds.has(ref.sourceId));
+              if (!lost.length) return node;
+              return {
+                ...node,
+                references: node.references.filter((ref) => !nodeIds.has(ref.sourceId)),
+                frozenInputs: combineFrozen(
+                  node,
+                  lost.map((reference) => ({ reference, blocks: freezeReference(sourceNodes, reference) })),
+                ),
+              };
+            }),
+          ink: source.ink.filter((stroke) => !movedStrokeIds.has(stroke.id)),
+        }
+      : undefined;
+  return {
+    target: nextTarget,
+    source: nextSource,
+    ids: copied.map(({ id }) => id),
+    inkIds: ink.map(({ id }) => id),
+    moved: Boolean(moves),
+  };
+}
+
+export function pasteOffset(payload: NodeClipboard, at?: Point, count = 1): Point {
+  if (!at) return { x: 32 * count, y: 32 * count };
+  const origin = bounds([
+    ...payload.nodes,
+    ...payload.ink.filter((stroke) => !stroke.anchor).flatMap((stroke) => stroke.points),
+  ]);
+  return { x: at.x - origin.x, y: at.y - origin.y };
 }

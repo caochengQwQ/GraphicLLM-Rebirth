@@ -34,10 +34,18 @@ try {
   await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 1120));
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  await expect(page.locator('[data-node-id]')).toHaveCount(3);
+  await expect(page.getByTestId('canvas')).toBeVisible();
   assert.equal(await page.evaluate(() => location.origin), 'graphicllm://app');
   assert.equal(await page.evaluate(() => typeof window.require), 'undefined');
   assert.equal(await page.evaluate(() => typeof window.graphicllmDesktop?.request), 'function');
+
+  await page.getByRole('button', { name: '导入文档', exact: true }).click();
+  await page.locator('dialog input[type=file]').setInputFiles({
+    name: 'desktop-notes.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('Local desktop evidence.'),
+  });
+  await expect(page.locator('[data-node-id]')).toHaveCount(1);
 
   const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
   await page.locator('[data-kind="document"] .node-header').click();
@@ -57,41 +65,43 @@ try {
   await page.keyboard.press(`${modifier}+v`);
   await expect(page.locator('[data-kind="document"]')).toHaveCount(1);
   await page.keyboard.press(`${modifier}+w`);
-  await expect(page.locator('[data-node-id]')).toHaveCount(3);
+  await expect(page.locator('[data-node-id]')).toHaveCount(1);
   assert.equal(application.windows().length, 1);
   await page.keyboard.press(`${modifier}+Shift+t`);
   await expect(page.locator('[data-node-id]')).toHaveCount(1);
   await page.getByRole('button', { name: /^关闭画布：新画布/ }).click();
-  await expect(page.locator('[data-node-id]')).toHaveCount(3);
-  const chatInput = page.getByRole('textbox', { name: '对话消息', exact: true });
+  await expect(page.locator('[data-node-id]')).toHaveCount(1);
+  await page.mouse.click(700, 320, { button: 'right' });
+  await page.getByRole('menuitem', { name: '新建对话', exact: true }).click();
+  const chatInput = page.getByRole('textbox', { name: '输入问题…', exact: true });
   await chatInput.fill('draft');
   await chatInput.press('End');
   await page.keyboard.type(' plus');
   await page.keyboard.press(`${modifier}+z`);
   await expect(chatInput).not.toHaveValue('draft plus');
-  await expect(page.locator('[data-node-id]')).toHaveCount(3);
+  await expect(page.locator('[data-node-id]')).toHaveCount(2);
   await page.keyboard.press(`${modifier}+Shift+z`);
   await expect(chatInput).toHaveValue('draft plus');
   await chatInput.fill('');
 
   await page.getByRole('button', { name: '模型设置', exact: true }).click();
-  await page.getByRole('button', { name: /连接模型/ }).click();
   await page.getByLabel('服务地址', { exact: true }).fill(`http://127.0.0.1:${server.address().port}/v1`);
   await page.getByLabel('模型名称', { exact: true }).fill('desktop-test-model');
   await page.getByLabel('API Key', { exact: true }).fill('desktop-test-key');
-  await page.getByRole('button', { name: '保存设置', exact: true }).click();
-  const port = await page
-    .getByRole('button', { name: '引出引用：让问题跟随你的思考', exact: true })
-    .boundingBox();
+  await page.getByRole('button', { name: '保存', exact: true }).click();
+  const port = await page.getByRole('button', { name: '引出引用：desktop-notes', exact: true }).boundingBox();
   await page.mouse.move(port.x + port.width / 2, port.y + port.height / 2);
   await page.mouse.down();
   await page.mouse.move(685, 705, { steps: 12 });
   await page.mouse.up();
-  await page.getByRole('textbox', { name: '输入问题', exact: true }).fill('Verify the selected source');
-  await page.getByRole('textbox', { name: '输入问题', exact: true }).press('Control+Enter');
-  await expect(page.locator('[data-kind="question"]').last()).toContainText('Desktop bridge verified.');
+  await page
+    .getByRole('textbox', { name: '输入问题…', exact: true })
+    .last()
+    .fill('Verify the selected source');
+  await page.getByRole('textbox', { name: '输入问题…', exact: true }).last().press('Control+Enter');
+  await expect(page.locator('[data-kind="dialog"]').last()).toContainText('Desktop bridge verified.');
   assert.equal(received.model, 'desktop-test-model');
-  assert.equal(JSON.stringify(received).includes('为什么让分支保持独立？'), false);
+  assert.ok(JSON.stringify(received).includes('Local desktop evidence.'));
 
   const stream = 'BT /F1 20 Tf 40 730 Td (Desktop PDFium works) Tj ET\n0.1 0.7 0.4 rg 40 450 180 120 re f';
   const objects = [
@@ -111,7 +121,7 @@ try {
   pdf += `xref\n0 6\n0000000000 65535 f \n${offsets.map((offset) => `${String(offset).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
   await page.getByRole('button', { name: '新建画布', exact: true }).click();
   await page.getByRole('button', { name: '画布菜单', exact: true }).click();
-  await page.getByRole('menuitem', { name: '添加来源', exact: true }).click();
+  await page.getByRole('menuitem', { name: '导入文档', exact: true }).click();
   await page
     .locator('dialog input[type="file"]')
     .setInputFiles({ name: 'desktop-fixture.pdf', mimeType: 'application/pdf', buffer: Buffer.from(pdf) });

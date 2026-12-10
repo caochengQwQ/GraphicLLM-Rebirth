@@ -1,22 +1,8 @@
+import { workspaceFixture } from '../fixtures/workspace';
+import { loadReadingWorkspace, readingState as readWorkspace } from '../helpers/reading';
 import { test, expect, type Page } from '@playwright/test';
 import { configureSelection } from '../helpers/selection';
-import type { Workspace } from '../../src/core/types';
 
-async function readWorkspace(page: Page): Promise<Workspace> {
-  return page.evaluate(
-    () =>
-      new Promise((resolve) => {
-        const request = indexedDB.open('graphicllm');
-        request.onsuccess = () => {
-          const read = request.result.transaction('workspace').objectStore('workspace').get('current');
-          read.onsuccess = () => {
-            resolve(read.result);
-            request.result.close();
-          };
-        };
-      }),
-  );
-}
 async function drag(page: Page, from: { x: number; y: number }, to: { x: number; y: number }) {
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
@@ -24,8 +10,7 @@ async function drag(page: Page, from: { x: number; y: number }, to: { x: number;
   await page.mouse.up();
 }
 test.beforeEach(async ({ page }) => {
-  await page.goto('/');
-  await expect(page.locator('[data-node-id]')).toHaveCount(3);
+  await loadReadingWorkspace(page, workspaceFixture());
 });
 
 test('selection shape and target filters are separate controls shared with the Pencil palette', async ({
@@ -79,7 +64,7 @@ test('text mode uses native glyph selection and creates a text-focused question'
   await page.getByRole('button', { name: '从选区引出引用' }).click();
   const workspace = await readWorkspace(page);
   expect(workspace.canvases[0].nodes.at(-1)!.references[0].selection.kind).toBe('text');
-  await expect(page.locator('[data-kind=question][data-status=draft] textarea')).toBeFocused();
+  await expect(page.locator('[data-kind=dialog][data-status=draft] textarea')).toBeFocused();
 });
 
 test('text mode falls back to a visible rectangle in whitespace inside a material', async ({ page }) => {
@@ -102,7 +87,7 @@ test('node and ink filters support mixed selection, movement, deletion, and one-
   page,
 }) => {
   await page.getByRole('button', { name: '新建画布', exact: true }).click();
-  await page.getByRole('button', { name: '添加来源', exact: true }).click();
+  await page.getByRole('button', { name: '导入文档', exact: true }).click();
   await page.locator('dialog input[type=file]').setInputFiles({
     name: 'selection.md',
     mimeType: 'text/markdown',
@@ -129,17 +114,24 @@ test('node and ink filters support mixed selection, movement, deletion, and one-
     await expect(page.locator('.ink-selection-actions')).toHaveCount(targets.ink ? 1 : 0);
     await expect(page.locator('.selection-actions')).toHaveCount(targets.nodes || targets.ink ? 1 : 0);
   }
+  await expect.poll(async () => (await readWorkspace(page)).canvases.at(-1)?.ink.length).toBe(2);
   const before = (await readWorkspace(page)).canvases.at(-1)!;
-  expect(before.ink[0].points[0].anchor?.sourceId).toBe(before.nodes[0].id);
+  expect(before.ink.find((stroke) => stroke.anchor)?.anchor?.sourceId).toBe(before.nodes[0].id);
   const header = (await source.locator('.node-header').boundingBox())!;
   await drag(page, { x: header.x + 90, y: header.y + 25 }, { x: header.x + 130, y: header.y + 55 });
   await expect
     .poll(async () => (await readWorkspace(page)).canvases.at(-1)!.nodes[0].x)
     .toBeCloseTo(before.nodes[0].x + 40, 0);
   const moved = (await readWorkspace(page)).canvases.at(-1)!;
-  expect(moved.ink[0].points[0].x).toBeCloseTo(before.ink[0].points[0].x + 40, 0);
-  expect(moved.ink[0].points[0].anchor!.point.x).toBeCloseTo(before.ink[0].points[0].anchor!.point.x, 5);
-  expect(moved.ink[1].points[0].x).toBeCloseTo(before.ink[1].points[0].x + 40, 0);
+  const anchored = before.ink.find((stroke) => stroke.anchor)!;
+  const free = before.ink.find((stroke) => !stroke.anchor)!;
+  expect(moved.ink.find((stroke) => stroke.id === anchored.id)?.anchor).toMatchObject({
+    sourceId: before.nodes[0].id,
+  });
+  expect(moved.ink.find((stroke) => stroke.id === free.id)?.points[0].x).toBeCloseTo(
+    free.points[0].x + 40,
+    0,
+  );
   await page.getByRole('button', { name: '撤销', exact: true }).click();
   await expect
     .poll(async () => (await readWorkspace(page)).canvases.at(-1)!.nodes[0].x)
