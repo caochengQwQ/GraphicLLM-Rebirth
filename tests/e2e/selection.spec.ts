@@ -1,7 +1,6 @@
 import { workspaceFixture } from '../fixtures/workspace';
 import { loadReadingWorkspace, readingState as readWorkspace } from '../helpers/reading';
 import { test, expect, type Page } from '@playwright/test';
-import { configureSelection } from '../helpers/selection';
 
 async function drag(page: Page, from: { x: number; y: number }, to: { x: number; y: number }) {
   await page.mouse.move(from.x, from.y);
@@ -13,33 +12,15 @@ test.beforeEach(async ({ page }) => {
   await loadReadingWorkspace(page, workspaceFixture());
 });
 
-test('selection shape and target filters are separate controls shared with the Pencil palette', async ({
-  page,
-}) => {
+test('the selection menu exposes only the free lasso switch', async ({ page }) => {
   await page.getByRole('button', { name: '选择方式', exact: true }).click();
   const menu = page.getByRole('menu', { name: '选择方式菜单', exact: true });
-  await expect(menu.getByRole('radio')).toHaveCount(3);
-  await expect(menu.getByRole('switch')).toHaveCount(2);
-  await expect(menu.getByRole('radio', { name: '文本', exact: true })).toBeChecked();
-  await menu.getByRole('radio', { name: '自由', exact: true }).check();
-  await menu.getByRole('switch', { name: '框选笔迹' }).check();
-  await expect(menu.getByRole('radio', { name: '自由', exact: true })).toBeChecked();
-  await expect(menu.locator('p')).toHaveCount(0);
-  await page.screenshot({ path: 'test-results/selection-options.png' });
-  await page.getByRole('button', { name: '选择方式', exact: true }).click();
-  await page.evaluate(() =>
-    window.dispatchEvent(new CustomEvent('graphicllm:pencil', { detail: 'palette' })),
-  );
-  const palette = page.getByRole('menu', { name: '画笔选项', exact: true });
-  await expect(palette.getByRole('radio', { name: '自由', exact: true })).toBeChecked();
-  await expect(palette.getByRole('switch', { name: '框选节点' })).toBeChecked();
-  await expect(palette.getByRole('switch', { name: '框选笔迹' })).toBeChecked();
-  await palette.getByRole('switch', { name: '框选节点' }).uncheck();
-  await palette.getByRole('radio', { name: '矩形', exact: true }).check();
-  await page.getByRole('button', { name: '画笔选项', exact: true }).click();
-  await page.getByRole('button', { name: '选择方式', exact: true }).click();
-  await expect(menu.getByRole('radio', { name: '矩形', exact: true })).toBeChecked();
-  await expect(menu.getByRole('switch', { name: '框选节点' })).not.toBeChecked();
+  const toggle = menu.getByRole('switch', { name: '自由套索', exact: true });
+  await expect(menu.getByRole('switch')).toHaveCount(1);
+  await expect(menu.getByRole('radio')).toHaveCount(0);
+  await expect(toggle).not.toBeChecked();
+  await toggle.click();
+  await expect(toggle).toBeChecked();
 });
 
 test('text mode uses native glyph selection and creates a text-focused question', async ({ page }) => {
@@ -61,31 +42,41 @@ test('text mode uses native glyph selection and creates a text-focused question'
   await expect(page.locator('.marquee')).toHaveCount(0);
   await page.mouse.up();
   await expect(page.locator('.selection-popover')).toContainText('文字片段');
-  await page.getByRole('button', { name: '从选区引出引用' }).click();
+  await page.getByRole('button', { name: '引出提问' }).click();
   const workspace = await readWorkspace(page);
   expect(workspace.canvases[0].nodes.at(-1)!.references[0].selection.kind).toBe('text');
   await expect(page.locator('[data-kind=dialog][data-status=draft] textarea')).toBeFocused();
 });
 
-test('text mode falls back to a visible rectangle in whitespace inside a material', async ({ page }) => {
-  await configureSelection(page, '文本', { nodes: false, ink: false });
+test('Alt drag in the body selects a rectangle without selecting the window', async ({ page }) => {
   const source = page.locator('[data-kind=document]');
   const surface = (await source.locator('.node-content').boundingBox())!;
   const heading = (await source.locator('h1').boundingBox())!;
-  const from = { x: surface.x + surface.width - 5, y: heading.y + 8 };
+  const from = { x: surface.x + surface.width - 18, y: heading.y + 8 };
+  await page.keyboard.down('Alt');
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
   await page.mouse.move(from.x - 110, from.y + 100, { steps: 8 });
   await expect(page.locator('.gesture-layer .marquee')).toBeVisible();
-  await expect(page.getByTestId('canvas')).toHaveAttribute('data-selection-shape', 'text');
   await page.mouse.up();
+  await page.keyboard.up('Alt');
   await expect(page.locator('.selection-popover')).toContainText('区域选区');
   await expect(source).not.toHaveClass(/node-selected/);
 });
 
-test('node and ink filters support mixed selection, movement, deletion, and one-step undo', async ({
-  page,
-}) => {
+test('the title bar and six-pixel border select nodes with Shift', async ({ page }) => {
+  const source = page.locator('[data-node-id="reading-notes"]');
+  const other = page.locator('[data-node-id="branch"]');
+  await source.locator('.node-heading').click();
+  const box = (await other.boundingBox())!;
+  await page.keyboard.down('Shift');
+  await page.mouse.click(box.x + 3, box.y + 110);
+  await page.keyboard.up('Shift');
+  await expect(source).toHaveClass(/node-selected/);
+  await expect(other).toHaveClass(/node-selected/);
+});
+
+test('one marquee selects a complete window and ink for movement, deletion and undo', async ({ page }) => {
   await page.getByRole('button', { name: '新建画布', exact: true }).click();
   await page.getByRole('button', { name: '导入文档', exact: true }).click();
   await page.locator('dialog input[type=file]').setInputFiles({
@@ -102,18 +93,13 @@ test('node and ink filters support mixed selection, movement, deletion, and one-
   await expect(page.locator('.ink-layer')).toHaveAttribute('data-ink-count', '2');
   const from = { x: box.x - 20, y: box.y - 15 },
     to = { x: inkStart.x + 125, y: box.y + box.height + 20 };
-  for (const targets of [
-    { nodes: true, ink: false },
-    { nodes: false, ink: true },
-    { nodes: false, ink: false },
-    { nodes: true, ink: true },
-  ]) {
-    await configureSelection(page, '矩形', targets);
-    await drag(page, from, to);
-    await expect(source).toHaveClass(targets.nodes ? /node-selected/ : /^(?!.*node-selected)/);
-    await expect(page.locator('.ink-selection-actions')).toHaveCount(targets.ink ? 1 : 0);
-    await expect(page.locator('.selection-actions')).toHaveCount(targets.nodes || targets.ink ? 1 : 0);
-  }
+  await page.getByRole('button', { name: '选择', exact: true }).click();
+  await drag(page, from, { x: box.x + 75, y: box.y + 160 });
+  await expect(source).not.toHaveClass(/node-selected/);
+  await page.keyboard.press('Escape');
+  await drag(page, from, to);
+  await expect(source).toHaveClass(/node-selected/);
+  await expect(page.locator('.ink-selection-actions')).toHaveCount(1);
   await expect.poll(async () => (await readWorkspace(page)).canvases.at(-1)?.ink.length).toBe(2);
   const before = (await readWorkspace(page)).canvases.at(-1)!;
   expect(before.ink.find((stroke) => stroke.anchor)?.anchor?.sourceId).toBe(before.nodes[0].id);

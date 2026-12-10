@@ -32,7 +32,8 @@ export function workspaceFixture() {
     ...makeNode('document', { x: 64, y: 100 }, sourceTitle),
     id: 'reading-notes',
     content:
-      '# Reading evidence\n\nIndependent branches share background.\n\nA second paragraph stays available to context.\n\n## Details\n\nLocations can change without changing evidence.',
+      '# Reading evidence\n\nIndependent branches share background.\n\nA second paragraph stays available to context.\n\n## Details\n\nLocations can change without changing evidence.\n\n' +
+      Array.from({ length: 12 }, (_, i) => `Paragraph ${i + 1}: Extended reading notes for scroll verification.`).join('\n\n'),
   };
   const second = { ...answeredNode('related', { x: 64, y: 575 }, secondTitle), width: 440, height: 300 };
   const answer = {

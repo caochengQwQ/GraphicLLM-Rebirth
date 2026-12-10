@@ -2,7 +2,7 @@ import { workspaceFixture } from '../fixtures/workspace';
 import { mockModel } from '../helpers/model';
 import { test, expect, type Page } from '@playwright/test';
 import { markdownDocument } from '../fixtures/markdown';
-import { configureSelection } from '../helpers/selection';
+import { setLasso } from '../helpers/selection';
 import { readingWorkspace } from '../fixtures/reading';
 import { loadReadingWorkspace, readingState } from '../helpers/reading';
 import { multipagePdf } from '../fixtures/pdf';
@@ -169,16 +169,10 @@ test('split view and keyboard resizing keep the focused editor inside the canvas
   await page.screenshot({ path: 'test-results/ipad-split-keyboard.png' });
 });
 
-test('touch navigates independently of selection shape and object filters', async ({ page }) => {
+test('touch navigation persists when free lasso is toggled', async ({ page }) => {
   await syntheticCapture(page);
-  for (const [shape, nodes, ink] of [
-    ['文本', true, true],
-    ['矩形', false, true],
-    ['自由', true, false],
-    ['矩形', true, true],
-    ['自由', false, false],
-  ] as const) {
-    await configureSelection(page, shape, { nodes, ink });
+  for (const enabled of [false, true]) {
+    await setLasso(page, enabled);
     const before = await page.locator('.canvas-world').getAttribute('style');
     await pointer(page, 'pointerdown', 700, 1000);
     await pointer(page, 'pointermove', 670, 975);
@@ -201,7 +195,7 @@ test('Pencil selects ink while touching the same selected ink only pans', async 
   await pointer(page, 'pointerdown', 650, 800, 'pen', 4);
   await pointer(page, 'pointermove', 750, 825, 'pen', 4);
   await pointer(page, 'pointerup', 750, 825, 'pen', 4);
-  await configureSelection(page, '自由', { nodes: false, ink: true }, true);
+  await setLasso(page, true);
   const polygon = [
     [620, 770],
     [780, 770],
@@ -223,24 +217,13 @@ test('Pencil selects ink while touching the same selected ink only pans', async 
   await expect(page.locator('.canvas-world')).not.toHaveAttribute('style', before!);
 });
 
-test('squeeze palette shares free selection filters while tap selection and header dragging still accept touch', async ({
-  page,
-}) => {
+test('touch can select and move a title bar while Pencil lassos a complete node', async ({ page }) => {
   await syntheticCapture(page);
-  await page.evaluate(() =>
-    window.dispatchEvent(new CustomEvent('graphicllm:pencil', { detail: 'palette' })),
-  );
-  const menu = page.getByRole('menu', { name: '画笔选项' });
-  await menu.getByRole('radio', { name: '自由', exact: true }).check();
-  await menu.getByRole('switch', { name: '框选节点', exact: true }).check();
-  await menu.getByRole('switch', { name: '框选笔迹', exact: true }).uncheck();
-  await page.getByRole('button', { name: '画笔选项', exact: true }).tap();
-  await expect(page.getByTestId('canvas')).toHaveAttribute('data-selection-shape', 'lasso');
-  await expect(page.getByTestId('canvas')).toHaveAttribute('data-select-nodes', 'true');
+  await setLasso(page, true);
   const source = page.locator('[data-kind=document]');
   let box = (await source.boundingBox())!;
-  await pointer(page, 'pointerdown', box.x + 130, box.y + 160);
-  await pointer(page, 'pointerup', box.x + 130, box.y + 160);
+  await pointer(page, 'pointerdown', box.x + 130, box.y + 25);
+  await pointer(page, 'pointerup', box.x + 130, box.y + 25);
   await expect(source).toHaveClass(/node-selected/);
   await pointer(page, 'pointerdown', box.x + 130, box.y + 25);
   await pointer(page, 'pointermove', box.x + 170, box.y + 55);
@@ -249,11 +232,11 @@ test('squeeze palette shares free selection filters while tap selection and head
   await page.getByRole('button', { name: '取消选择', exact: true }).tap();
   box = (await source.boundingBox())!;
   const points = [
-    [box.x + 60, box.y + 130],
-    [box.x + 370, box.y + 130],
-    [box.x + 370, box.y + 330],
-    [box.x + 60, box.y + 330],
-    [box.x + 60, box.y + 130],
+    [box.x - 12, box.y - 12],
+    [box.x + box.width + 12, box.y - 12],
+    [box.x + box.width + 12, box.y + box.height + 12],
+    [box.x - 12, box.y + box.height + 12],
+    [box.x - 12, box.y - 12],
   ];
   await pointer(page, 'pointerdown', points[0][0], points[0][1], 'pen', 9);
   for (const [x, y] of points.slice(1)) await pointer(page, 'pointermove', x, y, 'pen', 9);
@@ -276,7 +259,7 @@ test('finger scrolls a fixed source and its region branches without moving the o
   // Reload from the test fixture so both sides have deterministic, different document lengths.
   await loadReadingWorkspace(page, readingWorkspace());
   await syntheticCapture(page);
-  await configureSelection(page, '自由', { nodes: true, ink: true });
+  await setLasso(page, true);
   const left = page.locator('[data-node-id=left] .node-scroll');
   const box = (await left.boundingBox())!;
   const initial = (await readingState(page)).canvases[0];
@@ -338,6 +321,10 @@ test('continuous PDF pages restore their reading position in iPad WebKit', async
   await expect(pdf.locator('.pdf-text-layer').last()).toContainText('Continuous page 6');
   await expect(pdf.locator('.pdf-page-indicator')).toHaveText('6 / 6');
   await expect(pdf.getByRole('button', { name: '下一页', exact: true })).toHaveCount(0);
+  const pdfId = (await pdf.getAttribute('data-node-id'))!;
+  await expect
+    .poll(async () => (await readingState(page)).canvases.at(-1)?.view.nodes[pdfId]?.pageIndex)
+    .toBe(5);
   await page.reload();
   await expect(pdf.locator('.pdf-text-layer').last()).toContainText('Continuous page 6', { timeout: 25000 });
   await expect(pdf.locator('.pdf-page-indicator')).toHaveText('6 / 6');

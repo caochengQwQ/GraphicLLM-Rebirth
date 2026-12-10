@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { hitInk, inkBounds, selectInk } from '../../src/core/ink';
+import { hitInk, inkBounds, inkWindowAt, projectInkOffset, selectInk } from '../../src/core/ink';
+import { projectTextInkOrigin } from '../../src/core/textInk';
 import { buildContext } from '../../src/core/context';
 import { makeNode, wholeSource } from '../../src/core/types';
 import { validateCapture } from '../../src/services/capture';
@@ -108,10 +109,7 @@ it('measures ink with hundreds of thousands of points', () => {
   const points = Array.from({ length: 250000 }, (_, n) => ({ x: 10 - n, y: n / 2, pressure: 1 }));
   expect(
     inkBounds([{ id: 'long', canvasId: 'canvas', points, color: '#1C1F22', width: 3 }], {
-      sample: (point, pressure) => ({ ...point, pressure }),
       project: (point) => point,
-      world: (point) => point,
-      anchor: (stroke) => stroke,
     }),
   ).toEqual({ x: -249997, y: -8, width: 250015, height: 125015.5 });
 });
@@ -128,4 +126,37 @@ it('looks up pages at boundaries in long documents', () => {
   expect(pageAtOffset(tops, 743 * 540 - 1)).toBe(539);
   expect(pageAtOffset(tops, 743 * 540)).toBe(540);
   expect(pageAtOffset(tops, 1e9)).toBe(999);
+});
+
+it('projects offsets in CSS pixels from a text origin after reflow', () => {
+  const pressure = 0.72;
+  const sample = { x: 23, y: -5, pressure };
+  const offsetPx = { x: 8.5, y: 4 };
+  for (const zoom of [0.6, 1, 2.5]) {
+    const before = projectInkOffset(
+      sample,
+      projectTextInkOrigin({ x: 293, y: 189 }, offsetPx, zoom),
+      zoom,
+      0,
+    );
+    const after = projectInkOffset(sample, projectTextInkOrigin({ x: 138, y: 222 }, offsetPx, zoom), zoom, 0);
+    expect(before.x).toBeCloseTo(293 + (offsetPx.x + sample.x) * zoom);
+    expect(before.y).toBeCloseTo(189 + (offsetPx.y + sample.y) * zoom);
+    expect(after.x - before.x).toBeCloseTo(138 - 293);
+    expect(after.y - before.y).toBeCloseTo(222 - 189);
+    expect(after.pressure).toBe(pressure);
+  }
+});
+
+it('picks the top window by layer, z-index, then paint order in an overlap', () => {
+  const rect = { x: 10, y: 10, width: 250, height: 300 };
+  const point = { x: 120, y: 80 };
+  const behind = { id: 'behind', rect, layerZ: 1, z: 1, order: 0 };
+  const later = { ...behind, id: 'later', order: 1 };
+  const selected = { ...behind, id: 'selected', z: 3 };
+  const docked = { ...behind, id: 'docked', layerZ: 4 };
+  expect(inkWindowAt([behind, later], point)).toBe(later.id);
+  expect(inkWindowAt([later, selected], point)).toBe(selected.id);
+  expect(inkWindowAt([selected, docked], point)).toBe(docked.id);
+  expect(inkWindowAt([selected, docked], { x: 270, y: 80 })).toBeUndefined();
 });

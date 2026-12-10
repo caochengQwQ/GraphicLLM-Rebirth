@@ -14,11 +14,46 @@ export class History {
     return stack;
   }
 
-  record(canvasId: string, label: string, forward: PatchOp[], inverse: PatchOp[]) {
+  record(canvasId: string, label: string, forward: PatchOp[], inverse: PatchOp[], mergeWith?: string) {
     if (!forward.length) return;
     const stack = this.stack(canvasId);
-    stack.past = [...stack.past.slice(-99), { id: uid(), canvasId, label, forward, inverse }];
+    const previous = stack.past.at(-1);
+    if (previous && previous.id === mergeWith) {
+      previous.forward.push(...forward);
+      previous.inverse.unshift(...inverse);
+    } else {
+      stack.past = [...stack.past.slice(-99), { id: uid(), canvasId, label, forward, inverse }];
+    }
     stack.future = [];
+    return stack.past.at(-1)?.id;
+  }
+
+  latest(canvasId: string) {
+    return this.stacks.get(canvasId)?.past.at(-1)?.id;
+  }
+
+  private correctionIndex(canvasId: string, editId: string) {
+    const past = this.stacks.get(canvasId)?.past;
+    const index = past?.findIndex(({ id }) => id === editId) ?? -1;
+    if (!past || index < 0) return -1;
+    const affected = new Set(past[index].forward.map(({ table, id }) => JSON.stringify([table, id])));
+    const changed = past.slice(index + 1).some((entry) =>
+      entry.forward.some(({ table, id }) => affected.has(JSON.stringify([table, id]))),
+    );
+    return changed ? -1 : index;
+  }
+
+  canCorrect(canvasId: string, editId: string) {
+    return this.correctionIndex(canvasId, editId) >= 0;
+  }
+
+  correct(canvasId: string, editId: string): PatchOp[] {
+    const index = this.correctionIndex(canvasId, editId);
+    if (index < 0) return [];
+    const stack = this.stack(canvasId);
+    const [entry] = stack.past.splice(index, 1);
+    stack.future = [];
+    return entry.inverse;
   }
 
   can(canvasId: string, command: HistoryCommand) {

@@ -1,0 +1,535 @@
+import { useRef, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { dockSide } from '../../core/docking';
+import { contains, distance } from '../../core/geometry';
+import { store } from '../../core/store';
+import type { GraphNode, InputSource, Point } from '../../core/types';
+import { textAtPoint } from '../../services/selection';
+import { sourceAnchor } from './EdgeLayer';
+import { clientPoint, type DockingView } from './useDockingView';
+import type { EraserStroke, InkDrag, InkGestures, PenStroke } from './useInkGestures';
+import { useLayoutDrag, type DockDrag, type NodeDrag } from './useLayoutDrag';
+import type { Placement } from './usePlacement';
+import type { CanvasSelection, RegionGesture } from './useSelection';
+
+export type CanvasTool = 'select' | 'hand' | 'pen' | 'eraser';
+type Action =
+  | { kind: 'pan'; last: Point }
+  | {
+      kind: 'scroll';
+      start: Point;
+      element: HTMLElement;
+      left: number;
+      top: number;
+      scale: number;
+      horizontal?: { element: HTMLElement; left: number };
+    }
+  | { kind: 'text' }
+  | RegionGesture
+  | PenStroke
+  | EraserStroke
+  | InkDrag
+  | NodeDrag
+  | DockDrag;
+
+const inBorder = (rect: DOMRect, client: Point) =>
+  contains({ x: rect.x - 6, y: rect.y - 6, width: rect.width + 12, height: rect.height + 12 }, client) &&
+  Math.min(
+    Math.abs(rect.left - client.x),
+    Math.abs(rect.right - client.x),
+    Math.abs(rect.top - client.y),
+    Math.abs(rect.bottom - client.y),
+  ) <= 6;
+
+export function usePointerRouter({
+  view,
+  selection,
+  placement,
+  ink,
+  tool,
+  fingerInk,
+  setPreview,
+  resetWheel,
+}: {
+  view: DockingView;
+  selection: CanvasSelection;
+  placement: Placement;
+  ink: InkGestures;
+  tool: CanvasTool;
+  fingerInk: boolean;
+  setPreview: (changes?: Map<string, Partial<GraphNode>>) => void;
+  resetWheel: () => void;
+}) {
+  const action = useRef<Action | undefined>(undefined);
+  const owner = useRef<{ id: number; type: string } | undefined>(undefined);
+  const lastPointerType = useRef('mouse');
+  const space = useRef(false);
+  const touches = useRef(new Map<number, Point>());
+  const pinch = useRef<{ distance: number; zoom: number; world: Point } | undefined>(undefined);
+  const longPress = useRef<{ point: Point; timer: ReturnType<typeof setTimeout> } | undefined>(undefined);
+  const arrowPress = useRef<Point | undefined>(undefined);
+  const blockClick = useRef(false);
+  const pending = useRef<{ frame: number; run: () => void } | undefined>(undefined);
+  const layout = useLayoutDrag(view, setPreview);
+
+  const clearLongPress = () => {
+    clearTimeout(longPress.current?.timer);
+    longPress.current = undefined;
+  };
+
+  const flush = (run: boolean) => {
+    const task = pending.current;
+    if (!task) return;
+    pending.current = undefined;
+    cancelAnimationFrame(task.frame);
+    if (run) task.run();
+  };
+
+  const schedule = (run: () => void) => {
+    if (pending.current) pending.current.run = run;
+    else pending.current = { run, frame: requestAnimationFrame(() => flush(true)) };
+  };
+
+  const capture = (event: ReactPointerEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    owner.current = { id: event.pointerId, type: event.pointerType };
+    view.root.current?.setPointerCapture(event.pointerId);
+  };
+
+  const begin = (event: ReactPointerEvent, next: Action) => {
+    capture(event);
+    action.current = next;
+  };
+
+  const releaseCapture = (id?: number) => {
+    if (id !== undefined && view.root.current?.hasPointerCapture(id))
+      view.root.current.releasePointerCapture(id);
+  };
+
+  const dispose = () => {
+    clearLongPress();
+    flush(false);
+    ink.clearPause();
+  };
+
+  const reset = () => {
+    dispose();
+    releaseCapture(owner.current?.id);
+    owner.current = undefined;
+    touches.current.clear();
+    pinch.current = undefined;
+    action.current = undefined;
+    arrowPress.current = undefined;
+    setPreview(undefined);
+    selection.setDrawing(undefined);
+    ink.clearPreview();
+    if (placement.arrow().kind === 'dragging') placement.cancel();
+  };
+
+  const selectedPositions = (displayed: boolean) => {
+    const ids = store.get().interaction.selectedNodeIds;
+    return new Map(
+      ids.flatMap((id) => {
+        const rect = displayed ? view.display.get(id) : store.get().document.nodesById[id];
+        return rect && !dockSide(view.view(), id) ? [[id, rect] as const] : [];
+      }),
+    );
+  };
+
+  const scrollAction = (element: HTMLElement, target: Element, client: Point): Action => {
+    const horizontal = target.closest<HTMLElement>('.markdown-table-scroll,pre,.katex-display');
+    return {
+      kind: 'scroll',
+      element,
+      start: client,
+      left: element.scrollLeft,
+      top: element.scrollTop,
+      scale: element.getBoundingClientRect().width / element.offsetWidth,
+      horizontal:
+        horizontal && horizontal.scrollWidth > horizontal.clientWidth
+          ? { element: horizontal, left: horizontal.scrollLeft }
+          : undefined,
+    };
+  };
+
+  const startArrow = (event: ReactPointerEvent, sources: InputSource[]) => {
+    if (store.get().interaction.readOnly || event.button !== 0 || !sources.length || owner.current) return;
+    clearLongPress();
+    capture(event);
+    const client = clientPoint(event);
+    arrowPress.current = client;
+    placement.cancel();
+    const to = view.toWorld(client);
+    placement.setArrow({ kind: 'dragging', sources, from: sourceAnchor(view, sources[0]) ?? to, to });
+  };
+
+  const startResize = (event: ReactPointerEvent, node: GraphNode) => {
+    if (event.button !== 0 || placement.arrow().kind !== 'idle' || owner.current) return;
+    const side = dockSide(view.view(), node.id);
+    begin(
+      event,
+      side
+        ? { kind: 'dockResize', start: clientPoint(event), side, width: view.view().dockSize[side] }
+        : { kind: 'resize', start: view.toWorld(clientPoint(event)), node },
+    );
+  };
+
+  const startRoute = (event: ReactPointerEvent, targetId: string, referenceId: string) => {
+    if (event.button === 0 && placement.arrow().kind === 'idle' && !owner.current)
+      begin(event, { kind: 'route', start: clientPoint(event), targetId, referenceId });
+  };
+
+  const down = (event: ReactPointerEvent) => {
+    blockClick.current = false;
+    resetWheel();
+    const target = event.target as Element;
+    if (!view.root.current?.contains(target)) return;
+    if (owner.current?.type === 'pen' && event.pointerId !== owner.current.id) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    lastPointerType.current = event.pointerType;
+    if (event.pointerType === 'pen') {
+      touches.current.clear();
+      pinch.current = undefined;
+      clearLongPress();
+    }
+    const client = clientPoint(event);
+    const state = store.get().interaction;
+    const article = target.closest<HTMLElement>('.node-window');
+    const onArticleBorder =
+      article !== null &&
+      inBorder(article.getBoundingClientRect(), client) &&
+      !target.closest('button,input,textarea,a,.node-menu,.resize-handle,.output-port');
+    if (
+      target.closest('[data-controls],.collapsed-marker,.route-handle') &&
+      !onArticleBorder &&
+      (state.arrowState.kind !== 'placing' || !article)
+    )
+      return;
+    if (event.button === 2 && state.arrowState.kind === 'placing') {
+      placement.cancel();
+      blockClick.current = true;
+      event.preventDefault();
+      return;
+    }
+    if (event.button !== 0 && event.button !== 1) return;
+    if (state.arrowState.kind === 'placing' && event.button === 0) {
+      event.preventDefault();
+      event.stopPropagation();
+      blockClick.current = true;
+      placement.place(client);
+      return;
+    }
+    if (target.closest('button,input,textarea,a,.node-menu')) return;
+
+    if (event.pointerType === 'touch') {
+      if (touches.current.size >= 2 && !touches.current.has(event.pointerId)) {
+        event.preventDefault();
+        return;
+      }
+      touches.current.set(event.pointerId, client);
+      if (touches.current.size === 2) {
+        clearLongPress();
+        flush(false);
+        ink.clearPause();
+        const [a, b] = [...touches.current.values()];
+        const center = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        pinch.current = {
+          distance: distance(a, b),
+          zoom: view.view().viewport.zoom,
+          world: view.toWorld(center),
+        };
+        action.current = undefined;
+        setPreview(undefined);
+        ink.clearPreview();
+        if (placement.arrow().kind === 'dragging') placement.cancel();
+        selection.setDrawing(undefined);
+        capture(event);
+        owner.current = undefined;
+        return;
+      }
+    }
+
+    const scroll = target.closest<HTMLElement>('.node-scroll,.pdf-scroll');
+    if (tool === 'hand' || space.current || event.button === 1) {
+      begin(event, scroll ? scrollAction(scroll, target, client) : { kind: 'pan', last: client });
+      return;
+    }
+
+    const writing =
+      !state.readOnly &&
+      (tool === 'pen' || tool === 'eraser') &&
+      (event.pointerType !== 'touch' || fingerInk);
+    const surface = target.closest<HTMLElement>('[data-source-surface]') ?? undefined;
+    if (writing) {
+      store.interact({ selectedInkIds: [] });
+      begin(
+        event,
+        tool === 'pen' ? ink.beginPen(event.nativeEvent, surface) : ink.beginErase(view.toWorld(client)),
+      );
+      if (action.current?.kind === 'ink') armPause(action.current);
+      return;
+    }
+
+    const borderWindow =
+      article ??
+      [...view.root.current.querySelectorAll<HTMLElement>('.node-window')]
+        .reverse()
+        .find((node) => inBorder(node.getBoundingClientRect(), client));
+    const id = borderWindow?.dataset.nodeId;
+    if (
+      id &&
+      (target.closest('.node-header') ||
+        (borderWindow && inBorder(borderWindow.getBoundingClientRect(), client)))
+    ) {
+      event.preventDefault();
+      selection.selectWindow(id, event.shiftKey, !state.readOnly && !dockSide(view.view(), id));
+      if (
+        !state.readOnly &&
+        !dockSide(view.view(), id) &&
+        store.get().interaction.selectedNodeIds.includes(id)
+      ) {
+        const start = view.toWorld(client);
+        const mixed = ink.beginMove(start, selectedPositions(false), false);
+        begin(
+          event,
+          mixed ?? {
+            kind: 'move',
+            start: client,
+            viewport: view.view().viewport,
+            nodes: selectedPositions(true),
+            clickedId: id,
+            shift: event.shiftKey,
+          },
+        );
+      }
+      return;
+    }
+
+    if (event.pointerType === 'touch') {
+      if (scroll) {
+        owner.current = { id: event.pointerId, type: 'touch' };
+        action.current = scrollAction(scroll, target, client);
+      } else if (!article) {
+        begin(event, { kind: 'pan', last: client });
+        if (tool === 'select') {
+          longPress.current = {
+            point: client,
+            timer: setTimeout(() => {
+              reset();
+              store.interact({ contextMenu: { screen: client, world: view.toWorld(client) } });
+            }, 550),
+          };
+        }
+      }
+      return;
+    }
+
+    if (article) {
+      if (!scroll) return;
+      const currentPage = id ? (view.view().nodes[id]?.pageIndex ?? 0) : 0;
+      const regionSurface =
+        surface ??
+        target.closest('.pdf-page-frame,.dialog-turn')?.querySelector<HTMLElement>('[data-source-surface]') ??
+        scroll.querySelector<HTMLElement>(
+          scroll.matches('.pdf-scroll')
+            ? `[data-source-surface][data-page-index="${currentPage}"]`
+            : '[data-source-surface]',
+        ) ??
+        undefined;
+      if (
+        regionSurface &&
+        (event.altKey ||
+          (regionSurface.dataset.pageIndex !== undefined && !textAtPoint(regionSurface, client)))
+      ) {
+        begin(event, selection.startRegion(client, regionSurface));
+      } else if (surface) {
+        selection.clear();
+        owner.current = { id: event.pointerId, type: event.pointerType };
+        action.current = { kind: 'text' };
+      }
+      return;
+    }
+
+    const moveInk =
+      !state.readOnly &&
+      !event.shiftKey &&
+      ink.beginMove(view.toWorld(client), selectedPositions(false), true);
+    begin(event, moveInk || selection.startRegion(client));
+  };
+
+  const armPause = (stroke: PenStroke) =>
+    ink.pauseEnclosure(stroke, () => {
+      action.current = undefined;
+    });
+
+  const move = (event: ReactPointerEvent) => {
+    const client = clientPoint(event);
+    if (longPress.current && distance(longPress.current.point, client) > 8) clearLongPress();
+    if (owner.current && owner.current.id !== event.pointerId) return;
+    if (touches.current.has(event.pointerId)) touches.current.set(event.pointerId, client);
+    if (pinch.current && touches.current.size >= 2) {
+      const [a, b] = [...touches.current.values()];
+      const rect = view.root.current!.getBoundingClientRect();
+      const zoom = Math.max(
+        0.15,
+        Math.min(3, (pinch.current.zoom * distance(a, b)) / pinch.current.distance),
+      );
+      view.updateViewport({
+        zoom,
+        x: (a.x + b.x) / 2 - rect.x - pinch.current.world.x * zoom,
+        y: (a.y + b.y) / 2 - rect.y - pinch.current.world.y * zoom,
+      });
+      return;
+    }
+
+    const arrow = placement.arrow();
+    if (arrow.kind === 'placing' || (arrow.kind === 'dragging' && arrowPress.current)) {
+      schedule(() => {
+        const latest = placement.arrow();
+        if (latest.kind === arrow.kind) placement.setArrow({ ...latest, to: view.toWorld(client) });
+      });
+      return;
+    }
+    const active = action.current;
+    if (!active || active.kind === 'text') return;
+    if (active.kind === 'ink') {
+      if (ink.samplePen(active, event.nativeEvent)) armPause(active);
+      return;
+    }
+    if (active.kind === 'erase') {
+      ink.eraseAt(active, view.toWorld(client));
+      return;
+    }
+    if (active.kind === 'scroll') {
+      if (distance(active.start, client) < 6) return;
+      capture(event);
+      active.element.scrollTop = active.top - (client.y - active.start.y) / active.scale;
+      const horizontal = active.horizontal ?? { element: active.element, left: active.left };
+      horizontal.element.scrollLeft = horizontal.left - (client.x - active.start.x) / active.scale;
+      return;
+    }
+    if (active.kind === 'selection') {
+      const point = view.toWorld(client);
+      if (active.shape === 'rect') active.points[1] = point;
+      else active.points.push(point);
+      schedule(() => selection.setDrawing({ shape: active.shape, points: [...active.points] }));
+      return;
+    }
+    schedule(() => {
+      if (active.kind === 'pan') {
+        view.panReading({ x: client.x - active.last.x, y: client.y - active.last.y });
+        active.last = client;
+      } else if (active.kind === 'dockResize') layout.resizeDock(active, client);
+      else if (active.kind === 'inkMove') {
+        const point = view.toWorld(client);
+        const delta = { x: point.x - active.start.x, y: point.y - active.start.y };
+        if (active.nodes.size)
+          setPreview(
+            new Map(
+              [...active.nodes].map(([id, node]) => [id, { x: node.x + delta.x, y: node.y + delta.y }]),
+            ),
+          );
+        ink.previewMove(active, delta);
+      } else layout.move(active, client);
+    });
+  };
+
+  const up = (event: PointerEvent) => {
+    if (owner.current && owner.current.id !== event.pointerId) return;
+    clearLongPress();
+    touches.current.delete(event.pointerId);
+    releaseCapture(event.pointerId);
+    owner.current = undefined;
+    if (pinch.current) {
+      if (touches.current.size < 2) pinch.current = undefined;
+      action.current = undefined;
+      return;
+    }
+    const client = clientPoint(event);
+    const arrow = placement.arrow();
+    const pressed = arrowPress.current;
+    if (arrow.kind === 'dragging' && pressed) {
+      flush(false);
+      arrowPress.current = undefined;
+      if (distance(pressed, client) <= 7) placement.referenceQuestion(arrow.sources);
+      else placement.finish(arrow.sources, view.toWorld(client));
+      return;
+    }
+    const active = action.current;
+    flush(active?.kind === 'pan');
+    action.current = undefined;
+    if (!active) return;
+    if (active.kind === 'selection') {
+      selection.setDrawing(undefined);
+      if (active.shape === 'rect') active.points[1] = view.toWorld(client);
+      selection.finishRegion(active.points, active.shape, active.surface);
+    } else if (active.kind === 'text') requestAnimationFrame(selection.native);
+    else if (active.kind === 'ink') {
+      ink.samplePen(active, event);
+      ink.finishPen(active);
+    } else if (active.kind === 'erase') ink.finishErase(active);
+    else if (active.kind === 'dockResize') layout.resizeDock(active, client);
+    else if (active.kind === 'inkMove') {
+      const point = view.toWorld(client);
+      ink.finishMove(active, { x: point.x - active.start.x, y: point.y - active.start.y });
+      setPreview(undefined);
+    } else if (active.kind === 'move' || active.kind === 'resize' || active.kind === 'route') {
+      const moved = layout.finish(active, client);
+      setPreview(undefined);
+      if (!moved && active.kind === 'move' && !active.shift)
+        selection.selectWindow(active.clickedId, false, false);
+    }
+  };
+
+  const cancelPointer = (event: ReactPointerEvent) => {
+    if (!owner.current || owner.current.id === event.pointerId) reset();
+  };
+
+  const contextMenu = (event: MouseEvent) => {
+    if (placement.arrow().kind !== 'idle' || blockClick.current) {
+      event.preventDefault();
+      placement.cancel();
+      blockClick.current = false;
+      return;
+    }
+    const target = event.target as Element;
+    if (lastPointerType.current !== 'mouse') {
+      if (tool !== 'select' || !target.closest('[data-source-surface]')) event.preventDefault();
+      return;
+    }
+    if (target.closest('.node-window,[data-controls]')) return;
+    event.preventDefault();
+    const client = clientPoint(event);
+    store.interact({ contextMenu: { screen: client, world: view.toWorld(client) } });
+    view.root.current?.focus({ preventScroll: true });
+  };
+
+  const click = (event: MouseEvent) => {
+    if (!blockClick.current || event.detail === 0) return;
+    blockClick.current = false;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
+  return {
+    down,
+    move,
+    up,
+    cancelPointer,
+    contextMenu,
+    click,
+    startArrow,
+    startResize,
+    startRoute,
+    reset,
+    dispose,
+    space,
+    action,
+    owner,
+  };
+}
+
+export type PointerRouter = ReturnType<typeof usePointerRouter>;

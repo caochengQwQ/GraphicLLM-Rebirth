@@ -105,6 +105,7 @@ export class WorkspaceStore {
   private history = new History();
   private listeners = new Set<() => void>();
   private runCheckpoints = new Map<string, ReturnType<typeof setTimeout>>();
+  private streamFrame: number | undefined;
   private canvasRows = new Map<
     string,
     {
@@ -146,8 +147,23 @@ export class WorkspaceStore {
     };
   };
   private emit(writes: StoreWrite[] = [], immediate = false) {
+    if (this.streamFrame !== undefined) {
+      cancelAnimationFrame(this.streamFrame);
+      this.streamFrame = undefined;
+    }
     if (writes.length && !this.state.interaction.readOnly) this.publish(writes, immediate);
     this.listeners.forEach((listener) => listener());
+  }
+
+  private emitStream() {
+    if (typeof requestAnimationFrame === 'undefined') {
+      this.emit();
+      return;
+    }
+    this.streamFrame ??= requestAnimationFrame(() => {
+      this.streamFrame = undefined;
+      this.emit();
+    });
   }
 
   getCanvas(id: string): Canvas | undefined {
@@ -275,7 +291,7 @@ export class WorkspaceStore {
     this.emit([{ table: 'drafts', id: nodeId, value }]);
   }
 
-  canvas(id: string, update: (canvas: Canvas) => Canvas, label = 'Edit canvas') {
+  canvas(id: string, update: (canvas: Canvas) => Canvas, label = 'Edit canvas', mergeWith?: string) {
     if (this.state.interaction.readOnly) return;
     const before = this.getCanvas(id);
     if (!before) return;
@@ -287,8 +303,9 @@ export class WorkspaceStore {
     }
     const current = { ...before, nodes: before.nodes.map((node) => this.state.document.nodesById[node.id]) };
     const operations = this.canvasPatches(current, after);
-    this.history.record(id, label, operations.forward, operations.inverse);
+    const editId = this.history.record(id, label, operations.forward, operations.inverse, mergeWith);
     this.applyPatches(operations.forward, [current], operations.workspace);
+    return editId;
   }
 
   replaceCanvases(canvases: Canvas[]) {
@@ -424,11 +441,27 @@ export class WorkspaceStore {
     !this.state.interaction.readOnly &&
     this.history.can(this.state.document.workspace.activeCanvasId, 'redo');
 
+  latestEdit = (canvasId: string) => this.history.latest(canvasId);
+
+  canCorrectGesture = (canvasId: string, editId: string) => this.history.canCorrect(canvasId, editId);
+
+  correctGesture(canvasId: string, editId: string) {
+    const { document, interaction } = this.state;
+    if (interaction.readOnly || document.workspace.activeCanvasId !== canvasId) return;
+    const canvas = this.getCanvas(canvasId);
+    if (canvas) this.applyHistory(canvas, this.history.correct(canvasId, editId));
+  }
+
   executeHistoryCommand(command: HistoryCommand, scope: FocusScope = this.state.interaction.focusScope) {
     const { document, interaction } = this.state;
     if (interaction.readOnly || scope === 'input') return;
     const canvas = this.getCanvas(document.workspace.activeCanvasId);
     if (!canvas) return;
+    this.applyHistory(canvas, this.history.take(canvas.id, command));
+  }
+
+  private applyHistory(canvas: Canvas, patches: PatchOp[]) {
+    const { document, interaction } = this.state;
     this.state = {
       ...this.state,
       interaction: reconcileInteractionState(
@@ -443,8 +476,8 @@ export class WorkspaceStore {
         document,
       ),
     };
-    this.applyPatches(this.history.take(canvas.id, command), [canvas]);
-    this.emit();
+    if (patches.length) this.applyPatches(patches, [canvas]);
+    else this.emit();
   }
 
   beginRun(
@@ -461,7 +494,9 @@ export class WorkspaceStore {
       runtime.runsByNodeId[nodeId] ||
       node?.canvasId !== canvasId ||
       node.kind !== 'dialog' ||
-      node.archivedAt
+      node.archivedAt ||
+      (retry ? !node.turns.some((turn) => turn.id === retry.id && turn.status === 'error')
+        : node.turns.some((turn) => turn.status === 'error'))
     )
       return;
     const { workspace } = document;
@@ -534,7 +569,7 @@ export class WorkspaceStore {
         }, 1000),
       );
     }
-    this.emit();
+    this.emitStream();
   }
 
   setToolStatus(nodeId: string, runId: string, toolStatus?: string) {
@@ -545,7 +580,7 @@ export class WorkspaceStore {
       ...this.state,
       runtime: { runsByNodeId: { ...runsByNodeId, [nodeId]: { ...run, toolStatus } } },
     };
-    this.emit();
+    this.emitStream();
   }
 
   finishRun(nodeId: string, runId: string, error?: string) {
@@ -594,7 +629,17 @@ export let store: WorkspaceStore;
 export const initializeStore = (value: WorkspaceStore) => {
   store = value;
 };
-export const useWorkspace = () => useSyncExternalStore(store.subscribe, store.get);
+export function useWorkspaceSelector<T>(select: (state: State) => T): T {
+  return useSyncExternalStore(store.subscribe, () => select(store.get()));
+}
+export const useNode = (nodeId: string): GraphNode | undefined =>
+  useWorkspaceSelector(({ document }) => document.nodesById[nodeId]);
+export const useNodeView = (canvasId: string, nodeId: string) =>
+  useWorkspaceSelector(({ viewStateByCanvasId }) => viewStateByCanvasId[canvasId]?.nodes[nodeId] ?? defaultNodeView);
+export const useNodeDraft = (nodeId: string): Draft | undefined =>
+  useWorkspaceSelector(({ draftsByNodeId }) => draftsByNodeId[nodeId]);
+export const useNodeRun = (nodeId: string): GenerationRun | undefined =>
+  useWorkspaceSelector(({ runtime }) => runtime.runsByNodeId[nodeId]);
 export const executeHistoryCommand = (command: HistoryCommand) => {
   const { interaction } = store.get();
   const selection = window.getSelection();

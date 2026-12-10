@@ -354,10 +354,10 @@ export function lastAnswered(node: GraphNode): Turn | undefined {
   return [...node.turns].reverse().find((turn) => turn.status === 'answered');
 }
 
-export function wholeSource(node: GraphNode): InputSource {
+export function wholeSource(node: GraphNode, turnId = lastAnswered(node)?.id): InputSource {
   return {
     sourceId: node.id,
-    selection: { kind: 'whole', quote: '', turnId: lastAnswered(node)?.id },
+    selection: { kind: 'whole', quote: '', turnId },
   };
 }
 

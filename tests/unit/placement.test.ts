@@ -34,3 +34,18 @@ it('pans to a vacancy at the existing zoom when the center is too narrow', () =>
   expect(viewport.zoom).toBe(1);
   expect(viewport.x + (at.x + NODE_SIZES.M.width / 2) * viewport.zoom).toBe(370);
 });
+
+it('locates a gap to the right of a floating source without changing zoom', () => {
+  const records = readingWorkspace();
+  const canvas = new WorkspaceStore(records).getCanvas(records.workspace.activeCanvasId)!;
+  const [source] = canvas.nodes;
+  canvas.nodes = [source];
+  canvas.view.dock = {};
+  canvas.view.viewport = { x: -30, y: 5, zoom: 1.6 };
+  const area = { x: 24, y: 100, width: 1100, height: 800 };
+  const result = referenceQuestionPlacement(canvas, [wholeSource(source)], area, [
+    { x: source.x + source.width + 2 / 1.6, y: source.y + 180 },
+  ]);
+  expect(result.at.x).toBeCloseTo(source.x + source.width + 24 / 1.6);
+  expect(result.viewport.zoom).toBe(1.6);
+});

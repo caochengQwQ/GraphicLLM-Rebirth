@@ -3,7 +3,6 @@ import { confirmImport } from '../helpers/reading';
 import { workspaceFixture } from '../fixtures/workspace';
 import { loadReadingWorkspace, readingState as state } from '../helpers/reading';
 import { test, expect, type Page, type Locator } from '@playwright/test';
-import { configureSelection } from '../helpers/selection';
 import { samplePdf } from '../fixtures/pdf';
 
 const nodes = (page: Page) => page.locator('[data-node-id]');
@@ -94,7 +93,7 @@ test('answered targets enter pending placement until a subsequent press, and Esc
     x: box.x + 60,
     y: box.y + 130,
   });
-  await page.getByRole('button', { name: '取消放置', exact: true }).click();
+  await page.getByRole('button', { name: 'Esc 取消', exact: true }).click();
   await expect(page.locator('.placement-banner')).toHaveCount(0);
   await expect(questions(page)).toHaveCount(2);
 });
@@ -113,8 +112,8 @@ test('selects a passage inside an answer and retains its upstream path', async (
   await answer
     .locator('.node-content')
     .dispatchEvent('pointerup', { pointerId: 1, pointerType: 'mouse', bubbles: true });
-  await expect(page.getByRole('button', { name: '从选区引出引用' })).toBeVisible();
-  await drag(page, page.getByRole('button', { name: '从选区引出引用' }), { x: 880, y: 680 });
+  await expect(page.getByRole('button', { name: '引出提问' })).toBeVisible();
+  await drag(page, page.getByRole('button', { name: '引出提问' }), { x: 880, y: 680 });
   const draft = page.locator('[data-status="draft"][data-kind="dialog"]');
   await expect(draft.locator('.reference-chip')).toContainText('Shared background');
   await draft.getByRole('button', { name: /处引用/ }).click();
@@ -181,19 +180,19 @@ test('keeps canvases independent, imports a source and restores the original tab
 test('supports rectangle content selection, native text selection, and whole-node marquee in the same tool', async ({
   page,
 }) => {
-  await configureSelection(page, '矩形', { nodes: false, ink: false });
   const content = (await page.locator('[data-kind="document"] .node-content').boundingBox())!;
+  await page.keyboard.down('Alt');
   await page.mouse.move(content.x + 5, content.y + 7);
   await page.mouse.down();
   await page.mouse.move(content.x + 330, content.y + 85, { steps: 12 });
   await page.mouse.up();
+  await page.keyboard.up('Alt');
   await expect(page.locator('.selection-popover')).toContainText('区域选区');
-  await drag(page, page.getByRole('button', { name: '从选区引出引用' }), { x: 880, y: 680 });
+  await drag(page, page.getByRole('button', { name: '引出提问' }), { x: 880, y: 680 });
   await expect(page.locator('[data-status="draft"][data-kind="dialog"] .reference-chip')).toContainText(
     'Reading notes',
   );
   await page.keyboard.press('Escape');
-  await configureSelection(page, '矩形', { nodes: true, ink: false });
   await page.mouse.move(116, 145);
   await page.mouse.down();
   await page.mouse.move(600, 605, { steps: 10 });
@@ -218,7 +217,7 @@ test('drawn arrows trigger the same destination semantics and ordinary ink stays
   await page.mouse.move(615, 478, { steps: 3 });
   await page.mouse.up();
   await expect(questions(page)).toHaveCount(2);
-  await expect(page.locator('[data-status="draft"][data-kind="dialog"] textarea')).toBeFocused();
+  await expect(page.getByRole('button', { name: '保留为笔迹' })).toBeVisible();
 });
 
 test('PDFium renders local PDFs, anchors region snapshots, rotates pages and persists assets', async ({
@@ -250,12 +249,11 @@ test('PDFium renders local PDFs, anchors region snapshots, rotates pages and per
     });
   expect(coloredPixels).toBeGreaterThan(1000);
   const surface = (await pdf.locator('[data-source-surface]').first().boundingBox())!;
-  await configureSelection(page, '矩形', { nodes: false, ink: false });
   await page.mouse.move(surface.x + 20, surface.y + 30);
   await page.mouse.down();
   await page.mouse.move(surface.x + 340, surface.y + 235, { steps: 12 });
   await page.mouse.up();
-  await drag(page, page.getByRole('button', { name: '从选区引出引用' }), { x: 850, y: 400 });
+  await drag(page, page.getByRole('button', { name: '引出提问' }), { x: 850, y: 400 });
   await expect(questions(page)).toHaveCount(1);
   await questions(page)
     .getByRole('button', { name: /处引用/ })

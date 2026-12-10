@@ -1,5 +1,6 @@
 import { bounds, clampUnitRect, inPolygon, intersects, rotatePoint, rotateRect } from '../core/geometry';
 import type { InputSource, Point, Rect, SourceSelection } from '../core/types';
+import { caretAtPoint } from '../core/textInk';
 
 import { makeAsset, parseDataUrl } from './assets';
 import { putAsset } from './persistence';
@@ -33,10 +34,9 @@ function referenceText(root: Node): string {
 
 /** Caret APIs snap to nearby text; confirm a visible glyph actually contains the pointer. */
 export function textAtPoint(surface: HTMLElement, point: Point): boolean {
-  const caret = document.caretPositionFromPoint?.(point.x, point.y);
-  const fallback = !caret ? document.caretRangeFromPoint?.(point.x, point.y) : undefined;
-  const node = caret?.offsetNode ?? fallback?.startContainer;
-  const offset = caret?.offset ?? fallback?.startOffset ?? 0;
+  const caret = caretAtPoint(point);
+  const node = caret?.node;
+  const offset = caret?.offset ?? 0;
   if (
     !node ||
     node.nodeType !== Node.TEXT_NODE ||
@@ -64,15 +64,16 @@ export function textAtPoint(surface: HTMLElement, point: Point): boolean {
   return false;
 }
 
-export function findSurface(nodeId: string, pageIndex?: number, turnId?: string): HTMLElement | null {
-  return (
-    [...document.querySelectorAll<HTMLElement>('[data-source-surface]')].find(
-      (el) =>
-        el.dataset.sourceSurface === nodeId &&
-        (turnId === undefined || el.dataset.turnId === turnId) &&
-        (pageIndex === undefined || Number(el.dataset.pageIndex) === pageIndex),
-    ) ?? null
-  );
+export function findSurface(
+  nodeId: string,
+  pageIndex?: number,
+  turnId?: string,
+  scope: ParentNode = document,
+): HTMLElement | null {
+  const selector = `[data-source-surface="${CSS.escape(nodeId)}"]`;
+  const page = pageIndex === undefined ? '' : `[data-page-index="${pageIndex}"]`;
+  const turn = turnId === undefined ? '' : `[data-turn-id="${CSS.escape(turnId)}"]`;
+  return scope.querySelector<HTMLElement>(selector + page + turn);
 }
 export function normalizedPoint(surface: HTMLElement, point: Point): Point {
   const rect = surface.getBoundingClientRect();
@@ -286,9 +287,20 @@ export function selectionRect(surface: HTMLElement, selection: SourceSelection):
     : undefined;
 }
 
-/** Floating anchors use only the visible part; a clipped selection falls back to the node boundary. */
-export function visibleSelectionRect(surface: HTMLElement, selection: SourceSelection): Rect | undefined {
-  let rects = selectionRects(surface, selection);
+export function visibleSelectionRects(surface: HTMLElement, selection: SourceSelection): Rect[] {
+  const nativeSelection = window.getSelection();
+  const range =
+    nativeSelection?.rangeCount && !nativeSelection.isCollapsed ? nativeSelection.getRangeAt(0) : undefined;
+  let rects: Rect[];
+  if (
+    selection.kind === 'text' &&
+    range &&
+    surface.contains(range.startContainer) &&
+    surface.contains(range.endContainer)
+  ) {
+    const lines = [...range.getClientRects()].filter((rect) => rect.width > 0 && rect.height > 0);
+    rects = lines.length === 1 ? [range.getBoundingClientRect()] : lines;
+  } else rects = selectionRects(surface, selection);
   for (const clip of [
     surface.closest('.node-scroll,.pdf-scroll'),
     surface.closest('.node-window'),
@@ -309,5 +321,5 @@ export function visibleSelectionRect(surface: HTMLElement, selection: SourceSele
         };
       });
   }
-  return rects.length ? rects.at(-1) : undefined;
+  return rects.sort((a, b) => a.y - b.y || a.x - b.x);
 }

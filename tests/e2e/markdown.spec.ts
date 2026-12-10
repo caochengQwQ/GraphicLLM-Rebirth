@@ -106,7 +106,7 @@ test('blocks external Markdown images and keeps text reference offsets stable', 
   await node.locator('p').last().selectText();
   await node.locator('p').last().dispatchEvent('pointerup', { pointerType: 'mouse' });
   await expect(page.locator('.selection-popover')).toContainText('文字片段');
-  const handle = (await page.getByRole('button', { name: '从选区引出引用' }).boundingBox())!;
+  const handle = (await page.getByRole('button', { name: '引出提问' }).boundingBox())!;
   await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
   await page.mouse.down();
   await page.mouse.move(1000, 420, { steps: 12 });

@@ -1,5 +1,6 @@
 import { freezeReference } from '../core/context';
 import { bounds } from '../core/geometry';
+import { freezeStroke, translateStroke, type InkGeometry } from '../core/ink';
 import {
   uid,
   type Canvas,
@@ -51,7 +52,12 @@ function combineFrozen(node: GraphNode, entries: ExternalReference[]) {
   return blocks.size ? [...blocks.values()] : undefined;
 }
 
-export function copyNodes(canvas: Canvas, nodeIds: string[], inkIds: string[] = []): NodeClipboard {
+export function copyNodes(
+  canvas: Canvas,
+  nodeIds: string[],
+  inkIds: string[] = [],
+  geometry?: Pick<InkGeometry, 'project'>,
+): NodeClipboard {
   const selected = new Set(nodeIds);
   const nodes = index(canvas.nodes);
   const external: NodeClipboard['external'] = {};
@@ -66,9 +72,14 @@ export function copyNodes(canvas: Canvas, nodeIds: string[], inkIds: string[] = 
         references: node.references.filter((ref) => selected.has(ref.sourceId)),
       };
     });
-  const ink = canvas.ink.filter(
-    (stroke) => inkIds.includes(stroke.id) || (stroke.anchor && selected.has(stroke.anchor.sourceId)),
-  );
+  const selectedInk = new Set(inkIds);
+  const ink = canvas.ink.flatMap((stroke) => {
+    if (stroke.anchor && selected.has(stroke.anchor.sourceId)) return [stroke];
+    if (!selectedInk.has(stroke.id)) return [];
+    if (!stroke.anchor) return [stroke];
+    const frozen = geometry && freezeStroke(stroke, geometry);
+    return frozen ? [frozen] : [];
+  });
   return structuredClone({
     format: 'graphicllm-nodes',
     version: 2,
@@ -138,12 +149,16 @@ export function pasteNodes(
     source?.id === payload.sourceCanvasId &&
     payload.nodes.every(({ id }) => source.nodes.some((node) => node.id === id)) &&
     payload.ink.every(({ id }) => source.ink.some((stroke) => stroke.id === id));
-  if (moves && source)
-    payload = copyNodes(
+  if (moves && source) {
+    const current = copyNodes(
       source,
       payload.nodes.map(({ id }) => id),
       payload.ink.map(({ id }) => id),
     );
+    const ink = new Map(payload.ink.map((stroke) => [stroke.id, stroke]));
+    current.ink.forEach((stroke) => ink.set(stroke.id, stroke));
+    payload = { ...current, ink: [...ink.values()] };
+  }
 
   const nodeIds = new Map(payload.nodes.map((node) => [node.id, moves ? node.id : uid()]));
   const turnIds = new Map(
@@ -180,8 +195,7 @@ export function pasteNodes(
   });
   const ink = payload.ink.map((stroke) => {
     const anchor = stroke.anchor;
-    const sourceId =
-      anchor && (nodeIds.get(anchor.sourceId) ?? (fromSameCanvas ? anchor.sourceId : undefined));
+    const sourceId = anchor && nodeIds.get(anchor.sourceId);
     const movedAnchor =
       anchor && sourceId
         ? {
@@ -192,13 +206,13 @@ export function pasteNodes(
               : {}),
           }
         : undefined;
-    return {
+    const moved = {
       ...stroke,
       id: moves ? stroke.id : uid(),
       canvasId: target.id,
       anchor: movedAnchor,
-      points: movedAnchor ? stroke.points : stroke.points.map((point) => ({ ...point, ...movePoint(point) })),
     };
+    return movedAnchor ? moved : translateStroke(moved, offset);
   });
   const copyById = index(copied);
   const inkById = index(ink);

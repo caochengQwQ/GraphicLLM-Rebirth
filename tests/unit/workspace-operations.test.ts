@@ -1,10 +1,12 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { workspaceFixture } from '../fixtures/workspace';
 import { WorkspaceStore } from '../../src/core/store';
 import { closeTab, newTab, reopenTab } from '../../src/core/tabs';
 import { copyNodes, parseNodeClipboard, pasteNodes } from '../../src/services/nodeClipboard';
 import { buildContext } from '../../src/core/context';
 import { shortcutFor } from '../../src/core/shortcuts';
+import type { InkPoint, InkStroke, TextInkAnchor } from '../../src/core/types';
+import { encodeWorkspace, readWorkspaceFile } from '../../src/services/workspaceFile';
 
 function fixture() {
   const records = workspaceFixture();
@@ -92,4 +94,75 @@ it('maps Ctrl and Cmd history and tabs and ignores IME or Alt combinations', () 
     expect(shortcutFor({ ...base, isComposing: true })).toBeUndefined();
     expect(shortcutFor({ ...base, altKey: true })).toBeUndefined();
   }
+});
+
+it('freezes standalone text ink into world coordinates before cross-canvas copy or cut', () => {
+  const { source, target } = fixture();
+  const node = source.nodes[2];
+  const anchor: TextInkAnchor = {
+    kind: 'text',
+    sourceId: node.id,
+    turnId: node.turns[0].id,
+    blockIndex: 1,
+    charStart: 10,
+    charEnd: 11,
+    offsetPx: { x: 2, y: -1 },
+  };
+  const stroke: InkStroke = {
+    id: 'annotation',
+    canvasId: source.id,
+    anchor,
+    color: '#1C1F22',
+    width: 3,
+    points: [
+      { x: 0, y: 0, pressure: 0.5 },
+      { x: 15, y: 5, pressure: 0.7 },
+    ],
+  };
+  source.ink = [stroke];
+  const project = vi.fn((point: InkPoint) => ({ ...point, x: point.x + 421, y: point.y + 316 }));
+  const payload = parseNodeClipboard(JSON.stringify(copyNodes(source, [], [stroke.id], { project })));
+  expect(project).toHaveBeenCalledWith(stroke.points[0], stroke, false);
+  expect(payload.ink[0].anchor).toBeUndefined();
+  expect(payload.ink[0].points[1]).toEqual({ x: 436, y: 321, pressure: 0.7 });
+  for (const moving of [false, true]) {
+    const result = pasteNodes(payload, target, { x: 32, y: 32 }, moving, source);
+    expect(result.target.ink[0].points[0]).toEqual({ x: 453, y: 348, pressure: 0.5 });
+    expect(result.target.ink[0].anchor).toBeUndefined();
+    if (moving) expect(result.source?.ink).toEqual([]);
+  }
+
+  const together = parseNodeClipboard(JSON.stringify(copyNodes(source, [node.id])));
+  expect(together.ink[0].anchor).toEqual(anchor);
+  const pasted = pasteNodes(together, target, { x: 32, y: 32 }).target;
+  expect(pasted.ink[0].anchor).toEqual({
+    ...anchor,
+    sourceId: pasted.nodes[0].id,
+    turnId: pasted.nodes[0].turns[0].id,
+  });
+  expect(pasted.ink[0].points).toEqual(stroke.points);
+});
+
+it('round-trips a text ink anchor through the workspace file', async () => {
+  const records = workspaceFixture();
+  const node = records.nodes[2];
+  const ink: InkStroke = {
+    id: 'text-ink',
+    canvasId: node.canvasId,
+    width: 3,
+    color: '#1C1F22',
+    points: [{ x: 0, y: 0, pressure: 0.75 }],
+    anchor: {
+      kind: 'text',
+      sourceId: node.id,
+      turnId: node.turns[0].id,
+      blockIndex: 3,
+      charStart: 18,
+      charEnd: 19,
+      offsetPx: { x: 7.25, y: -4.5 },
+    },
+  };
+  const blob = await encodeWorkspace({ ...records, ink: [ink] });
+  const imported = await readWorkspaceFile(new File([blob], 'annotations.gllm'));
+  expect(imported.ink).toEqual([ink]);
 });

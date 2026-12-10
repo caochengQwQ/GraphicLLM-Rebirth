@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { inPolygon, recognizeGesture, rotatePoint, rotateRect } from '../../src/core/geometry';
+import {
+  edgeAnchor,
+  inPolygon,
+  recognizeGesture,
+  recognizeTwoStrokeArrow,
+  rotatePoint,
+  rotateRect,
+  selectionToolbarPosition,
+} from '../../src/core/geometry';
 
 describe('page geometry and pen recognition', () => {
   it('round-trips page locations under all supported rotations', () => {
@@ -48,4 +56,50 @@ describe('page geometry and pen recognition', () => {
       ]).kind,
     ).toBe('ink');
   });
+
+  it('recognizes a separate V near the shaft tip within 600 ms', () => {
+    const shaft = [
+      { x: 20, y: 100 },
+      { x: 100, y: 101 },
+      { x: 210, y: 100 },
+    ];
+    const head = [
+      { x: 185, y: 81 },
+      { x: 210, y: 100 },
+      { x: 181, y: 119 },
+    ];
+    expect(recognizeTwoStrokeArrow(shaft, head, 600)).toEqual({
+      kind: 'arrow',
+      from: shaft[0],
+      to: shaft[2],
+    });
+    expect(recognizeTwoStrokeArrow(shaft, [...head].reverse(), 320).kind).toBe('arrow');
+    expect(recognizeTwoStrokeArrow(shaft, head, 601).kind).toBe('ink');
+    expect(
+      recognizeTwoStrokeArrow(
+        shaft,
+        head.map(({ x, y }) => ({ x: x - 65, y })),
+        100,
+      ).kind,
+    ).toBe('ink');
+    expect(recognizeTwoStrokeArrow(shaft, [...head.slice(0, 2), { x: 180, y: 85 }], 100).kind).toBe('ink');
+  });
+});
+
+it('projects edge anchors outside the card and clamps them to the body edges', () => {
+  const card = { x: 30, y: 40, width: 380, height: 600 };
+  const body = { x: 31, y: 120, width: 378, height: 464 };
+  const highlight = { x: 60, y: 190, width: 110, height: 20 };
+  expect(edgeAnchor(card, body, highlight, true)).toEqual({ x: 412, y: 200, clipped: false });
+  expect(edgeAnchor(card, body, { ...highlight, y: 63 }, true)).toEqual({ x: 412, y: 120, clipped: true });
+  expect(edgeAnchor(card, body, { ...highlight, y: 630 }, false)).toEqual({ x: 28, y: 584, clipped: true });
+});
+
+it('positions the selection toolbar eight CSS pixels from the first or last selected line', () => {
+  const toolbar = { x: 0, y: 0, width: 160, height: 32 };
+  const stage = { x: 50, y: 60, width: 600, height: 500 };
+  const first = { x: 75, y: 130, width: 140, height: 18 };
+  const last = { ...first, y: 160 };
+  expect(selectionToolbarPosition(first, last, toolbar, stage)).toEqual({ x: 75, y: 90 });
+  expect(selectionToolbarPosition({ ...first, y: 80 }, last, toolbar, stage)).toEqual({ x: 75, y: 186 });
 });

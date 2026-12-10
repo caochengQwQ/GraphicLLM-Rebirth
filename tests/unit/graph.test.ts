@@ -4,6 +4,7 @@ import {
   autoLayout,
   canCollapse,
   createQuestion,
+  editTurnContext,
   exclusiveBranch,
   resolveArrow,
   visibleEdges,
@@ -51,7 +52,7 @@ describe('arrow destination semantics', () => {
     });
   });
 
-  it('returns placement for answered destinations without editing the graph', () => {
+  it('combines a dialog with its answered ancestor without a cycle or a duplicated turn', () => {
     const { canvas, branch, child } = fixture();
     const before = structuredClone(canvas);
     const result = resolveArrow(canvas, [wholeSource(child)], child, branch.id);
@@ -61,6 +62,40 @@ describe('arrow destination semantics', () => {
       sources: [wholeSource(child), wholeSource(branch)],
     });
     expect(canvas).toEqual(before);
+    if (result.kind !== 'placing') throw new Error('Expected joint placement');
+    const placed = resolveArrow(canvas, result.sources, { x: 1100, y: 130 });
+    if (placed.kind !== 'created') throw new Error('Expected a new dialog');
+    const nodes = Object.fromEntries(canvas.nodes.map((node) => [node.id, node]));
+    const context = buildContext(nodes, placed.node, 'Compare the sources');
+    expect(context.ordered.filter(({ id }) => id === branch.turns[0].id)).toHaveLength(1);
+    expect(context.ordered.map(({ id }) => id)).toContain(child.turns[0].id);
+  });
+
+  it('uses only the preceding answered turns when editing a later question', () => {
+    const { canvas, branch } = fixture();
+    const first = branch.turns[0];
+    const later = {
+      ...first,
+      id: 'later-turn',
+      seq: first.seq + 1,
+      question: 'Change this?',
+      answer: 'Later answer',
+    };
+    const node = { ...branch, turns: [first, later] };
+    const edit = editTurnContext(node, later.id);
+    expect(edit?.turn.question).toBe(later.question);
+    expect(edit?.sources).toEqual([wholeSource(node, first.id)]);
+    const nodes = Object.fromEntries(
+      canvas.nodes.map((item) => [item.id, item.id === node.id ? node : item]),
+    );
+    const edited = createQuestion(canvas, edit?.sources ?? [], { x: 900, y: 300 });
+    const context = buildContext(nodes, edited, 'Updated question');
+    expect(context.ordered.map(({ id }) => id)).toContain(first.id);
+    expect(context.ordered.map(({ id }) => id)).not.toContain(later.id);
+    expect(editTurnContext(node, first.id)?.sources).toEqual(
+      branch.references.map(({ sourceId, selection }) => ({ sourceId, selection })),
+    );
+    expect(node.turns).toEqual([first, later]);
   });
 
   it('rejects dangling sources, unfinished sources, self references and document destinations', () => {

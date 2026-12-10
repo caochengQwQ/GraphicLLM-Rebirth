@@ -34,7 +34,7 @@ for (const side of ['left', 'right'] as const) {
           selection.addRange(range);
           document.dispatchEvent(new Event('selectionchange'));
         });
-        await page.getByRole('button', { name: '从选区引出引用', exact: true }).click();
+        await page.getByRole('button', { name: '引出提问', exact: true }).click();
       } else {
         await source.locator('.output-port').click();
       }

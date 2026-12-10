@@ -135,3 +135,65 @@ it('removes a pending redo that deletes a dialog once it starts its first turn',
   expect(store.canRedo()).toBe(false);
   expect(store.get().document.nodesById[draft.id].turns[0].question).toBe('Keep this dialog');
 });
+
+it('emits streamed deltas once per frame and flushes all text on completion', () => {
+  const request = vi.fn<(_: FrameRequestCallback) => number>().mockReturnValue(17);
+  const cancel = vi.fn();
+  vi.stubGlobal('requestAnimationFrame', request);
+  vi.stubGlobal('cancelAnimationFrame', cancel);
+  try {
+    const records = workspaceFixture();
+    const store = new WorkspaceStore(records);
+    const node = records.nodes[2];
+    const run = store.beginRun(node.canvasId, node.id, 'Next question', [])!;
+    const listener = vi.fn();
+    store.subscribe(listener);
+    store.appendDelta(node.id, run.runId, 'First');
+    store.appendDelta(node.id, run.runId, ' second');
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(listener).not.toHaveBeenCalled();
+    request.mock.calls[0][0](0);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(store.get().runtime.runsByNodeId[node.id].streamingAnswer).toBe('First second');
+    store.appendDelta(node.id, run.runId, ' third');
+    store.finishRun(node.id, run.runId);
+    expect(cancel).toHaveBeenCalledWith(17);
+    expect(store.get().document.nodesById[node.id].turns.at(-1)?.answer).toBe('First second third');
+    expect(store.get().document.nodesById[node.id].turns[0]).toEqual(node.turns[0]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('never starts a retry over an answered turn', () => {
+  const records = workspaceFixture();
+  const node = records.nodes[2];
+  const store = new WorkspaceStore(records);
+  expect(store.beginRun(node.canvasId, node.id, 'Edited question', [], node.turns[0])).toBeUndefined();
+  expect(store.get().document.nodesById[node.id].turns).toEqual(node.turns);
+});
+
+it('keeps gesture ink without reverting a later edit to a separate node', () => {
+  const records = workspaceFixture();
+  const store = new WorkspaceStore(records);
+  const canvasId = records.workspace.activeCanvasId;
+  const source = records.nodes[0];
+  const ink = {
+    id: 'shaft',
+    canvasId,
+    points: [{ x: 10, y: 100, pressure: 0.5 }],
+    color: '#1C1F22',
+    width: 3,
+  };
+  store.canvas(canvasId, (canvas) => ({ ...canvas, ink: [ink] }));
+  const editId = store.canvas(canvasId, (canvas) => ({ ...canvas, ink: [] }))!;
+  store.node(canvasId, source.id, { x: source.x + 40 });
+  store.correctGesture(canvasId, editId);
+  expect(store.getCanvas(canvasId)?.ink).toEqual([ink]);
+  expect(store.get().document.nodesById[source.id].x).toBe(source.x + 40);
+  expect(store.canCorrectGesture(canvasId, editId)).toBe(false);
+  store.executeHistoryCommand('undo');
+  expect(store.get().document.nodesById[source.id].x).toBe(source.x);
+  store.executeHistoryCommand('undo');
+  expect(store.getCanvas(canvasId)?.ink).toEqual([]);
+});

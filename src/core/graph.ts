@@ -170,6 +170,20 @@ export function createQuestion(canvas: Canvas, sources: InputSource[], at: Point
   return { ...node, canvasId: canvas.id };
 }
 
+export function editTurnContext(node: GraphNode, turnId: string) {
+  const index = node.turns.findIndex((turn) => turn.id === turnId && turn.status === 'answered');
+  if (index < 0) return;
+  const turn = node.turns[index];
+  const previous = node.turns.slice(0, index).reverse().find((item) => item.status === 'answered');
+  return {
+    turn,
+    sources: previous
+      ? [wholeSource(node, previous.id)]
+      : node.references.map(({ sourceId, selection }) => ({ sourceId, selection })),
+    frozenInputs: previous ? undefined : node.frozenInputs,
+  };
+}
+
 export type ArrowResult =
   | { kind: 'created' | 'added'; node: GraphNode }
   | { kind: 'placing'; sources: InputSource[]; viaIds: string[] }
@@ -186,6 +200,7 @@ export function resolveArrow(
   const target = canvas.nodes.find((node) => node.id === targetId);
   if (!target) return { kind: 'created', node: createQuestion(canvas, sources, at) };
   if (target.kind !== 'dialog') return { kind: 'invalid', message: '请将箭头指向空白画布或问题节点。' };
+  if (target.archivedAt || target.collapsed) return { kind: 'invalid', message: '找不到引用来源。' };
   if (sources.some((source) => source.sourceId === target.id))
     return { kind: 'invalid', message: '请将箭头指向其他节点或空白处。' };
   if (lastAnswered(target)) {

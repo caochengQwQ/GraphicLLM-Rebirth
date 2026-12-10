@@ -1,6 +1,17 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent,
+} from 'react';
 import {
   Archive,
+  Copy,
+  Pencil,
   ArrowUpRight,
   FileText,
   Grip,
@@ -13,58 +24,37 @@ import {
   Trash2,
 } from 'lucide-react';
 import type {
-  Canvas,
   DockSide,
-  Draft,
   GenerationRun,
   GraphNode,
   InputSource,
   NodeViewState,
   Rect,
+  NodeSizePreset,
   SourceSelection,
   Turn,
 } from '../core/types';
-import { MODEL_REQUIRED, defaultNodeView, lastAnswered, wholeSource } from '../core/types';
+import { MODEL_REQUIRED, NODE_SIZES, lastAnswered, wholeSource } from '../core/types';
+import { store, useNode, useNodeDraft, useNodeRun, useNodeView, useWorkspaceSelector } from '../core/store';
 import { canCollapse } from '../core/graph';
-import { dockSide } from '../core/docking';
-import { Markdown } from './Markdown';
 import { PdfView } from './PdfView';
 import { FloatingMenu } from './FloatingMenu';
-import { selectionRect } from '../services/selection';
 import { referenceColor, type ReferenceHighlight } from '../core/references';
-import { ReferenceHighlights } from './ReferenceHighlights';
+import { NodeMaterial } from './canvas/NodeMaterial';
 import { useReadingPosition } from '../services/readingPosition';
 import { AssetImage } from './AssetImage';
 import { imageFromFile } from '../services/capture';
 import { makeAsset, parseDataUrl } from '../services/assets';
 import { putAsset } from '../services/persistence';
 
-export interface NodeWindowProps {
-  node: GraphNode;
-  canvas: Canvas;
-  selected: boolean;
-  cut?: boolean;
-  focus: boolean;
-  selection?: SourceSelection;
-  highlights: ReferenceHighlight[];
-  joint?: boolean;
-  readOnly: boolean;
-  configured: boolean;
-  draft?: Draft;
-  run?: GenerationRun;
-  updateView: (patch: Partial<NodeViewState>) => void;
-  update: (patch: Partial<GraphNode>) => void;
-  onDraft: (text: string, images?: string[]) => void;
-  onAttach: (hash: string) => void;
-  onDock: (side?: DockSide) => void;
-  onFollow: (side: DockSide) => void;
-  onMove: (event: PointerEvent, node: GraphNode) => void;
+export interface NodeActions {
   onResize: (event: PointerEvent, node: GraphNode) => void;
   onArrow: (event: PointerEvent, sources: InputSource[]) => void;
-  onSelect: (event: PointerEvent, id: string) => void;
   onArchive: (ids: string[], branch?: boolean) => void;
+  onArchivedSource: (id: string) => void;
   onDelete: (ids: string[]) => void;
   onReference: (sources: InputSource[]) => void;
+  onEditTurn: (id: string, turnId: string) => void;
   onCollapse: (id: string) => void;
   onContext: (id: string) => void;
   onLocate: (source: InputSource) => void;
@@ -73,104 +63,97 @@ export interface NodeWindowProps {
   onError: (message: string) => void;
 }
 
-function Material({
+interface NodeWindowProps extends Rect {
+  nodeId: string;
+  canvasId: string;
+  selected: boolean;
+  cut: boolean;
+  focus: boolean;
+  selection?: SourceSelection;
+  highlights: ReferenceHighlight[];
+  joint: boolean;
+  dock?: DockSide;
+  followPaused: boolean;
+  opacity: number;
+  readOnly: boolean;
+  configured: boolean;
+  actions: NodeActions;
+}
+
+const noHighlights: ReferenceHighlight[] = [];
+
+const TurnView = memo(function TurnView({
+  turn,
   nodeId,
-  turnId,
-  text,
-  plainText,
-  children,
+  run,
+  configured,
+  readOnly,
   highlights,
   selection,
   opacity,
+  actions,
 }: {
-  nodeId?: string;
-  turnId?: string;
-  text: string;
-  plainText?: boolean;
-  children?: React.ReactNode;
+  turn: Turn;
+  nodeId: string;
+  run?: GenerationRun;
+  configured: boolean;
+  readOnly: boolean;
   highlights: ReferenceHighlight[];
   selection?: SourceSelection;
   opacity: number;
+  actions: NodeActions;
 }) {
-  const surface = useRef<HTMLDivElement>(null);
-  const [highlight, setHighlight] = useState<Rect>();
-  useLayoutEffect(() => {
-    const element = surface.current;
-    if (!element || !selection || selection.kind === 'whole') {
-      setHighlight(undefined);
-      return;
-    }
-    const refresh = () => {
-      const box = selectionRect(element, selection);
-      const parent = element.getBoundingClientRect();
-      const zoom = parent.width / element.offsetWidth;
-      setHighlight(
-        box
-          ? {
-              x: (box.x - parent.x) / zoom,
-              y: (box.y - parent.y) / zoom,
-              width: box.width / zoom,
-              height: box.height / zoom,
-            }
-          : undefined,
-      );
-    };
-    refresh();
-    const observer = new ResizeObserver(refresh);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [selection, text]);
+  const answer = run?.streamingAnswer ?? turn.answer;
+  const source: InputSource = { sourceId: nodeId, selection: { kind: 'whole', quote: '', turnId: turn.id } };
   return (
-    <div
-      ref={surface}
-      className="prose node-content"
-      data-source-surface={nodeId}
-      data-turn-id={turnId}
-      data-rotation="0"
-    >
-      <Markdown plainText={plainText}>{text}</Markdown>
-      {children}
-      {highlight && (
-        <span
-          aria-hidden="true"
-          className="text-selection-highlight"
-          style={{
-            left: highlight.x,
-            top: highlight.y,
-            width: highlight.width,
-            height: highlight.height,
-          }}
-        />
-      )}
-      <ReferenceHighlights surface={surface} references={highlights} opacity={opacity} revision={text} />
-    </div>
-  );
-}
-
-function TurnView({ turn, props }: { turn: Turn; props: NodeWindowProps }) {
-  const { node, run, configured, readOnly, canvas } = props;
-  const answer = run?.turnId === turn.id ? run.streamingAnswer : turn.answer;
-  return (
-    <section>
+    <section className="dialog-turn" data-ink-source={nodeId} data-turn-id={turn.id}>
       <div className="question-text">{turn.question}</div>
+      {turn.status === 'answered' && (
+        <div className="turn-actions" data-controls>
+          <button
+            disabled={readOnly}
+            onPointerDown={(event) => actions.onArrow(event, [source])}
+            onClick={(event) => {
+              if (event.detail === 0) actions.onReference([source]);
+            }}
+          >
+            <ArrowUpRight size={14} />
+            从此轮引出分支
+          </button>
+          <button disabled={readOnly} onClick={() => actions.onEditTurn(nodeId, turn.id)}>
+            <Pencil size={14} />
+            修改并另起分支
+          </button>
+          <button
+            onClick={() => {
+              void navigator.clipboard
+                .writeText(`${turn.question}\n\n${turn.answer}`)
+                .catch((error: Error) => actions.onError(error.message));
+            }}
+          >
+            <Copy size={14} />
+            复制
+          </button>
+        </div>
+      )}
       {turn.imageAssetIds?.map((hash) => (
         <AssetImage key={hash} hash={hash} className="node-attached-image" alt="节点附图" />
       ))}
-      <Material
-        nodeId={turn.status === 'answered' ? node.id : undefined}
+      <NodeMaterial
+        nodeId={turn.status === 'answered' ? nodeId : undefined}
         turnId={turn.id}
         text={answer}
-        highlights={props.highlights.filter((ref) => ref.selection.turnId === turn.id)}
-        selection={props.selection?.turnId === turn.id ? props.selection : undefined}
-        opacity={canvas.view.referenceOpacity}
+        highlights={highlights}
+        selection={selection}
+        opacity={opacity}
       />
       {turn.status === 'error' && (
         <div className="inline-error" role="alert">
-          {turn.error || '生成失败。'}
+          {turn.error}
           <button
-            disabled={readOnly || !configured || !!run}
+            disabled={readOnly || !configured}
             title={configured ? undefined : MODEL_REQUIRED}
-            onClick={() => props.onSend(node.id, turn.id)}
+            onClick={() => actions.onSend(nodeId, turn.id)}
           >
             重试
           </button>
@@ -178,41 +161,97 @@ function TurnView({ turn, props }: { turn: Turn; props: NodeWindowProps }) {
       )}
     </section>
   );
+});
+
+function ReferenceChip({
+  reference,
+  actions,
+  removable,
+  onRemove,
+}: {
+  reference: GraphNode['references'][number];
+  actions: NodeActions;
+  removable: boolean;
+  onRemove: () => void;
+}) {
+  const sourceTitle = useWorkspaceSelector(({ document }) => document.nodesById[reference.sourceId]?.title);
+  const archived = useWorkspaceSelector(
+    ({ document }) => !!document.nodesById[reference.sourceId]?.archivedAt,
+  );
+  const { selection } = reference;
+  return (
+    <div
+      className="reference-chip"
+      style={{ '--reference-color': referenceColor(reference.id) } as CSSProperties}
+    >
+      <button
+        title={selection.quote || '引用整个来源'}
+        onClick={() =>
+          archived ? actions.onArchivedSource(reference.sourceId) : actions.onLocate(reference)
+        }
+      >
+        <span className="ref-dot" />
+        <span>
+          {sourceTitle}
+          {selection.pageIndex !== undefined ? ` · p.${selection.pageIndex + 1}` : ''}
+          <small>{selection.kind === 'whole' ? '整个来源' : selection.quote || '选中区域（图像）'}</small>
+        </span>
+      </button>
+      {removable && (
+        <button aria-label="移除引用" className="remove-ref" onClick={onRemove}>
+          ×
+        </button>
+      )}
+    </div>
+  );
 }
 
-export function NodeWindow(props: NodeWindowProps) {
-  const { node, selected, focus, update, canvas, selection, readOnly, configured, draft, run } = props;
+export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
+  const { nodeId, canvasId, selected, focus, selection, readOnly, configured, dock, opacity, actions } =
+    props;
+  const node = useNode(nodeId);
+  const view = useNodeView(canvasId, nodeId);
+  const draft = useNodeDraft(nodeId);
+  const run = useNodeRun(nodeId);
   const [menu, setMenu] = useState(false);
   const menuAnchor = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const view = canvas.view.nodes[node.id] ?? defaultNodeView;
-  const dock = dockSide(canvas.view, node.id);
+  const updateView = useCallback(
+    (patch: Partial<NodeViewState>) => store.nodeView(canvasId, nodeId, patch),
+    [canvasId, nodeId],
+  );
+  const highlightsByTurn = useMemo(() => {
+    const groups = new Map<string | undefined, ReferenceHighlight[]>();
+    for (const ref of props.highlights) {
+      const id = ref.selection.turnId;
+      const group = groups.get(id) ?? [];
+      group.push(ref);
+      groups.set(id, group);
+    }
+    return groups;
+  }, [props.highlights]);
+  useReadingPosition(scrollRef, view, !!node && !node.assetId);
+  useEffect(() => {
+    if (focus) input.current?.focus({ preventScroll: true });
+  }, [focus]);
+  if (!node) return null;
   const dialog = node.kind === 'dialog';
   const error = node.turns.some((turn) => turn.status === 'error');
   const status = run ? 'streaming' : error ? 'error' : node.turns.length ? 'answered' : 'draft';
   const canReference = !dialog || !!lastAnswered(node);
   const placeholder = node.turns.length ? '继续追问…' : '输入问题…';
-  useReadingPosition(scrollRef, view, !node.assetId);
-  useEffect(() => {
-    if (focus) input.current?.focus({ preventScroll: true });
-  }, [focus]);
+  const update = (patch: Partial<GraphNode>) => store.node(canvasId, nodeId, patch);
+  const canvas = menu ? store.getCanvas(canvasId) : undefined;
   return (
     <article
       className={`node-window ${dialog ? 'question-node' : 'source-node'} ${selected ? 'node-selected' : ''} ${props.cut ? 'node-cut' : ''} ${dock ? `docked-node docked-${dock}` : ''}`}
       data-node-id={node.id}
       data-kind={node.kind}
       data-status={status}
-      style={{ left: node.x, top: node.y, width: node.width, height: node.height }}
+      style={{ left: props.x, top: props.y, width: props.width, height: props.height }}
     >
-      <header
-        className="node-header"
-        onPointerDown={(event) => {
-          if ((event.target as Element).closest('button,input')) return;
-          props.onSelect(event, node.id);
-          if (!dock && !readOnly) props.onMove(event, node);
-        }}
-      >
+      <header className="node-header">
         <span className={`node-icon ${dialog ? 'question' : 'document'}`}>
           {dialog ? <MessageSquare size={17} /> : <FileText size={17} />}
         </span>
@@ -223,11 +262,32 @@ export function NodeWindow(props: NodeWindowProps) {
           <button
             className="secondary-button"
             disabled={readOnly}
-            aria-pressed={canvas.view.dockFollowPaused[dock]}
-            onClick={() => props.onFollow(dock)}
+            aria-pressed={props.followPaused}
+            onClick={() =>
+              store.view(canvasId, (view) => ({
+                ...view,
+                dockFollowPaused: { ...view.dockFollowPaused, [dock]: !view.dockFollowPaused[dock] },
+              }))
+            }
           >
-            {canvas.view.dockFollowPaused[dock] ? '已暂停' : '跟随中'}
+            {props.followPaused ? '已暂停' : '跟随中'}
           </button>
+        )}
+        {!dock && (
+          <div className="node-size-presets" data-controls>
+            {(Object.keys(NODE_SIZES) as NodeSizePreset[]).map((size) => (
+              <button
+                key={size}
+                disabled={readOnly}
+                aria-pressed={
+                  node.width === NODE_SIZES[size].width && node.height === NODE_SIZES[size].height
+                }
+                onClick={() => update(NODE_SIZES[size])}
+              >
+                {size}
+              </button>
+            ))}
+          </div>
         )}
         {props.joint && (
           <span className="joint-node-badge" title="左右联合引用 · 随画布滚动">
@@ -267,7 +327,7 @@ export function NodeWindow(props: NodeWindowProps) {
                       key={label}
                       className={dock === side ? 'active' : ''}
                       onClick={() => {
-                        props.onDock(side);
+                        store.dock(canvasId, nodeId, side);
                         setMenu(false);
                       }}
                     >
@@ -278,7 +338,7 @@ export function NodeWindow(props: NodeWindowProps) {
             )}
             <button
               onClick={() => {
-                props.onContext(node.id);
+                actions.onContext(node.id);
                 setMenu(false);
               }}
             >
@@ -288,9 +348,9 @@ export function NodeWindow(props: NodeWindowProps) {
             {!readOnly && (
               <>
                 <button
-                  disabled={!canCollapse(canvas, node.id)}
+                  disabled={!canvas || !canCollapse(canvas, node.id)}
                   onClick={() => {
-                    props.onCollapse(node.id);
+                    actions.onCollapse(node.id);
                     setMenu(false);
                   }}
                 >
@@ -299,7 +359,7 @@ export function NodeWindow(props: NodeWindowProps) {
                 </button>
                 <button
                   onClick={() => {
-                    props.onArchive([node.id]);
+                    actions.onArchive([node.id]);
                     setMenu(false);
                   }}
                 >
@@ -308,7 +368,7 @@ export function NodeWindow(props: NodeWindowProps) {
                 </button>
                 <button
                   onClick={() => {
-                    props.onArchive([node.id], true);
+                    actions.onArchive([node.id], true);
                     setMenu(false);
                   }}
                 >
@@ -318,7 +378,7 @@ export function NodeWindow(props: NodeWindowProps) {
                 <button
                   className="danger-action"
                   onClick={() => {
-                    props.onDelete([node.id]);
+                    actions.onDelete([node.id]);
                     setMenu(false);
                   }}
                 >
@@ -332,40 +392,15 @@ export function NodeWindow(props: NodeWindowProps) {
       </header>
       {dialog && (node.references.length || node.frozenInputs?.length) ? (
         <div className="reference-list" data-controls>
-          {node.references.map((ref) => {
-            const source = canvas.nodes.find((item) => item.id === ref.sourceId);
-            return (
-              <div
-                key={ref.id}
-                className="reference-chip"
-                style={{ '--reference-color': referenceColor(ref.id) } as CSSProperties}
-              >
-                <button title={ref.selection.quote || '引用整个来源'} onClick={() => props.onLocate(ref)}>
-                  <span className="ref-dot" />
-                  <span>
-                    {source?.title}
-                    {ref.selection.pageIndex !== undefined ? ` · p.${ref.selection.pageIndex + 1}` : ''}
-                    <small>
-                      {ref.selection.kind === 'whole'
-                        ? '整个来源'
-                        : ref.selection.quote || '选中区域（图像）'}
-                    </small>
-                  </span>
-                </button>
-                {!readOnly && !node.turns.length && node.references.length > 1 && (
-                  <button
-                    aria-label="移除引用"
-                    className="remove-ref"
-                    onClick={() =>
-                      update({ references: node.references.filter((item) => item.id !== ref.id) })
-                    }
-                  >
-                    ×
-                  </button>
-                )}
-              </div>
-            );
-          })}
+          {node.references.map((ref) => (
+            <ReferenceChip
+              key={ref.id}
+              reference={ref}
+              actions={actions}
+              removable={!readOnly && !node.turns.length && node.references.length > 1}
+              onRemove={() => update({ references: node.references.filter((item) => item.id !== ref.id) })}
+            />
+          ))}
           {node.frozenInputs
             ?.filter((block) => block.selection)
             .map((block) => (
@@ -379,29 +414,43 @@ export function NodeWindow(props: NodeWindowProps) {
         <PdfView
           node={node}
           view={view}
-          update={props.updateView}
+          update={updateView}
           selection={selection}
           references={props.highlights}
-          opacity={canvas.view.referenceOpacity}
+          opacity={opacity}
           readOnly={readOnly}
         />
       ) : (
         <div ref={scrollRef} className="node-scroll">
           {dialog ? (
-            node.turns.map((turn) => <TurnView key={turn.id} turn={turn} props={props} />)
+            node.turns.map((turn) => (
+              <TurnView
+                key={turn.id}
+                turn={turn}
+                nodeId={nodeId}
+                run={run?.turnId === turn.id ? run : undefined}
+                configured={configured}
+                readOnly={readOnly}
+                selection={selection?.turnId === turn.id ? selection : undefined}
+                highlights={highlightsByTurn.get(turn.id) ?? noHighlights}
+                opacity={opacity}
+                actions={actions}
+              />
+            ))
           ) : (
-            <Material
+            <NodeMaterial
               nodeId={node.id}
+              inkSource={node.id}
               text={node.content}
               plainText={node.documentFormat === 'text'}
               highlights={props.highlights}
               selection={selection}
-              opacity={canvas.view.referenceOpacity}
+              opacity={opacity}
             >
               {node.imageAssetId && (
                 <AssetImage hash={node.imageAssetId} className="node-attached-image" alt="节点附图" />
               )}
-            </Material>
+            </NodeMaterial>
           )}
           {draft?.imageAssetIds.map((hash) => (
             <AssetImage key={hash} hash={hash} className="node-attached-image" alt="节点附图" />
@@ -416,7 +465,7 @@ export function NodeWindow(props: NodeWindowProps) {
             placeholder={placeholder}
             readOnly={readOnly}
             value={draft?.text ?? ''}
-            onChange={(event) => props.onDraft(event.target.value)}
+            onChange={(event) => store.draft(nodeId, event.target.value)}
             onPaste={(event) => {
               if (readOnly) return;
               const image = [...event.clipboardData.files].find((file) => file.type.startsWith('image/'));
@@ -426,9 +475,13 @@ export function NodeWindow(props: NodeWindowProps) {
                 .then((url) => makeAsset(parseDataUrl(url), image.name))
                 .then(async (asset) => {
                   await putAsset(asset);
-                  props.onAttach(asset.hash);
+                  const current = store.get().draftsByNodeId[nodeId];
+                  store.draft(nodeId, current?.text ?? '', [
+                    ...new Set([...(current?.imageAssetIds ?? []), asset.hash]),
+                  ]);
+                  actions.onError('已添加图片');
                 })
-                .catch((failure: Error) => props.onError(failure.message));
+                .catch((failure: Error) => actions.onError(failure.message));
             }}
             onKeyDown={(event) => {
               if (
@@ -439,7 +492,7 @@ export function NodeWindow(props: NodeWindowProps) {
                 !readOnly
               ) {
                 event.preventDefault();
-                props.onSend(node.id);
+                actions.onSend(node.id);
               }
             }}
           />
@@ -447,7 +500,7 @@ export function NodeWindow(props: NodeWindowProps) {
       )}
       {dialog && (
         <footer className="node-footer" data-controls>
-          <button className="context-button" onClick={() => props.onContext(node.id)}>
+          <button className="context-button" onClick={() => actions.onContext(node.id)}>
             <Network size={13} />
             {node.references.length +
               (node.frozenInputs?.filter((block) => block.selection).length ?? 0)}{' '}
@@ -467,14 +520,14 @@ export function NodeWindow(props: NodeWindowProps) {
               className="send-button"
               disabled={readOnly || !configured || !draft?.text.trim()}
               title={!configured ? MODEL_REQUIRED : undefined}
-              onClick={() => props.onSend(node.id)}
+              onClick={() => actions.onSend(node.id)}
             >
               <Send size={14} />
               发送
             </button>
           )}
           {run && (
-            <button className="stop-button" onClick={() => props.onCancel(node.id)}>
+            <button className="stop-button" onClick={() => actions.onCancel(node.id)}>
               <Square size={12} />
               停止
             </button>
@@ -486,9 +539,9 @@ export function NodeWindow(props: NodeWindowProps) {
           className="output-port"
           title="拖动箭头 · 引用整个来源"
           aria-label={`引出引用：${node.title}`}
-          onPointerDown={(event) => props.onArrow(event, [wholeSource(node)])}
+          onPointerDown={(event) => actions.onArrow(event, [wholeSource(node)])}
           onClick={(event) => {
-            if (event.detail === 0) props.onReference([wholeSource(node)]);
+            if (event.detail === 0) actions.onReference([wholeSource(node)]);
           }}
         >
           <ArrowUpRight size={14} />
@@ -498,11 +551,11 @@ export function NodeWindow(props: NodeWindowProps) {
         <button
           className={dock ? `dock-resize-handle dock-resize-${dock}` : 'resize-handle'}
           aria-label={`调整大小：${node.title}`}
-          onPointerDown={(event) => props.onResize(event, node)}
+          onPointerDown={(event) => actions.onResize(event, node)}
         >
           <Grip size={13} />
         </button>
       )}
     </article>
   );
-}
+});

@@ -31,7 +31,7 @@ import {
   imageFromFile,
   type CaptureItem,
 } from './services/capture';
-import { executeHistoryCommand, store, useWorkspace } from './core/store';
+import { executeHistoryCommand, store, useWorkspaceSelector } from './core/store';
 import { canCollapse, createQuestion, deleteNodes, exclusiveBranch } from './core/graph';
 import {
   makeNode,
@@ -81,11 +81,13 @@ export function App({
   flushNow: () => Promise<void>;
   onWorkspace: (session: WorkspaceSession) => void;
 }) {
-  const { document: graph, interaction, runtime } = useWorkspace();
+  const graph = useWorkspaceSelector((state) => state.document);
+  useWorkspaceSelector((state) => state.viewStateByCanvasId[state.document.workspace.activeCanvasId]);
+  const readOnly = useWorkspaceSelector((state) => state.interaction.readOnly);
+  const generating = useWorkspaceSelector((state) => Object.keys(state.runtime.runsByNodeId).length > 0);
   const { workspace, canvasesById, nodesById } = graph;
   const canvas = store.getCanvas(workspace.activeCanvasId);
   if (!canvas) throw new Error('找不到问题节点。');
-  const { readOnly } = interaction;
   const canvases = Object.values(canvasesById);
   const [page, setPage] = useState<'canvas' | 'archive'>('canvas');
   const [dialog, setDialog] = useState<'add' | 'settings' | 'help' | 'files' | null>(null);
@@ -99,6 +101,7 @@ export function App({
   const [pendingDelete, setPendingDelete] = useState<() => void>();
   const [archiveSearch, setArchiveSearch] = useState('');
   const [archiveCanvas, setArchiveCanvas] = useState('all');
+  const [archiveTarget, setArchiveTarget] = useState<string>();
   const [locate, setLocate] = useState<InputSource & { nonce: number }>();
   const [renaming, setRenaming] = useState<string>();
   const [name, setName] = useState('');
@@ -112,7 +115,6 @@ export function App({
   const nativeFileHandler = useRef<(file: File) => Promise<void>>(async () => {});
   const nativeFileQueue = useRef(Promise.resolve());
   const showToast = (message: string) => setToast(message);
-  const generating = Object.keys(runtime.runsByNodeId).length > 0;
   const address = secretAddress(workspace.provider.baseUrl);
   const apiKey = credential?.address === address ? credential.key : '';
   const configured = modelConfigured(workspace.provider, apiKey);
@@ -121,6 +123,23 @@ export function App({
       ? [{ node, canvas: canvasesById[node.canvasId], date: node.archivedAt }]
       : [],
   );
+  const openArchive = (id?: string) => {
+    store.interact({ arrowState: { kind: 'idle' } });
+    window.getSelection()?.removeAllRanges();
+    setArchiveTarget(id);
+    if (id) {
+      setArchiveSearch('');
+      setArchiveCanvas(nodesById[id].canvasId);
+    }
+    setContextId(undefined);
+    setPage('archive');
+  };
+  useEffect(() => {
+    if (page !== 'archive' || !archiveTarget) return;
+    const row = document.querySelector<HTMLElement>(`[data-archive-id="${CSS.escape(archiveTarget)}"]`);
+    row?.scrollIntoView({ block: 'center' });
+    row?.focus({ preventScroll: true });
+  }, [page, archiveTarget]);
   useEffect(() => {
     if (!toast) return;
     const timer = setTimeout(() => setToast(''), 5200);
@@ -464,6 +483,7 @@ export function App({
     }
   };
   handlers.current = (command, native = false) => {
+    const { interaction } = store.get();
     const scope = resolveFocusScope(
       document.activeElement,
       !!window.getSelection()?.toString(),
@@ -606,16 +626,18 @@ export function App({
   return (
     <div
       className="app-shell"
-      onFocusCapture={(event) =>
+      onFocusCapture={(event) => {
+        const { interaction } = store.get();
         store.interact({
           focusScope: resolveFocusScope(
             event.target,
             !!interaction.activeSelection,
             !!(interaction.selectedInkIds.length || interaction.selectedNodeIds.length),
           ),
-        })
-      }
+        });
+      }}
       onBlurCapture={(event) => {
+        const { interaction } = store.get();
         if (resolveFocusScope(event.target) === 'input')
           store.interact({
             focusScope: resolveFocusScope(
@@ -731,10 +753,7 @@ export function App({
             </button>
             <button
               className={page === 'archive' ? 'active' : ''}
-              onClick={() => {
-                setPage('archive');
-                setContextId(undefined);
-              }}
+              onClick={() => openArchive()}
             >
               <Archive size={20} />
               <span>归档</span>
@@ -786,11 +805,11 @@ export function App({
           {page === 'canvas' ? (
             <>
               <CanvasView
-                key={canvas.id}
                 canvas={canvas}
                 focusId={focusId}
                 onFocus={setFocusId}
                 onArchive={archive}
+                onArchivedSource={openArchive}
                 onDelete={(ids, inkIds) => removeNodes(ids, canvas.id, inkIds)}
                 onCollapse={collapse}
                 onContext={setContextId}
@@ -871,7 +890,7 @@ export function App({
                   )
                   .sort((a, b) => b.date.localeCompare(a.date))
                   .map(({ node, canvas: sourceCanvas, date }) => (
-                    <div className="archive-row" key={node.id}>
+                    <div className="archive-row" key={node.id} data-archive-id={node.id} tabIndex={-1}>
                       <span className={`archive-row-icon ${node.kind}`}>
                         {node.kind === 'document' ? <FileText size={21} /> : <MessageSquare size={21} />}
                       </span>

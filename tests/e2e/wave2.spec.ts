@@ -92,7 +92,7 @@ test('a selected passage in a 300-page PDF sends only focused evidence and can r
     .filter({ hasText: 'A selected passage on page 150.' });
   await expect(passage).toBeVisible();
   await passage.selectText();
-  await page.getByRole('button', { name: '从选区引出引用' }).click();
+  await page.getByRole('button', { name: '引出提问' }).click();
   const dialog = page.locator('[data-kind=dialog]');
   await send(dialog, 'Compare the selected passage with page 250.');
   await expect(dialog).toContainText('The selection and page 250 agree.');

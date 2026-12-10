@@ -1,4 +1,4 @@
-import { dockSide } from './docking';
+import { displayRect, dockSide, scrollBindings } from './docking';
 import { vacantQuestionPosition } from './graph';
 import { NODE_SIZES, type Canvas, type InputSource, type Point, type Rect, type Viewport } from './types';
 
@@ -24,25 +24,39 @@ export function referenceQuestionPlacement(
       }
     : { x: visible.x + visible.width / 2, y: visible.y + visible.height / 2 };
   const side = sources.length === 1 ? dockSide(canvas.view, sources[0].sourceId) : undefined;
+  const ids = new Set(sources.map(({ sourceId }) => sourceId));
+  const bindings = scrollBindings(canvas);
+  const floating = canvas.nodes
+    .filter((node) => !node.archivedAt && !node.collapsed && !dockSide(canvas.view, node.id))
+    .map((node) => ({ id: node.id, ...displayRect(node, canvas.view, bindings) }));
+  const inputs = floating.filter((node) => ids.has(node.id));
   const preferred = {
     x:
       side === 'right'
         ? visible.x + visible.width - width
         : side === 'left'
           ? visible.x
-          : sources.length > 1
-            ? anchor.x - width / 2
-            : anchor.x + 24 / zoom,
+          : inputs.reduce((right, node) => Math.max(right, node.x + node.width + 24 / zoom), anchor.x),
     y: anchor.y - 92,
   };
-  const vacancy = vacantQuestionPosition(canvas, sources, visible, preferred);
+  const left = side ? visible.x : Math.max(visible.x, preferred.x);
+  const vacancy = vacantQuestionPosition(
+    canvas,
+    sources,
+    { ...visible, x: left, width: visible.x + visible.width - left },
+    preferred,
+  );
   if (vacancy) return { at: vacancy, viewport };
   const expanded = {
-    x: visible.x - visible.width,
+    x: side ? visible.x - visible.width : preferred.x,
     y: visible.y - visible.height,
     width: visible.width * 3,
     height: visible.height * 3,
   };
+  expanded.width = floating.reduce(
+    (current, node) => Math.max(current, node.x + node.width + 24 / zoom + width - expanded.x),
+    Math.max(expanded.width, width),
+  );
   const at =
     vacantQuestionPosition(canvas, sources, expanded, preferred) ?? vacantQuestionPosition(canvas, sources);
   return {

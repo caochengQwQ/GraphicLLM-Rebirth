@@ -25,6 +25,32 @@ export const contains = (rect: Rect, point: Point) =>
   point.x >= rect.x && point.x <= rect.x + rect.width && point.y >= rect.y && point.y <= rect.y + rect.height;
 export const intersects = (a: Rect, b: Rect) =>
   a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+
+export function edgeAnchor(node: Rect, body: Rect, highlight: Rect, right: boolean) {
+  const bottom = body.y + body.height;
+  return {
+    x: right ? node.x + node.width + 2 : node.x - 2,
+    y: Math.max(body.y, Math.min(bottom, highlight.y + highlight.height / 2)),
+    clipped: highlight.y + highlight.height <= body.y || highlight.y >= bottom,
+  };
+}
+
+export function selectionToolbarPosition(
+  first: Rect,
+  last: Rect,
+  toolbar: Rect,
+  stage: Rect,
+): Point | undefined {
+  const gap = 8;
+  const above = first.y - gap - toolbar.height;
+  const below = last.y + last.height + gap;
+  const y = above >= stage.y ? above : below;
+  if (y + toolbar.height > stage.y + stage.height) return;
+  return {
+    x: Math.max(stage.x, Math.min(first.x, stage.x + stage.width - toolbar.width)),
+    y,
+  };
+}
 export function inPolygon(point: Point, polygon: Point[]): boolean {
   let inside = false;
   for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
@@ -110,5 +136,55 @@ export function recognizeGesture(points: Point[]): RecognizedGesture {
   ) {
     return { kind: 'arrow', from: start, to: tip };
   }
+  return { kind: 'ink' };
+}
+
+export const ARROW_HEAD_DELAY_MS = 600;
+export const ENCLOSURE_PAUSE_MS = 220;
+
+const strokeLength = (points: Point[]) =>
+  points.slice(1).reduce((sum, point, index) => sum + distance(point, points[index]), 0);
+
+export function isArrowShaft(points: Point[]) {
+  const start = points[0];
+  const end = points.at(-1);
+  if (!start || !end) return false;
+  const length = distance(start, end);
+  return length >= 65 && strokeLength(points) < length * 1.25;
+}
+
+export function recognizeTwoStrokeArrow(shaft: Point[], head: Point[], elapsed: number): RecognizedGesture {
+  const from = shaft[0];
+  const to = shaft.at(-1);
+  const left = head[0];
+  const right = head.at(-1);
+  if (
+    elapsed > ARROW_HEAD_DELAY_MS ||
+    !from ||
+    !to ||
+    !left ||
+    !right ||
+    head.length < 3 ||
+    !isArrowShaft(shaft)
+  )
+    return { kind: 'ink' };
+  const length = distance(from, to);
+  const ux = (to.x - from.x) / length;
+  const uy = (to.y - from.y) / length;
+  const back = (p: Point) => (to.x - p.x) * ux + (to.y - p.y) * uy;
+  const side = (p: Point) => (p.x - to.x) * -uy + (p.y - to.y) * ux;
+  const tip = head.reduce((best, point) => (distance(point, to) < distance(best, to) ? point : best), left);
+  const wing = (p: Point) =>
+    back(p) > 7 && back(p) < Math.min(65, length * 0.5) && Math.abs(side(p)) > 5 && distance(to, p) < 75;
+  if (
+    tip !== left &&
+    tip !== right &&
+    distance(tip, to) < 14 &&
+    wing(left) &&
+    wing(right) &&
+    side(left) * side(right) < 0 &&
+    strokeLength(head) < 1.4 * (distance(left, tip) + distance(tip, right))
+  )
+    return { kind: 'arrow', from, to };
   return { kind: 'ink' };
 }

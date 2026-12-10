@@ -27,7 +27,7 @@ test('clicking selected text creates a focused question and sends full node cont
   const original = (await savedWorkspace(page)).canvases[0].nodes[0];
   const focus = (await source.locator('.node-content p').first().textContent())!;
   await source.locator('.node-content p').first().selectText();
-  await page.getByRole('button', { name: '从选区引出引用' }).click();
+  await page.getByRole('button', { name: '引出提问' }).click();
   const draft = page.locator('[data-kind=dialog][data-status=draft]');
   await expect(draft.locator('textarea')).toBeFocused();
   await expect(draft.locator('.reference-chip')).toContainText(focus);

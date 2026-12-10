@@ -45,7 +45,10 @@ test('side scrolling moves only region branches and their roots while joint and 
   for (const id of ['right-branch', 'joint', 'joint-child', 'whole'])
     expect(await top(page, id)).toBeCloseTo(before[id], 0);
   const shiftedRoot = await root(page, 'left-text');
-  expect(shiftedRoot.y).toBeCloseTo(from.y - delta, 0);
+  const body = (await node(page, 'left').locator('.node-scroll').boundingBox())!;
+  const stage = (await page.getByTestId('canvas').boundingBox())!;
+  expect(shiftedRoot.y).toBeCloseTo(body.y - stage.y, 0);
+  expect(shiftedRoot.y).toBeLessThan(from.y);
   expect(await scrollTop(page, 'right')).toBe(0);
   await expect(node(page, 'joint').locator('.joint-node-badge')).toBeVisible();
   const afterLeft = await top(page, 'left-branch');
@@ -98,7 +101,7 @@ test('center scrolling independently clamps both sides at their document edges',
   expect(await top(page, 'joint')).toBeCloseTo(jointNow + 220, 0);
 });
 
-test('floating references follow visible text and fall back to a node boundary when clipped', async ({
+test('floating references follow visible text and clamp to the body when clipped', async ({
   page,
 }) => {
   const workspace = readingWorkspace();
@@ -123,13 +126,10 @@ test('floating references follow visible text and fall back to a node boundary w
       element.scrollTop = 200;
     });
   await expect.poll(async () => (await readingState(page)).canvases[0].view.nodes.left?.scrollTop).toBe(200);
-  const anchor = await root(page, 'left-text');
-  expect(
-    anchor.x === source.x ||
-      anchor.x === source.x + source.width ||
-      anchor.y === source.y ||
-      anchor.y === source.y + source.height,
-  ).toBe(true);
+  const body = (await node(page, 'left').locator('.node-scroll').boundingBox())!;
+  const stage = (await page.getByTestId('canvas').boundingBox())!;
+  await expect.poll(async () => (await root(page, 'left-text')).y).toBeCloseTo(body.y - stage.y, 0);
+  expect((await root(page, 'left-text')).x).toBeCloseTo(source.x + source.width + 2, 0);
   expect(await top(page, 'left-branch')).toBeCloseTo(
     130 + (await page.getByTestId('canvas').boundingBox())!.y,
     0,

@@ -1,6 +1,5 @@
 import { test, expect } from '@playwright/test';
 import { multipagePdf } from '../fixtures/pdf';
-import { configureSelection } from '../helpers/selection';
 import { readingState } from '../helpers/reading';
 
 test('continuous PDF pages render near the viewport and offscreen citations can be relocated', async ({
@@ -14,6 +13,8 @@ test('continuous PDF pages render near the viewport and offscreen citations can 
     .setInputFiles({ name: 'continuous.pdf', mimeType: 'application/pdf', buffer: multipagePdf() });
   const pdf = page.locator('[data-kind=document]');
   await expect(pdf.locator('.pdf-page-frame')).toHaveCount(12);
+  await expect(pdf).toHaveCSS('width', '680px');
+  await expect(pdf).toHaveCSS('height', '760px');
   await expect(pdf.locator('.pdf-text-layer').first()).toContainText('Continuous page 1', { timeout: 25000 });
   await expect(pdf.locator('canvas').last()).toHaveAttribute('width', '0');
   await pdf.locator('.pdf-scroll').evaluate((element) => {
@@ -22,13 +23,12 @@ test('continuous PDF pages render near the viewport and offscreen citations can 
   await expect(pdf.locator('.pdf-text-layer').last()).toContainText('Continuous page 12');
   await expect(pdf.locator('canvas').first()).toHaveAttribute('width', '0');
   await expect(pdf.locator('.pdf-page-indicator')).toHaveText('12 / 12');
-  await configureSelection(page, '矩形', { nodes: false, ink: false });
   const surface = (await pdf.locator('.pdf-page').last().boundingBox())!;
   await page.mouse.move(surface.x + 20, surface.y + 30);
   await page.mouse.down();
   await page.mouse.move(surface.x + 210, surface.y + 145, { steps: 12 });
   await page.mouse.up();
-  await page.getByRole('button', { name: '从选区引出引用' }).click();
+  await page.getByRole('button', { name: '引出提问' }).click();
   const draft = page.locator('[data-kind=dialog]');
   await expect(draft).toHaveCount(1);
   await expect

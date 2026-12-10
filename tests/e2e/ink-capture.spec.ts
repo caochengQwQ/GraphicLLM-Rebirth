@@ -1,7 +1,6 @@
 import { workspaceFixture } from '../fixtures/workspace';
 import { loadReadingWorkspace } from '../helpers/reading';
 import { expect, test, type Page } from '@playwright/test';
-import { configureSelection } from '../helpers/selection';
 
 async function stroke(page: Page, y: number) {
   await page.getByRole('button', { name: '手写', exact: true }).click();
@@ -50,7 +49,7 @@ test('eraser sweeps strokes, undo restores them, and a marquee can move, copy an
   await expect(page.locator('.ink-layer')).toHaveAttribute('data-ink-count', '1');
   await page.getByRole('button', { name: '撤销', exact: true }).click();
   await expect(page.locator('.ink-layer')).toHaveAttribute('data-ink-count', '2');
-  await configureSelection(page, '矩形', { nodes: false, ink: true });
+  await page.getByRole('button', { name: '选择', exact: true }).click();
   await page.mouse.move(470, 570);
   await page.mouse.down();
   await page.mouse.move(850, 660, { steps: 5 });

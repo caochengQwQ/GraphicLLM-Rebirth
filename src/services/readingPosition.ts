@@ -24,6 +24,15 @@ export function useReadingPosition(
     element.dataset.readingReady = 'true';
     restored.current = true;
   }, [ref, view, ready, initialTop]);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() =>
+      element.dispatchEvent(new Event('graphicllm:geometry', { bubbles: true })),
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ref, ready]);
 }
 
 export function pageAtOffset(tops: readonly number[], offset: number) {
