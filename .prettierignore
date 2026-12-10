@@ -1,0 +1,9 @@
+node_modules
+dist
+release
+test-results
+playwright-report
+package-lock.json
+docs/requirements.md
+docs/requirements.zh-CN.md
+docs/pdf-renderer-evaluation.md

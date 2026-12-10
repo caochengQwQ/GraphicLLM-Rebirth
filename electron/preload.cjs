@@ -1,0 +1,36 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('graphicllmDesktop', {
+  openCapture: () => ipcRenderer.invoke('capture:open'),
+  openMain: () => ipcRenderer.invoke('capture:main'),
+  captureScreen: () => ipcRenderer.invoke('capture:screen'),
+  submitCapture: (item) => ipcRenderer.invoke('capture:submit', item),
+  pendingCaptures: () => ipcRenderer.invoke('capture:pending'),
+  ackCapture: (id) => ipcRenderer.invoke('capture:ack', id),
+  overlayImage: () => ipcRenderer.invoke('capture:overlay-image'),
+  finishCapture: (image) => ipcRenderer.invoke('capture:finish', image),
+  cancelCapture: () => ipcRenderer.invoke('capture:cancel'),
+  onCapturesReady: (callback) => {
+    const listener = () => callback();
+    ipcRenderer.on('capture:ready', listener);
+    return () => ipcRenderer.removeListener('capture:ready', listener);
+  },
+  onCaptureImage: (callback) => {
+    const listener = (_event, image) => callback(image);
+    ipcRenderer.on('capture:image', listener);
+    return () => ipcRenderer.removeListener('capture:image', listener);
+  },
+  request: (payload) => ipcRenderer.send('ai:start', payload),
+  cancel: (id) => ipcRenderer.send('ai:cancel', id),
+  edit: (command) => ipcRenderer.send('workspace:edit', command),
+  onShortcut: (callback) => {
+    const listener = (_event, command) => callback(command);
+    ipcRenderer.on('workspace:shortcut', listener);
+    return () => ipcRenderer.removeListener('workspace:shortcut', listener);
+  },
+  subscribe: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('ai:chunk', listener);
+    return () => ipcRenderer.removeListener('ai:chunk', listener);
+  },
+});

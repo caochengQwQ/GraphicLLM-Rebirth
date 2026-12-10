@@ -1,0 +1,113 @@
+{
+  "name": "graphicllm-rebirth",
+  "private": true,
+  "license": "UNLICENSED",
+  "version": "0.4.5",
+  "description": "A local-first spatial workspace for contextual reading and independent AI branches.",
+  "type": "module",
+  "main": "electron/main.cjs",
+  "engines": {
+    "node": ">=22.16.0"
+  },
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc -b && vite build && node scripts/copy-notices.mjs",
+    "preview": "vite preview --host 127.0.0.1",
+    "desktop": "npm run build && electron .",
+    "desktop:dev": "concurrently -k \"npm run dev\" \"wait-on http://127.0.0.1:5173 && cross-env GRAPHICLLM_DEV=1 electron .\"",
+    "desktop:pack": "npm run build && electron-builder --dir",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "test:desktop": "npm run build && node scripts/smoke-desktop.mjs",
+    "format": "prettier --write src tests scripts electron '*.ts' '*.json' '*.md' docs/implementation.md",
+    "format:check": "prettier --check src tests scripts electron '*.ts' '*.json' '*.md' docs/implementation.md",
+    "check": "npm run build && npm test && npm run test:e2e",
+    "ipad:sync": "node scripts/ipad.mjs sync",
+    "ipad:sim": "node scripts/ipad.mjs sim",
+    "ipad:pack": "node scripts/ipad.mjs pack",
+    "ipad:install": "node scripts/ipad.mjs install",
+    "test:ipad": "node scripts/ipad.mjs test",
+    "test:tablet": "playwright test --config playwright.ipad.config.ts",
+    "test:capture": "npm run build && node scripts/smoke-capture.mjs"
+  },
+  "dependencies": {
+    "@capacitor/app": "^8.1.2",
+    "@capacitor/core": "^8.5.3",
+    "@capacitor/filesystem": "^8.1.5",
+    "@capacitor/ios": "^8.5.3",
+    "@capacitor/keyboard": "^8.0.6",
+    "@capacitor/share": "^8.0.3",
+    "@embedpdf/engines": "2.15.1",
+    "@embedpdf/models": "2.15.1",
+    "@embedpdf/pdfium": "2.15.1",
+    "@floating-ui/react": "^0.27.20",
+    "fflate": "^0.8.3",
+    "html-to-image": "^1.11.13",
+    "html2canvas": "^1.4.1",
+    "idb": "^8.0.3",
+    "jspdf": "^4.2.1",
+    "katex": "^0.18.10",
+    "lucide-react": "^0.468.0",
+    "perfect-freehand": "^1.2.3",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "react-markdown": "^10.1.0",
+    "rehype-highlight": "^7.0.2",
+    "rehype-katex": "^7.0.1",
+    "rehype-slug": "^6.0.0",
+    "remark-gfm": "^4.0.1",
+    "remark-math": "^6.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.5.3",
+    "@playwright/test": "^1.56.0",
+    "@resvg/resvg-js": "^2.6.2",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^5.0.4",
+    "concurrently": "^9.2.1",
+    "cross-env": "^10.1.0",
+    "electron": "^45.1.0",
+    "electron-builder": "^26.0.12",
+    "prettier": "^3.9.10",
+    "typescript": "~5.9.3",
+    "vite": "^7.1.12",
+    "vitest": "^5.0.5",
+    "wait-on": "^9.0.1"
+  },
+  "build": {
+    "appId": "com.graphicllm.rebirth",
+    "productName": "GraphicLLM",
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "mac": {
+      "category": "public.app-category.productivity",
+      "target": [
+        "dir"
+      ]
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ]
+    },
+    "win": {
+      "target": [
+        "portable"
+      ]
+    }
+  },
+  "overrides": {
+    "xcode": {
+      "uuid": "^11.1.1"
+    },
+    "katex": "$katex"
+  }
+}

@@ -1,0 +1,286 @@
+import { bounds, inPolygon, intersects, rotatePoint, rotateRect } from '../core/geometry';
+import type { InputSource, Point, Rect, SourceSelection } from '../core/types';
+
+const referenceTextFilter: NodeFilter = {
+  acceptNode: (node) =>
+    node.parentElement?.closest('svg,button,.katex-mathml')
+      ? NodeFilter.FILTER_REJECT
+      : NodeFilter.FILTER_ACCEPT,
+};
+function referenceText(root: Node): string {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, referenceTextFilter);
+  let text = '',
+    node: Node | null;
+  while ((node = walker.nextNode())) text += node.textContent ?? '';
+  return text;
+}
+
+/** Caret APIs snap to nearby text; confirm a visible glyph actually contains the pointer. */
+export function textAtPoint(surface: HTMLElement, point: Point): boolean {
+  const caret = document.caretPositionFromPoint?.(point.x, point.y);
+  const fallback = !caret ? document.caretRangeFromPoint?.(point.x, point.y) : undefined;
+  const node = caret?.offsetNode ?? fallback?.startContainer;
+  const offset = caret?.offset ?? fallback?.startOffset ?? 0;
+  if (
+    !node ||
+    node.nodeType !== Node.TEXT_NODE ||
+    !surface.contains(node) ||
+    node.parentElement?.closest('button,svg,.katex-mathml')
+  )
+    return false;
+  const value = node.textContent ?? '';
+  const range = document.createRange();
+  for (const index of [offset, offset - 1]) {
+    if (index < 0 || index >= value.length || !value[index].trim()) continue;
+    range.setStart(node, index);
+    range.setEnd(node, index + 1);
+    if (
+      [...range.getClientRects()].some(
+        (rect) =>
+          point.x >= rect.left - 0.5 &&
+          point.x <= rect.right + 0.5 &&
+          point.y >= rect.top &&
+          point.y <= rect.bottom,
+      )
+    )
+      return true;
+  }
+  return false;
+}
+
+export function findSurface(nodeId: string, pageIndex?: number): HTMLElement | null {
+  return (
+    [...document.querySelectorAll<HTMLElement>('[data-source-surface]')].find(
+      (el) =>
+        el.dataset.sourceSurface === nodeId &&
+        (pageIndex === undefined || Number(el.dataset.pageIndex) === pageIndex),
+    ) ?? null
+  );
+}
+export function normalizedPoint(surface: HTMLElement, point: Point): Point {
+  const rect = surface.getBoundingClientRect();
+  return rotatePoint(
+    { x: (point.x - rect.x) / rect.width, y: (point.y - rect.y) / rect.height },
+    -Number(surface.dataset.rotation ?? 0),
+  );
+}
+export function screenPoint(surface: HTMLElement, point: Point): Point {
+  const rect = surface.getBoundingClientRect();
+  const p = rotatePoint(point, Number(surface.dataset.rotation ?? 0));
+  return { x: rect.x + p.x * rect.width, y: rect.y + p.y * rect.height };
+}
+function normalizedRect(surface: HTMLElement, rect: DOMRect): Rect {
+  const base = surface.getBoundingClientRect();
+  return rotateRect(
+    {
+      x: (rect.x - base.x) / base.width,
+      y: (rect.y - base.y) / base.height,
+      width: rect.width / base.width,
+      height: rect.height / base.height,
+    },
+    -Number(surface.dataset.rotation ?? 0),
+  );
+}
+function snapshot(surface: HTMLElement, rect: Rect, polygon?: Point[]): string | undefined {
+  const source = surface.querySelector('canvas');
+  if (!source || !source.width) return;
+  const x = Math.max(0, rect.x) * source.width,
+    y = Math.max(0, rect.y) * source.height;
+  const width = Math.min(1 - Math.max(0, rect.x), rect.width) * source.width;
+  const height = Math.min(1 - Math.max(0, rect.y), rect.height) * source.height;
+  if (width < 1 || height < 1) return;
+  const canvas = document.createElement('canvas');
+  const scale = Math.min(1, 1600 / Math.max(width, height));
+  canvas.width = Math.ceil(width * scale);
+  canvas.height = Math.ceil(height * scale);
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  if (polygon) {
+    ctx.beginPath();
+    polygon.forEach((p, i) =>
+      ctx[i ? 'lineTo' : 'moveTo']((p.x * source.width - x) * scale, (p.y * source.height - y) * scale),
+    );
+    ctx.closePath();
+    ctx.clip();
+  }
+  ctx.drawImage(source, x, y, width, height, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/png');
+}
+export function selectedTextSource(): InputSource | undefined {
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || !selection.rangeCount) return;
+  const range = selection.getRangeAt(0);
+  const startElement =
+    range.startContainer.nodeType === Node.ELEMENT_NODE
+      ? (range.startContainer as Element)
+      : range.startContainer.parentElement;
+  const surface = startElement?.closest<HTMLElement>('[data-source-surface]');
+  if (!surface || !surface.contains(range.endContainer)) return;
+  const contents = range.cloneContents();
+  const quote = contents.querySelector('button,.katex-mathml')
+    ? referenceText(contents).trim()
+    : selection.toString().trim();
+  if (!quote) return;
+  const rects = [...range.getClientRects()]
+    .filter((r) => r.width > 0 && r.height > 0)
+    .map((r) => normalizedRect(surface, r));
+  const before = range.cloneRange();
+  before.selectNodeContents(surface);
+  before.setEnd(range.startContainer, range.startOffset);
+  const startOffset = referenceText(before.cloneContents()).length;
+  const result: SourceSelection = {
+    kind: 'text',
+    quote,
+    rects,
+    startOffset,
+    endOffset: startOffset + referenceText(contents).length,
+  };
+  if (surface.dataset.pageIndex !== undefined) {
+    result.pageIndex = Number(surface.dataset.pageIndex);
+    if (rects.length)
+      result.image = snapshot(
+        surface,
+        bounds(rects.flatMap((r) => [r, { x: r.x + r.width, y: r.y + r.height }])),
+      );
+  }
+  return { sourceId: surface.dataset.sourceSurface!, selection: result };
+}
+export function regionSource(
+  surface: HTMLElement,
+  clientPoints: Point[],
+  kind: 'rect' | 'lasso',
+): InputSource {
+  const normalized = clientPoints.map((p) => normalizedPoint(surface, p));
+  const box = bounds(normalized);
+  const polygon =
+    kind === 'lasso'
+      ? normalized
+      : [
+          box,
+          { x: box.x + box.width, y: box.y },
+          { x: box.x + box.width, y: box.y + box.height },
+          { x: box.x, y: box.y + box.height },
+        ];
+  let quote = '',
+    firstOffset: number | undefined,
+    lastOffset: number | undefined,
+    offset = 0;
+  let previous: DOMRect | undefined;
+  const walker = document.createTreeWalker(surface, NodeFilter.SHOW_TEXT, referenceTextFilter);
+  const range = document.createRange();
+  let text: Node | null;
+  while ((text = walker.nextNode())) {
+    const value = text.textContent ?? '';
+    for (let i = 0; i < value.length; i++) {
+      range.setStart(text, i);
+      range.setEnd(text, i + 1);
+      const r = range.getBoundingClientRect();
+      const p = normalizedPoint(surface, { x: r.x + r.width / 2, y: r.y + r.height / 2 });
+      if (inPolygon(p, polygon)) {
+        if (previous && r.y > previous.y + previous.height * 0.7) quote += '\n';
+        quote += value[i];
+        firstOffset ??= offset + i;
+        lastOffset = offset + i + 1;
+        previous = r;
+      }
+    }
+    offset += value.length;
+  }
+  const selection: SourceSelection = {
+    kind,
+    quote: quote.trim(),
+    rects: [box],
+    polygon: kind === 'lasso' ? polygon : undefined,
+    startOffset: firstOffset,
+    endOffset: lastOffset,
+  };
+  if (surface.dataset.pageIndex !== undefined) {
+    selection.pageIndex = Number(surface.dataset.pageIndex);
+    selection.image = snapshot(surface, box, kind === 'lasso' ? polygon : undefined);
+  }
+  return { sourceId: surface.dataset.sourceSurface!, selection };
+}
+
+export function selectionRects(surface: HTMLElement, selection: SourceSelection): Rect[] {
+  if (selection.pageIndex !== undefined && Number(surface.dataset.pageIndex) !== selection.pageIndex)
+    return [];
+  if (
+    selection.kind === 'text' &&
+    selection.pageIndex === undefined &&
+    selection.startOffset === undefined &&
+    selection.quote
+  ) {
+    const start = referenceText(surface).indexOf(selection.quote);
+    if (start >= 0)
+      selection = { ...selection, startOffset: start, endOffset: start + selection.quote.length };
+  }
+  if (
+    selection.kind === 'text' &&
+    selection.pageIndex === undefined &&
+    selection.startOffset !== undefined &&
+    selection.endOffset !== undefined
+  ) {
+    const walker = document.createTreeWalker(surface, NodeFilter.SHOW_TEXT, referenceTextFilter);
+    const range = document.createRange();
+    let offset = 0,
+      text: Node | null;
+    const rects: Rect[] = [];
+    while ((text = walker.nextNode())) {
+      const end = offset + (text.textContent?.length ?? 0);
+      if (selection.startOffset < end && selection.endOffset > offset) {
+        range.setStart(text, Math.max(0, selection.startOffset - offset));
+        range.setEnd(text, Math.min(end - offset, selection.endOffset - offset));
+        for (const r of range.getClientRects()) {
+          if (r.width > 0 && r.height > 0) rects.push({ x: r.x, y: r.y, width: r.width, height: r.height });
+        }
+      }
+      offset = end;
+      if (offset >= selection.endOffset) break;
+    }
+    if (rects.length) return rects;
+  }
+  const base = surface.getBoundingClientRect();
+  return (selection.rects ?? []).map((rect) => {
+    const rotated = rotateRect(rect, Number(surface.dataset.rotation ?? 0));
+    return {
+      x: base.x + rotated.x * base.width,
+      y: base.y + rotated.y * base.height,
+      width: rotated.width * base.width,
+      height: rotated.height * base.height,
+    };
+  });
+}
+
+export function selectionRect(surface: HTMLElement, selection: SourceSelection): Rect | undefined {
+  const rects = selectionRects(surface, selection);
+  return rects.length
+    ? bounds(rects.flatMap((r) => [r, { x: r.x + r.width, y: r.y + r.height }]))
+    : undefined;
+}
+
+/** Floating anchors use only the visible part; a clipped selection falls back to the node boundary. */
+export function visibleSelectionRect(surface: HTMLElement, selection: SourceSelection): Rect | undefined {
+  let rects = selectionRects(surface, selection);
+  for (const clip of [
+    surface.closest('.node-scroll,.pdf-scroll'),
+    surface.closest('.node-window'),
+    surface.closest('.canvas'),
+  ]) {
+    if (!clip) continue;
+    const box = clip.getBoundingClientRect();
+    rects = rects
+      .filter((rect) => intersects(rect, box))
+      .map((rect) => {
+        const x = Math.max(rect.x, box.x),
+          y = Math.max(rect.y, box.y);
+        return {
+          x,
+          y,
+          width: Math.min(rect.x + rect.width, box.right) - x,
+          height: Math.min(rect.y + rect.height, box.bottom) - y,
+        };
+      });
+  }
+  return rects.length ? rects.at(-1) : undefined;
+}

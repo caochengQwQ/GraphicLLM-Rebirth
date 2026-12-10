@@ -1,0 +1,23 @@
+node_modules/
+dist/
+release/
+test-results/
+playwright-report/
+*.tsbuildinfo
+.DS_Store
+.env
+.env.*
+!.env.example
+tmp/
+output/
+build/
+ios/App/App/public/
+ios/App/App/capacitor.config.json
+ios/App/App/Info.generated.plist
+ios/App/Pods/
+ios/App/DerivedData/
+ios/**/*.xcuserstate
+ios/**/xcuserdata/
+
+# Presentation materials (large binaries, not product source)
+report/
