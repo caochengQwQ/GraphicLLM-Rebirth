@@ -1,13 +1,12 @@
 import type { SourceSelection } from './types';
 
-export const REFERENCE_COLORS = ['#0D9488', '#C27803', '#2563EB', '#9333EA', '#BE185D', '#4D7C0F'];
+export const REFERENCE_COLOR_COUNT = 6;
 
-/** Identity keeps arrows, chips, and persistent source highlights in the same color. */
-export function referenceColor(id: string): string {
-  let hash = 0;
-  for (const char of id) hash = (Math.imul(hash, 31) + char.charCodeAt(0)) >>> 0;
-  return REFERENCE_COLORS[hash % REFERENCE_COLORS.length];
-}
+export const referenceColorSlot = (index: number) => (index % REFERENCE_COLOR_COUNT) + 1;
+export const referenceColor = (slot: number) => `var(--ref-${slot})`;
+export const referenceBackground = (slot: number) => `var(--ref-${slot}-bg)`;
+export const referenceFill = (color: string, opacity: number) =>
+  `color-mix(in srgb, ${color} ${opacity * 100}%, transparent)`;
 
 export interface ReferenceHighlight {
   id: string;

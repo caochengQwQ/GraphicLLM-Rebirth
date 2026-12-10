@@ -18,6 +18,7 @@ import {
   type InkGeometry,
 } from '../../core/ink';
 import { store } from '../../core/store';
+import { DEFAULT_INK_COLOR } from '../../core/inkColors';
 import { uid, lastAnswered, wholeSource, type InkPoint, type InkStroke, type Point } from '../../core/types';
 import type { InkLayerHandle } from '../InkLayer';
 import { clientPoint, type DockingView } from './useDockingView';
@@ -55,7 +56,7 @@ export function useInkGestures(
   placement: Placement,
 ) {
   const [recognize, setRecognize] = useState(false);
-  const [color, setColor] = useState('#1C1F22');
+  const [color, setColor] = useState<string>(DEFAULT_INK_COLOR);
   const [width, setWidth] = useState(3);
   const [correction, setCorrection] = useState<{ id: string; point: Point }>();
   const expiry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);

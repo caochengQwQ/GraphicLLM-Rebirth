@@ -201,9 +201,9 @@ test('provider presets fill the endpoint and protocol, and connection testing sh
   page,
 }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: '模型设置', exact: true }).click();
+  await page.getByRole('button', { name: '配置模型', exact: true }).click();
   const modal = page.getByRole('dialog', { name: '模型设置' });
-  const preset = modal.getByRole('combobox', { name: '服务商', exact: true });
+  const preset = modal.getByRole('combobox', { name: 'Provider', exact: true });
   await expect(preset.locator('option')).toHaveText([
     'OpenAI',
     'DeepSeek',
@@ -213,15 +213,15 @@ test('provider presets fill the endpoint and protocol, and connection testing sh
     '自定义兼容服务',
   ]);
   await preset.selectOption('openai');
-  await expect(modal.getByLabel('服务地址', { exact: true })).toHaveValue('https://api.openai.com/v1');
-  await expect(modal.getByRole('combobox', { name: '接口类型', exact: true })).toHaveValue('responses');
+  await expect(modal.getByLabel('Base URL', { exact: true })).toHaveValue('https://api.openai.com/v1');
+  await expect(modal.getByRole('combobox', { name: 'Protocol', exact: true })).toHaveValue('responses');
   await preset.selectOption('ollama');
-  await expect(modal.getByLabel('服务地址', { exact: true })).toHaveValue('http://localhost:11434/v1');
-  await expect(modal.getByRole('combobox', { name: '接口类型', exact: true })).toHaveValue('chat');
+  await expect(modal.getByLabel('Base URL', { exact: true })).toHaveValue('http://localhost:11434/v1');
+  await expect(modal.getByRole('combobox', { name: 'Protocol', exact: true })).toHaveValue('chat');
   await preset.selectOption('deepseek');
-  await expect(modal.getByLabel('服务地址', { exact: true })).toHaveValue('https://api.deepseek.com/v1');
-  await modal.getByLabel('模型名称', { exact: true }).fill('test-chat');
-  await modal.getByLabel('上下文窗口', { exact: true }).fill('96000');
+  await expect(modal.getByLabel('Base URL', { exact: true })).toHaveValue('https://api.deepseek.com/v1');
+  await modal.getByLabel('Model ID', { exact: true }).fill('test-chat');
+  await modal.getByLabel('Context window', { exact: true }).fill('96000');
   const key = 'wave2-memory-only-test-key';
   await modal.getByLabel('API Key', { exact: true }).fill(key);
   const attempts: string[] = [];
@@ -253,7 +253,7 @@ test('provider presets fill the endpoint and protocol, and connection testing sh
       contextWindow: 96_000,
     });
   await page.reload();
-  await page.getByRole('button', { name: '模型设置', exact: true }).click();
+  await page.getByRole('button', { name: '配置模型', exact: true }).click();
   await expect(modal.getByLabel('API Key', { exact: true })).toHaveValue('');
-  await expect(modal.getByLabel('上下文窗口', { exact: true })).toHaveValue('96000');
+  await expect(modal.getByLabel('Context window', { exact: true })).toHaveValue('96000');
 });

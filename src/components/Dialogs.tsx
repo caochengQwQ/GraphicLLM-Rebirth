@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowUpRight, FileText, FolderOpen, KeyRound, Upload, X } from 'lucide-react';
+import { ArrowUpRight, FileText, FolderOpen, Keyboard, LoaderCircle, Upload, X } from 'lucide-react';
 import { contextBranches } from '../core/context';
 import { DEFAULT_CONTEXT_WINDOW } from '../core/compression';
 import { AssetImage } from './AssetImage';
@@ -49,7 +49,7 @@ export function Dialog({
           <h2>{title}</h2>
           {subtitle && <p>{subtitle}</p>}
         </div>
-        <button className="icon-button" aria-label="关闭窗口" onClick={close}>
+        <button className="icon-button" aria-label="Close" onClick={close}>
           <X size={20} />
         </button>
       </div>
@@ -75,7 +75,7 @@ export function AddSourceDialog({
     documentFormat?: DocumentFormat,
   ) => void;
   onNewChat: () => void;
-  busy: string;
+  busy: boolean;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [tab, setTab] = useState<'file' | 'text'>('file');
@@ -85,11 +85,11 @@ export function AddSourceDialog({
   const [format, setFormat] = useState<DocumentFormat>('markdown');
   const [preview, setPreview] = useState(false);
   return (
-    <Dialog title="添加一个思考的起点" subtitle="每份材料都是独立来源，你决定如何连接它们。" close={close}>
+    <Dialog title="导入文档" close={close}>
       <div className="dialog-tabs">
         <button className={tab === 'file' ? 'active' : ''} onClick={() => setTab('file')}>
           <Upload size={16} />
-          导入文件
+          导入文档
         </button>
         <button className={tab === 'text' ? 'active' : ''} onClick={() => setTab('text')}>
           <FileText size={16} />
@@ -109,8 +109,9 @@ export function AddSourceDialog({
           />
           <button
             className="file-drop"
-            disabled={!!busy}
-            onClick={() => input.current!.click()}
+            disabled={busy}
+            aria-label="Open file"
+            onClick={() => input.current?.click()}
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
               e.preventDefault();
@@ -118,14 +119,9 @@ export function AddSourceDialog({
               onFiles([...e.dataTransfer.files]);
             }}
           >
-            <FolderOpen size={32} />
-            <strong>{busy || '选择文件，或拖放到这里'}</strong>
-            <span>PDF、Markdown、纯文本、对话 JSON</span>
+            {busy ? <LoaderCircle className="spin" size={24} /> : <FolderOpen size={24} />}
+            <span>.pdf / .md / .txt / .json</span>
           </button>
-          <p className="form-note">
-            Markdown 支持 .md、.markdown，可显示表格、任务列表、代码和公式。对话 JSON 支持 messages
-            数组，每条消息包含 role 和 content。
-          </p>
         </>
       ) : (
         <form
@@ -133,7 +129,7 @@ export function AddSourceDialog({
             e.preventDefault();
             if (content.trim())
               onText(
-                title.trim() || (kind === 'dialog' ? '已有对话' : '新文档'),
+                title.trim() || (kind === 'dialog' ? '问答对话' : '粘贴内容'),
                 content,
                 kind,
                 kind === 'document' ? format : undefined,
@@ -142,50 +138,40 @@ export function AddSourceDialog({
         >
           <div className="form-row">
             <label>
-              来源类型
+              Type
               <select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
-                <option value="document">文档 / 笔记</option>
-                <option value="dialog">已有对话</option>
+                <option value="document">文档与 PDF</option>
+                <option value="dialog">问答对话</option>
               </select>
             </label>
             {kind === 'document' && (
               <label>
-                文档格式
-                <select
-                  aria-label="文档格式"
-                  value={format}
-                  onChange={(e) => setFormat(e.target.value as DocumentFormat)}
-                >
+                Format
+                <select value={format} onChange={(e) => setFormat(e.target.value as DocumentFormat)}>
                   <option value="markdown">Markdown</option>
-                  <option value="text">纯文本</option>
+                  <option value="text">Plain text</option>
                 </select>
               </label>
             )}
             <label className="grow">
-              标题
-              <input
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="为这份材料起个名字"
-              />
+              Title
+              <input value={title} onChange={(e) => setTitle(e.target.value)} />
             </label>
           </div>
           <div className="source-editor-heading">
-            <label htmlFor="source-content-editor">内容</label>
+            <label htmlFor="source-content-editor">Content</label>
             <button
               type="button"
               className="secondary-button"
               aria-pressed={preview}
               onClick={() => setPreview(!preview)}
             >
-              {preview ? '继续编辑' : '预览效果'}
+              {preview ? 'Edit' : 'Preview'}
             </button>
           </div>
           {preview ? (
-            <div className="source-preview prose" aria-label="文档预览">
-              <Markdown plainText={kind === 'document' && format === 'text'}>
-                {content || '（尚未输入内容）'}
-              </Markdown>
+            <div className="source-preview prose" aria-label="Preview">
+              <Markdown plainText={kind === 'document' && format === 'text'}>{content}</Markdown>
             </div>
           ) : (
             <textarea
@@ -193,7 +179,6 @@ export function AddSourceDialog({
               className="source-editor"
               value={content}
               onChange={(e) => setContent(e.target.value)}
-              placeholder="粘贴文章、笔记或已有对话，支持 Markdown…"
               required
             />
           )}
@@ -202,7 +187,7 @@ export function AddSourceDialog({
               取消
             </button>
             <button className="primary-button" disabled={!content.trim()}>
-              添加到画布
+              保存
               <ArrowUpRight size={16} />
             </button>
           </div>
@@ -216,37 +201,62 @@ export function FileDialog({
   close,
   onSave,
   onOpen,
-  onPdf,
   readOnly,
 }: {
   close: () => void;
   onSave: () => void;
   onOpen: () => void;
-  onPdf: () => void;
   readOnly: boolean;
 }) {
   return (
     <Dialog title="导出" close={close}>
       <div className="file-actions">
-        <button onClick={onSave}>
+        <button className="secondary-button" onClick={onSave}>
           <FileText size={22} />
-          <span>
-            <strong>工程文件 (.gllm)</strong>
-            <small>保留所有画布、原始文件、引用、笔迹和布局 · Ctrl/Cmd+S</small>
-          </span>
+          工程文件 (.gllm)
         </button>
-        <button onClick={onOpen} disabled={readOnly}>
+        <button className="secondary-button" onClick={onOpen} disabled={readOnly}>
           <FolderOpen size={22} />
-          <span>
-            <strong>打开 .gllm</strong>
-          </span>
+          打开 .gllm
         </button>
-        <button onClick={onPdf}>
-          <Upload size={22} />
-          <span>
-            <strong>导出当前画布为 PDF</strong>
-            <small>画布概览、完整文本、问答及引用区域快照</small>
-          </span>
+      </div>
+    </Dialog>
+  );
+}
+
+export function CanvasSettingsDialog({
+  opacity,
+  readOnly,
+  onChange,
+  onShortcuts,
+  close,
+}: {
+  opacity: number;
+  readOnly: boolean;
+  onChange: (opacity: number) => void;
+  onShortcuts: () => void;
+  close: () => void;
+}) {
+  const percent = Math.round(opacity * 100);
+  return (
+    <Dialog title="设置" close={close}>
+      <div className="reference-opacity">
+        <label htmlFor="reference-opacity">Highlight opacity</label>
+        <output htmlFor="reference-opacity">{percent}%</output>
+        <input
+          id="reference-opacity"
+          type="range"
+          disabled={readOnly}
+          min="0"
+          max="100"
+          value={percent}
+          onChange={(event) => onChange(event.target.valueAsNumber / 100)}
+        />
+      </div>
+      <div className="dialog-footer">
+        <button className="ghost-button" onClick={onShortcuts}>
+          <Keyboard size={16} />
+          快捷键
         </button>
       </div>
     </Dialog>
@@ -343,7 +353,7 @@ export function SettingsDialog({
         }}
       >
         <label>
-          服务商
+          Provider
           <select
             value={value.preset ?? 'custom'}
             disabled={busy}
@@ -367,18 +377,18 @@ export function SettingsDialog({
           </select>
         </label>
         <label>
-          接口类型
+          Protocol
           <select
             value={value.protocol}
             disabled={busy}
             onChange={(e) => update({ protocol: e.target.value as ProviderSettings['protocol'] })}
           >
             <option value="responses">OpenAI Responses</option>
-            <option value="chat">兼容 Chat Completions</option>
+            <option value="chat">Chat Completions</option>
           </select>
         </label>
         <label>
-          服务地址
+          Base URL
           <input
             value={value.baseUrl}
             disabled={busy}
@@ -387,16 +397,11 @@ export function SettingsDialog({
           />
         </label>
         <label>
-          模型名称
-          <input
-            value={value.model}
-            disabled={busy}
-            onChange={(e) => update({ model: e.target.value })}
-            placeholder="填写你的服务提供的模型 ID"
-          />
+          Model ID
+          <input value={value.model} disabled={busy} onChange={(e) => update({ model: e.target.value })} />
         </label>
         <label>
-          上下文窗口
+          Context window
           <input
             type="number"
             min={1}
@@ -409,9 +414,7 @@ export function SettingsDialog({
           />
         </label>
         <label>
-          <span>
-            <KeyRound size={14} /> API Key
-          </span>
+          API Key
           <input
             type="password"
             autoComplete="off"
@@ -422,7 +425,6 @@ export function SettingsDialog({
               setConnected(false);
               setError('');
             }}
-            placeholder="本机免鉴权服务可以留空"
           />
         </label>
         {error && <p className="inline-error">{error}</p>}
@@ -557,7 +559,7 @@ export function ContextDialog({
             <AssetImage
               className="context-image"
               hash={branch.reference.selection.imageAssetId}
-              alt="引用的区域快照"
+              alt="Reference snapshot"
             />
           )}
           {branch.blocks.map((block) => (
@@ -576,7 +578,7 @@ export function ContextDialog({
             <AssetImage
               hash={block.selection?.imageAssetId ?? block.imageAssetId ?? ''}
               className="context-image"
-              alt="引用的区域快照"
+              alt="Reference snapshot"
             />
           )}
         </details>
@@ -585,109 +587,38 @@ export function ContextDialog({
   );
 }
 
+const shortcuts = [
+  ['Select', 'V'],
+  ['Pen', 'P'],
+  ['Eraser', 'E'],
+  ['Pan', 'H / Space'],
+  ['Fit canvas', 'F'],
+  ['撤销', '⌘ / Ctrl+Z'],
+  ['Redo', '⌘ / Ctrl+Shift+Z'],
+  ['New canvas', '⌘ / Ctrl+T'],
+  ['Close canvas', '⌘ / Ctrl+W'],
+  ['Reopen canvas', '⌘ / Ctrl+Shift+T'],
+  ['复制', '⌘ / Ctrl+C'],
+  ['Cut', '⌘ / Ctrl+X'],
+  ['粘贴内容', '⌘ / Ctrl+V'],
+  ['导出', '⌘ / Ctrl+S'],
+  ['取消', 'Esc'],
+  ['发送', '⌘ / Ctrl+Enter'],
+] as const;
+
 export function HelpDialog({ close }: { close: () => void }) {
   return (
-    <Dialog title="让问题跟随你的思考" subtitle="先选择，再连接；每一步都可以追溯。" close={close}>
-      <ol className="help-steps">
-        <li>
-          <strong>带着焦点开始</strong>
-          <p>在文档或回答中选择文字，拖动浮出的「引用」箭头。窗口右侧的圆点会引用整个来源。</p>
-        </li>
-        <li>
-          <strong>箭头决定下一步</strong>
-          <p>落在空白画布上会创建问题；落在草稿上会加入来源；落在已有回答上后，再点击空白处放置联合追问。</p>
-        </li>
-        <li>
-          <strong>选择和书写</strong>
-          <p>支持文本、区域选择和笔迹编辑。</p>
-          <p>
-            手写模式可保留笔迹。开启手势识别后，画闭合圈选；箭头请一笔先画长轴，再从终点回折画出箭头尖。未识别的笔画仍保留为墨迹，可随时撤销。
-          </p>
-        </li>
-        <li>
-          <strong>编辑笔迹与 Apple Pencil</strong>
-          <p>支持整笔擦除、笔迹编辑，以及 Apple Pencil 双点和挤压快捷操作。</p>
-        </li>
-        <li>
-          <strong>独立摘录窗口</strong>
-          <p>
-            侧栏的「打开独立摘录窗口」可启动摘录助手，支持粘贴、拖入和框选图片，送入当前画布或提问。桌面版支持直接框选屏幕；iPad
-            请使用系统截图后拷贝或拖入。窗口可以与阅读 App
-            并排，回答会回显在摘录助手中。图片提问需要支持图片的模型。
-          </p>
-        </li>
-        <li>
-          <strong>保持上下文清晰</strong>
-          <p>
-            点击节点下方「上下文」查看共享背景和分支路径。归档隐藏节点，折叠把中间讨论收进连线，引用始终保留。
-          </p>
-        </li>
-      </ol>
-      <p className="form-note">
-        iPad：手指拖动画布、双指缩放；手写模式默认用 Apple Pencil
-        写字，手指滚动材料。打开「手指」也可以用手指书写。点击顶部「⋯」可添加节点，文件菜单可保存到「文件」或分享。
-      </p>
-      <div className="shortcut-grid">
-        <span>
-          选择 <kbd>V</kbd>
-        </span>
-        <span>
-          手写 <kbd>P</kbd>
-        </span>
-        <span>
-          平移 <kbd>空格 / H</kbd>
-        </span>
-        <span>
-          适应画布 <kbd>F</kbd>
-        </span>
-        <span>
-          撤销 <kbd>⌘ / Ctrl Z</kbd>
-        </span>
-        <span>
-          重做 <kbd>⌘ / Ctrl Shift Z</kbd>
-        </span>
-        <span>
-          新建画布 <kbd>⌘ / Ctrl T</kbd>
-        </span>
-        <span>
-          关闭画布 <kbd>⌘ / Ctrl W</kbd>
-        </span>
-        <span>
-          恢复画布 <kbd>⌘ / Ctrl Shift T</kbd>
-        </span>
-        <span>
-          复制节点 <kbd>⌘ / Ctrl C</kbd>
-        </span>
-        <span>
-          剪切节点 <kbd>⌘ / Ctrl X</kbd>
-        </span>
-        <span>
-          粘贴节点 <kbd>⌘ / Ctrl V</kbd>
-        </span>
-        <span>
-          保存工作区 <kbd>⌘ / Ctrl S</kbd>
-        </span>
-        <span>
-          取消放置 <kbd>Esc</kbd>
-        </span>
-        <span>
-          提交问题 <kbd>⌘ / Ctrl Enter</kbd>
-        </span>
-        <span>
-          缩放 <kbd>双指 / Ctrl 滚轮</kbd>
-        </span>
-      </div>
-      <p className="form-note">
-        在空白画布上点击右键或长按可新建无源问题、AI
-        对话、导入材料及自动布局。材料和对话菜单中可切换窗口化或四边固定。输入框内保留文字编辑快捷键；桌面版完整支持标签快捷键，浏览器可能保留
-        Ctrl/Cmd+T/W。剪切先标记节点，粘贴时再移动；跨画布会携带必要的上游背景，并保留原图的引用。
-      </p>
-      <div className="dialog-footer">
-        <button className="primary-button" onClick={close}>
-          开始探索
-          <ArrowUpRight size={16} />
-        </button>
-      </div>
+    <Dialog title="快捷键" close={close}>
+      <dl className="shortcut-grid">
+        {shortcuts.map(([label, key]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>
+              <kbd>{key}</kbd>
+            </dd>
+          </div>
+        ))}
+      </dl>
     </Dialog>
   );
 }

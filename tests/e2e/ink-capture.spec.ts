@@ -3,7 +3,7 @@ import { loadReadingWorkspace } from '../helpers/reading';
 import { expect, test, type Page } from '@playwright/test';
 
 async function stroke(page: Page, y: number) {
-  await page.getByRole('button', { name: '手写', exact: true }).click();
+  await page.getByRole('button', { name: 'Pen', exact: true }).click();
   await page.mouse.move(500, y);
   await page.mouse.down();
   await page.mouse.move(820, y + 35, { steps: 32 });
@@ -14,21 +14,24 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('menus dismiss outside and stay beside their trigger after canvas zoom', async ({ page }) => {
-  await page.getByRole('button', { name: '选择方式', exact: true }).click();
-  await expect(page.getByRole('menu', { name: '选择方式菜单' })).toBeVisible();
+  await page.getByRole('button', { name: 'Selection shape', exact: true }).click();
+  await expect(page.getByRole('menu', { name: 'Selection shape' })).toBeVisible();
   await page.mouse.click(1300, 850);
-  await expect(page.getByRole('menu', { name: '选择方式菜单' })).toHaveCount(0);
-  await page.getByRole('button', { name: '画布菜单', exact: true }).click();
-  await page.getByRole('button', { name: '画布菜单', exact: true }).click();
-  await expect(page.getByRole('menu', { name: '画布右键菜单' })).toHaveCount(0);
-  await page.getByRole('button', { name: '缩小画布', exact: true }).click();
-  const trigger = page.locator('[data-kind=document]').getByRole('button', { name: /更多操作/ });
+  await expect(page.getByRole('menu', { name: 'Selection shape' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Canvas menu', exact: true }).click();
+  await page.getByRole('button', { name: 'Canvas menu', exact: true }).click();
+  await expect(page.getByRole('menu', { name: '画布' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Zoom out', exact: true }).click();
+  const trigger = page.locator('[data-kind=document]').getByRole('button', { name: /^Node menu:/ });
   await trigger.click();
   const anchor = (await trigger.boundingBox())!,
-    menu = page.getByRole('menu', { name: /^节点菜单/ });
+    menu = page.locator('.node-menu');
   const rect = (await menu.boundingBox())!;
   expect(Math.abs(rect.y - anchor.y - anchor.height)).toBeLessThan(20);
-  expect(rect.width).toBeGreaterThan(165);
+  expect(rect.width).toBe(208);
+  await expect(menu.locator('.dock-options button')).toHaveText(['浮动', '贴左', '贴右']);
+  await expect(menu.locator('.menu-divider + button')).toHaveText('删除');
+  await expect(trigger).toHaveCSS('outline-style', 'none');
   expect(rect.x).toBeGreaterThanOrEqual(0);
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
@@ -37,11 +40,11 @@ test('menus dismiss outside and stay beside their trigger after canvas zoom', as
 test('eraser sweeps strokes, undo restores them, and a marquee can move, copy and delete ink', async ({
   page,
 }) => {
-  await page.getByRole('button', { name: '新建画布', exact: true }).click();
+  await page.getByRole('button', { name: 'New canvas', exact: true }).click();
   await stroke(page, 600);
   await stroke(page, 730);
   await expect(page.locator('.ink-layer')).toHaveAttribute('data-ink-count', '2');
-  await page.getByRole('button', { name: '橡皮擦', exact: true }).click();
+  await page.getByRole('button', { name: 'Eraser', exact: true }).click();
   await page.mouse.move(650, 550);
   await page.mouse.down();
   await page.mouse.move(650, 680);
@@ -49,26 +52,26 @@ test('eraser sweeps strokes, undo restores them, and a marquee can move, copy an
   await expect(page.locator('.ink-layer')).toHaveAttribute('data-ink-count', '1');
   await page.getByRole('button', { name: '撤销', exact: true }).click();
   await expect(page.locator('.ink-layer')).toHaveAttribute('data-ink-count', '2');
-  await page.getByRole('button', { name: '选择', exact: true }).click();
+  await page.getByRole('button', { name: 'Select', exact: true }).click();
   await page.mouse.move(470, 570);
   await page.mouse.down();
   await page.mouse.move(850, 660, { steps: 5 });
   await page.mouse.up();
-  await expect(page.getByRole('button', { name: '删除笔迹', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '删除', exact: true })).toBeVisible();
   await page.mouse.move(660, 620);
   await page.mouse.down();
   await page.mouse.move(710, 590, { steps: 5 });
   await page.mouse.up();
-  await page.getByRole('button', { name: '复制笔迹', exact: true }).click();
+  await page.getByRole('button', { name: '复制', exact: true }).click();
   await expect(page.locator('.ink-layer')).toHaveAttribute('data-ink-count', '3');
-  await page.getByRole('button', { name: '用笔迹提问', exact: true }).click();
+  await page.getByRole('button', { name: '引出提问', exact: true }).click();
   await expect(page.locator('[data-kind=dialog] .node-attached-image')).toBeVisible();
   await expect(page.locator('[data-kind=dialog] .reference-chip')).toHaveCount(0);
 });
 
 test('a long stroke does not read layout or rebuild DOM per sample', async ({ page }) => {
-  await page.getByRole('button', { name: '新建画布', exact: true }).click();
-  await page.getByRole('button', { name: '手写', exact: true }).click();
+  await page.getByRole('button', { name: 'New canvas', exact: true }).click();
+  await page.getByRole('button', { name: 'Pen', exact: true }).click();
   const result = await page.evaluate(async () => {
     Element.prototype.setPointerCapture = () => {};
     Element.prototype.hasPointerCapture = () => false;
@@ -126,17 +129,17 @@ test('independent capture window crops and hands off an image question without o
       body: 'data: {"type":"response.output_text.delta","delta":"Image received"}\n\ndata: {"type":"response.completed"}\n\n',
     });
   });
-  await page.getByRole('button', { name: '模型设置', exact: true }).click();
-  await page.getByLabel('服务地址', { exact: true }).fill('https://capture.test/v1');
-  await page.getByLabel('模型名称', { exact: true }).fill('vision-test');
+  await page.getByRole('button', { name: '配置模型', exact: true }).click();
+  await page.getByLabel('Base URL', { exact: true }).fill('https://capture.test/v1');
+  await page.getByLabel('Model ID', { exact: true }).fill('vision-test');
   await page.getByLabel('API Key', { exact: true }).fill('test-secret');
   await page.getByRole('button', { name: '保存' }).click();
   const popupEvent = page.waitForEvent('popup');
-  await page.getByRole('button', { name: '打开独立摘录窗口', exact: true }).click();
+  await page.getByRole('button', { name: '摘录窗口', exact: true }).click();
   const popup = await popupEvent;
   await expect(popup.locator('.capture-window')).toBeVisible();
   await expect(popup.locator('.app-shell')).toHaveCount(0);
-  await expect(popup.getByRole('switch', { name: '同步到当前画布' })).not.toBeChecked();
+  await expect(popup.getByRole('switch', { name: 'Sync to canvas' })).not.toBeChecked();
   const image = await page.evaluate(() => {
     const canvas = document.createElement('canvas');
     canvas.width = 400;
@@ -153,23 +156,23 @@ test('independent capture window crops and hands off an image question without o
     mimeType: 'image/png',
     buffer: Buffer.from(image.split(',')[1], 'base64'),
   });
-  const box = (await popup.getByAltText('待框选的截图').boundingBox())!;
+  const box = (await popup.getByAltText('Capture preview').boundingBox())!;
   await popup.mouse.move(box.x + 5, box.y + 5);
   await popup.mouse.down();
   await popup.mouse.move(box.x + box.width * 0.45, box.y + box.height - 5);
   await popup.mouse.up();
-  await popup.getByRole('textbox', { name: '摘录问题' }).fill('Explain the red part');
-  await popup.getByRole('button', { name: '提问', exact: true }).click();
-  await expect(popup.getByLabel('摘录回答')).toContainText('Image received');
+  await popup.getByRole('textbox', { name: '输入问题…' }).fill('Explain the red part');
+  await popup.getByRole('button', { name: '发送', exact: true }).click();
+  await expect(popup.getByLabel('摘录窗口')).toContainText('Image received');
   await expect(page.locator('[data-node-id]')).toHaveCount(3);
-  await popup.getByRole('button', { name: '继续编辑摘录', exact: true }).click();
-  await popup.getByRole('switch', { name: '同步到当前画布' }).check();
-  await popup.getByRole('button', { name: '提问', exact: true }).click();
+  await popup.getByRole('button', { name: 'Edit capture', exact: true }).click();
+  await popup.getByRole('switch', { name: 'Sync to canvas' }).check();
+  await popup.getByRole('button', { name: '发送', exact: true }).click();
   await expect(page.locator('[data-node-id]')).toHaveCount(4);
   const question = page.locator('[data-kind=dialog]').last();
   await expect(question).toHaveAttribute('data-status', 'answered');
   await expect(question).toContainText('Image received');
-  await expect(popup.getByLabel('摘录回答')).toContainText('Image received');
+  await expect(popup.getByLabel('摘录窗口')).toContainText('Image received');
   await expect(question.locator('.reference-chip')).toHaveCount(0);
   expect(JSON.stringify(requests)).toContain('input_image');
   expect(JSON.stringify(requests)).toContain('Explain the red part');
@@ -184,8 +187,8 @@ test('independent capture window crops and hands off an image question without o
 });
 
 test('Pencil actions switch the previous tool and dismiss the palette normally', async ({ page }) => {
-  await page.getByRole('button', { name: '手写', exact: true }).click();
-  await page.getByRole('button', { name: '平移', exact: true }).click();
+  await page.getByRole('button', { name: 'Pen', exact: true }).click();
+  await page.getByRole('button', { name: 'Pan', exact: true }).click();
   await page.evaluate(() =>
     window.dispatchEvent(new CustomEvent('graphicllm:pencil', { detail: 'previous' })),
   );
@@ -193,7 +196,7 @@ test('Pencil actions switch the previous tool and dismiss the palette normally',
   await page.evaluate(() =>
     window.dispatchEvent(new CustomEvent('graphicllm:pencil', { detail: 'palette' })),
   );
-  await expect(page.getByRole('menu', { name: '画笔选项', exact: true })).toBeVisible();
+  await expect(page.getByRole('menu', { name: 'Pen options', exact: true })).toBeVisible();
   await page.mouse.click(1300, 800);
-  await expect(page.getByRole('menu', { name: '画笔选项', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('menu', { name: 'Pen options', exact: true })).toHaveCount(0);
 });

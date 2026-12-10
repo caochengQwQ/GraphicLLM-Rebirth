@@ -174,7 +174,10 @@ export function editTurnContext(node: GraphNode, turnId: string) {
   const index = node.turns.findIndex((turn) => turn.id === turnId && turn.status === 'answered');
   if (index < 0) return;
   const turn = node.turns[index];
-  const previous = node.turns.slice(0, index).reverse().find((item) => item.status === 'answered');
+  const previous = node.turns
+    .slice(0, index)
+    .reverse()
+    .find((item) => item.status === 'answered');
   return {
     turn,
     sources: previous
@@ -300,29 +303,31 @@ export interface VisibleEdge {
   from: GraphNode;
   to: GraphNode;
   reference: Reference;
+  referenceIndex: number;
   collapsedIds: string[];
 }
 export function visibleEdges(canvas: Canvas): VisibleEdge[] {
   const map = new Map(canvas.nodes.map((n) => [n.id, n]));
   const result: VisibleEdge[] = [];
   for (const target of canvas.nodes.filter((n) => !n.archivedAt && !n.collapsed)) {
-    const walk = (ref: Reference, hidden: string[], seen: Set<string>, edgeRef: Reference) => {
+    const walk = (ref: Reference, hidden: string[], seen: Set<string>, edgeRef: Reference, index: number) => {
       if (seen.has(ref.sourceId)) return;
       const source = map.get(ref.sourceId);
       if (!source || source.archivedAt) return;
       if (source.collapsed) {
         const next = new Set([...seen, source.id]);
-        source.references.forEach((upstream) => walk(upstream, [...hidden, source.id], next, edgeRef));
+        source.references.forEach((upstream) => walk(upstream, [...hidden, source.id], next, edgeRef, index));
       } else
         result.push({
           id: `${source.id}-${edgeRef.id}-${hidden.join('-')}`,
           from: source,
           to: target,
           reference: hidden.length ? { ...edgeRef, selection: ref.selection } : edgeRef,
+          referenceIndex: index,
           collapsedIds: hidden,
         });
     };
-    target.references.forEach((ref) => walk(ref, [], new Set(), ref));
+    target.references.forEach((ref, index) => walk(ref, [], new Set(), ref, index));
   }
   return result;
 }

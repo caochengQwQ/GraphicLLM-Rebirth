@@ -44,9 +44,9 @@ module.exports = function installCapture({ getMain, ensureMain, preload, develop
       height: 720,
       minWidth: 340,
       minHeight: 520,
-      title: 'GraphicLLM · 摘录助手',
+      title: 'GraphicLLM · 摘录窗口',
       alwaysOnTop: true,
-      backgroundColor: '#f5f8f8',
+      backgroundColor: '#F5F4F0',
       webPreferences: options,
     });
     protect(helper);
@@ -99,7 +99,7 @@ module.exports = function installCapture({ getMain, ensureMain, preload, develop
         resizable: false,
         alwaysOnTop: true,
         skipTaskbar: true,
-        backgroundColor: '#17251e',
+        backgroundColor: '#F5F4F0',
         webPreferences: options,
       });
       protect(overlay);

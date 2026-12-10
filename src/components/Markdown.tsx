@@ -23,7 +23,7 @@ function MarkdownImage({ src, alt, title }: { src?: string; alt?: string; title?
     <img
       className="markdown-image"
       src={src}
-      alt={alt || '文档图片'}
+      alt={alt || 'Image'}
       title={title}
       referrerPolicy="no-referrer"
       draggable={false}
@@ -42,7 +42,7 @@ function followHeading(event: MouseEvent<HTMLAnchorElement>, href?: string) {
   const heading = [...(surface?.querySelectorAll<HTMLElement>('[id]') ?? [])].find(
     (element) => element.id === `markdown-${id}` || element.id === id,
   );
-  const scroll = heading?.closest<HTMLElement>('.node-scroll,.source-preview,.capture-answer');
+  const scroll = heading?.closest<HTMLElement>('.node-scroll,.source-preview,.capture-receipt');
   if (!heading || !scroll) return;
   const scale = scroll.getBoundingClientRect().width / scroll.offsetWidth;
   scroll.scrollTop += (heading.getBoundingClientRect().top - scroll.getBoundingClientRect().top) / scale;

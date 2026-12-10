@@ -1,7 +1,6 @@
 import { useLayoutEffect, useRef, type PointerEvent } from 'react';
-import { ArrowUpRight, X } from 'lucide-react';
+import { ArrowUpRight } from 'lucide-react';
 import { bounds, pathD, selectionToolbarPosition } from '../../core/geometry';
-import { store } from '../../core/store';
 import type { InputSource } from '../../core/types';
 import { findSurface, visibleSelectionRects } from '../../services/selection';
 import type { DockingView } from './useDockingView';
@@ -73,12 +72,7 @@ export function SelectionOverlay({
     <>
       {selection && selection.selection.kind !== 'whole' && (
         <div ref={popover} className="selection-popover" data-controls>
-          <span>
-            {selection.selection.kind === 'text' ? '文字片段' : '区域选区'}
-            <small>{selection.selection.quote ? `${selection.selection.quote.length} 字` : '图像'}</small>
-          </span>
           <button
-            style={{ fontSize: 12 }}
             onPointerDown={(event) => startArrow(event, [selection])}
             onClick={(event) => {
               if (event.detail === 0) referenceQuestion([selection]);
@@ -86,15 +80,6 @@ export function SelectionOverlay({
           >
             <ArrowUpRight size={17} />
             引出提问
-          </button>
-          <button
-            aria-label="取消"
-            onClick={() => {
-              store.interact({ activeSelection: undefined });
-              window.getSelection()?.removeAllRanges();
-            }}
-          >
-            <X size={13} />
           </button>
         </div>
       )}

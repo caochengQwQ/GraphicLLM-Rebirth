@@ -69,7 +69,7 @@ try {
   assert.equal(application.windows().length, 1);
   await page.keyboard.press(`${modifier}+Shift+t`);
   await expect(page.locator('[data-node-id]')).toHaveCount(1);
-  await page.getByRole('button', { name: /^关闭画布：新画布/ }).click();
+  await page.getByRole('button', { name: /^Close canvas: 新画布/ }).click();
   await expect(page.locator('[data-node-id]')).toHaveCount(1);
   await page.mouse.click(700, 320, { button: 'right' });
   await page.getByRole('menuitem', { name: '新建对话', exact: true }).click();
@@ -84,12 +84,14 @@ try {
   await expect(chatInput).toHaveValue('draft plus');
   await chatInput.fill('');
 
-  await page.getByRole('button', { name: '模型设置', exact: true }).click();
-  await page.getByLabel('服务地址', { exact: true }).fill(`http://127.0.0.1:${server.address().port}/v1`);
-  await page.getByLabel('模型名称', { exact: true }).fill('desktop-test-model');
+  await page.getByRole('button', { name: '配置模型', exact: true }).click();
+  await page.getByLabel('Base URL', { exact: true }).fill(`http://127.0.0.1:${server.address().port}/v1`);
+  await page.getByLabel('Model ID', { exact: true }).fill('desktop-test-model');
   await page.getByLabel('API Key', { exact: true }).fill('desktop-test-key');
   await page.getByRole('button', { name: '保存', exact: true }).click();
-  const port = await page.getByRole('button', { name: '引出引用：desktop-notes', exact: true }).boundingBox();
+  const port = await page
+    .getByRole('button', { name: 'Reference: desktop-notes', exact: true })
+    .boundingBox();
   await page.mouse.move(port.x + port.width / 2, port.y + port.height / 2);
   await page.mouse.down();
   await page.mouse.move(685, 705, { steps: 12 });

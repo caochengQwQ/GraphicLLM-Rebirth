@@ -5,14 +5,14 @@ import { readFile } from 'node:fs/promises';
 import { markdownDocument, embeddedPng } from '../fixtures/markdown';
 
 async function addSource(page: Page) {
-  await page.getByRole('button', { name: '画布菜单', exact: true }).click();
+  await page.getByRole('button', { name: 'Canvas menu', exact: true }).click();
   await page.getByRole('menuitem', { name: '导入文档', exact: true }).click();
 }
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
   await expect(page.getByTestId('canvas')).toBeVisible();
-  await page.getByRole('button', { name: '新建画布', exact: true }).click();
+  await page.getByRole('button', { name: 'New canvas', exact: true }).click();
 });
 
 test('imports Markdown, renders offline, follows a local heading, and survives portable save/restore', async ({
@@ -47,7 +47,7 @@ test('imports Markdown, renders offline, follows a local heading, and survives p
   await node.locator('.node-scroll').evaluate((element) => (element.scrollTop = 0));
   await page.screenshot({ path: 'test-results/markdown-document.png' });
 
-  await page.getByRole('button', { name: '导出工作区', exact: true }).click();
+  await page.getByRole('button', { name: '导出', exact: true }).click();
   const saving = page.waitForEvent('download');
   await page.getByRole('button', { name: /工程文件 \(.gllm\)/ }).click();
   const bundle = (await (await saving).path())!;
@@ -56,7 +56,7 @@ test('imports Markdown, renders offline, follows a local heading, and survives p
     (item: { canvasId: string }) => item.canvasId === manifest.workspace.activeCanvasId,
   );
   expect(saved).toMatchObject({ content: markdownDocument, documentFormat: 'markdown' });
-  await page.getByRole('button', { name: '新建画布', exact: true }).click();
+  await page.getByRole('button', { name: 'New canvas', exact: true }).click();
   await page.locator('input[accept=".gllm,.json"]').setInputFiles(bundle);
   await confirmImport(page);
   await expect(node.locator('table')).toHaveCount(1);
@@ -68,16 +68,16 @@ test('imports Markdown, renders offline, follows a local heading, and survives p
 test('previews pasted documents and preserves plain-text formatting', async ({ page }) => {
   await addSource(page);
   await page.getByRole('button', { name: '粘贴内容', exact: true }).click();
-  await page.getByLabel('标题', { exact: true }).fill('Pasted reading');
-  await page.getByLabel('内容', { exact: true }).fill(markdownDocument);
-  await page.getByRole('button', { name: '预览效果', exact: true }).click();
-  await expect(page.getByLabel('文档预览').locator('table')).toHaveCount(1);
-  await page.getByLabel('文档格式', { exact: true }).selectOption('text');
-  await expect(page.getByLabel('文档预览').locator('table')).toHaveCount(0);
-  await expect(page.getByLabel('文档预览')).toContainText('# Markdown reading');
-  await page.getByRole('button', { name: '继续编辑', exact: true }).click();
-  await expect(page.getByLabel('内容', { exact: true })).toHaveValue(markdownDocument);
-  await page.getByRole('button', { name: '添加到画布', exact: true }).click();
+  await page.getByLabel('Title', { exact: true }).fill('Pasted reading');
+  await page.getByLabel('Content', { exact: true }).fill(markdownDocument);
+  await page.getByRole('button', { name: 'Preview', exact: true }).click();
+  await expect(page.getByLabel('Preview').locator('table')).toHaveCount(1);
+  await page.getByRole('combobox', { name: 'Format', exact: true }).selectOption('text');
+  await expect(page.getByLabel('Preview').locator('table')).toHaveCount(0);
+  await expect(page.getByLabel('Preview')).toContainText('# Markdown reading');
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await expect(page.getByLabel('Content', { exact: true })).toHaveValue(markdownDocument);
+  await page.getByRole('button', { name: '保存', exact: true }).click();
   const node = page.locator('[data-kind=document]');
   await expect(node.locator('.plain-text-content')).toContainText('# Markdown reading');
   await expect.poll(async () => (await readingState(page)).canvases.at(-1)?.nodes.length).toBe(1);
@@ -105,7 +105,7 @@ test('blocks external Markdown images and keeps text reference offsets stable', 
   expect(requests).toBe(0);
   await node.locator('p').last().selectText();
   await node.locator('p').last().dispatchEvent('pointerup', { pointerType: 'mouse' });
-  await expect(page.locator('.selection-popover')).toContainText('文字片段');
+  await expect(page.locator('.selection-popover')).toHaveText('引出提问');
   const handle = (await page.getByRole('button', { name: '引出提问' }).boundingBox())!;
   await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
   await page.mouse.down();

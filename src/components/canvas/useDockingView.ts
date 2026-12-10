@@ -24,7 +24,7 @@ export function useDockingView(
   toolbar: RefObject<HTMLDivElement | null>,
 ) {
   const [size, setSize] = useState({ width: 1200, height: 800 });
-  const [toolbarHeight, setToolbarHeight] = useState(46);
+  const [toolbarHeight, setToolbarHeight] = useState(40);
   const [revision, setRevision] = useState(0);
   const frame = useRef(0);
   const reveal = useRef<InputSource | undefined>(undefined);
@@ -54,7 +54,9 @@ export function useDockingView(
     observer.observe(element);
     measure();
     const tools = toolbar.current;
-    const toolbarObserver = new ResizeObserver(() => setToolbarHeight(tools?.offsetHeight ?? 46));
+    const toolbarObserver = new ResizeObserver(() => {
+      if (tools) setToolbarHeight(tools.offsetHeight);
+    });
     if (tools) toolbarObserver.observe(tools);
     return () => {
       observer.disconnect();

@@ -45,7 +45,7 @@ export function usePlacement(
     const { insets } = view.dock;
     const middle = view.size.width - insets.left - insets.right;
     const margin = Math.min(16, middle * 0.04);
-    const top = Math.min(21 + view.toolbarHeight + 64, view.size.height * 0.4);
+    const top = Math.min(24 + view.toolbarHeight + 64, view.size.height * 0.4);
     const area = {
       x: insets.left + margin,
       y: top,
@@ -72,12 +72,8 @@ export function usePlacement(
 
   const referenceQuestion = (sources: InputSource[]) => {
     if (store.get().interaction.readOnly) return;
-    const problem = sourceProblem(view.canvas, sources);
     cancel();
-    if (problem) {
-      onToast(problem);
-      return;
-    }
+    if (sourceProblem(view.canvas, sources)) return;
     const token = request.current;
     void persistSelectionSources(sources).then(
       (saved) => {
@@ -113,7 +109,6 @@ export function usePlacement(
   const applyArrow = (result: ArrowResult, point: Point, previousVia: string[], ink?: InkArrowEdit) => {
     if (result.kind === 'invalid') {
       cancel();
-      if (!ink) onToast(result.message);
       return;
     }
     const removeInk = new Set(ink?.strokeIds);

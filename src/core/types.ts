@@ -323,7 +323,7 @@ export function defaultCanvasView(canvasId: string): CanvasViewState {
     dockFollowPaused: { left: false, right: false },
     dockOffsets: { left: 0, right: 0 },
     dockBaselines: {},
-    referenceOpacity: 0.28,
+    referenceOpacity: 0.2,
   };
 }
 

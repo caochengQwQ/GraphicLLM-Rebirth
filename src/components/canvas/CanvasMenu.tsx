@@ -1,12 +1,4 @@
-import {
-  ClipboardPaste,
-  Download,
-  FileText,
-  LayoutTemplate,
-  MessageSquare,
-  Plus,
-  type LucideIcon,
-} from 'lucide-react';
+import { ClipboardPaste, FileText, LayoutTemplate, MessageSquare, type LucideIcon } from 'lucide-react';
 import type { RefObject } from 'react';
 import { autoLayout } from '../../core/graph';
 import { store } from '../../core/store';
@@ -22,16 +14,12 @@ export function CanvasMenu({
   clipboard,
   onNewQuestion,
   onAdd,
-  onNewCanvas,
-  onFiles,
 }: {
   view: DockingView;
   anchor: RefObject<HTMLButtonElement | null>;
   clipboard: CanvasClipboard;
   onNewQuestion: (at: Point) => void;
   onAdd: (at: Point) => void;
-  onNewCanvas: () => void;
-  onFiles: () => void;
 }) {
   const { contextMenu, readOnly } = store.get().interaction;
   if (!contextMenu) return null;
@@ -56,13 +44,11 @@ export function CanvasMenu({
       close={close}
       anchor={anchor}
       point={screen}
-      label="画布右键菜单"
+      label="画布"
       className="canvas-context-menu"
     >
       {!readOnly && item(MessageSquare, '新建对话', () => onNewQuestion(world))}
       {item(FileText, '导入文档', () => onAdd(world), readOnly)}
-      {item(LayoutTemplate, '自动布局', () => store.canvas(view.canvas.id, autoLayout), readOnly)}
-      <hr />
       {item(
         ClipboardPaste,
         '粘贴内容',
@@ -72,28 +58,7 @@ export function CanvasMenu({
         },
         readOnly || !clipboardState.get(),
       )}
-      {item(Plus, '新建空白画布', onNewCanvas, readOnly)}
-      {item(Download, '保存与导出', onFiles)}
-      <hr />
-      <label className="reference-opacity" data-controls>
-        <span>
-          引用高亮透明度 <output>{Math.round((1 - view.canvas.view.referenceOpacity) * 100)}%</output>
-        </span>
-        <input
-          type="range"
-          disabled={readOnly}
-          aria-label="引用高亮透明度"
-          min="0"
-          max="100"
-          value={Math.round((1 - view.canvas.view.referenceOpacity) * 100)}
-          onChange={(event) =>
-            store.view(view.canvas.id, (view) => ({
-              ...view,
-              referenceOpacity: 1 - Number(event.target.value) / 100,
-            }))
-          }
-        />
-      </label>
+      {item(LayoutTemplate, '自动布局', () => store.canvas(view.canvas.id, autoLayout), readOnly)}
     </FloatingMenu>
   );
 }

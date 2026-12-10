@@ -18,8 +18,6 @@ The PDF renderer evaluation describes the current upstream repository's Apache-2
 Additional runtime dependencies used for workspace and PDF export:
 
 - fflate: MIT; `node_modules/fflate/LICENSE`.
-- html-to-image: MIT; `node_modules/html-to-image/LICENSE`.
-- jsPDF: MIT; `node_modules/jspdf/LICENSE`.
 
 Additional runtime dependencies used for Markdown rendering:
 

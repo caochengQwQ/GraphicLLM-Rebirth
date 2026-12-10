@@ -13,9 +13,9 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('the selection menu exposes only the free lasso switch', async ({ page }) => {
-  await page.getByRole('button', { name: '选择方式', exact: true }).click();
-  const menu = page.getByRole('menu', { name: '选择方式菜单', exact: true });
-  const toggle = menu.getByRole('switch', { name: '自由套索', exact: true });
+  await page.getByRole('button', { name: 'Selection shape', exact: true }).click();
+  const menu = page.getByRole('menu', { name: 'Selection shape', exact: true });
+  const toggle = menu.getByRole('switch', { name: 'Lasso', exact: true });
   await expect(menu.getByRole('switch')).toHaveCount(1);
   await expect(menu.getByRole('radio')).toHaveCount(0);
   await expect(toggle).not.toBeChecked();
@@ -41,7 +41,7 @@ test('text mode uses native glyph selection and creates a text-focused question'
   await page.mouse.move(positions.to.x, positions.to.y, { steps: 15 });
   await expect(page.locator('.marquee')).toHaveCount(0);
   await page.mouse.up();
-  await expect(page.locator('.selection-popover')).toContainText('文字片段');
+  await expect(page.locator('.selection-popover')).toHaveText('引出提问');
   await page.getByRole('button', { name: '引出提问' }).click();
   const workspace = await readWorkspace(page);
   expect(workspace.canvases[0].nodes.at(-1)!.references[0].selection.kind).toBe('text');
@@ -60,7 +60,7 @@ test('Alt drag in the body selects a rectangle without selecting the window', as
   await expect(page.locator('.gesture-layer .marquee')).toBeVisible();
   await page.mouse.up();
   await page.keyboard.up('Alt');
-  await expect(page.locator('.selection-popover')).toContainText('区域选区');
+  await expect(page.locator('.selection-popover')).toHaveText('引出提问');
   await expect(source).not.toHaveClass(/node-selected/);
 });
 
@@ -77,7 +77,7 @@ test('the title bar and six-pixel border select nodes with Shift', async ({ page
 });
 
 test('one marquee selects a complete window and ink for movement, deletion and undo', async ({ page }) => {
-  await page.getByRole('button', { name: '新建画布', exact: true }).click();
+  await page.getByRole('button', { name: 'New canvas', exact: true }).click();
   await page.getByRole('button', { name: '导入文档', exact: true }).click();
   await page.locator('dialog input[type=file]').setInputFiles({
     name: 'selection.md',
@@ -86,14 +86,14 @@ test('one marquee selects a complete window and ink for movement, deletion and u
   });
   const source = page.locator('[data-kind=document]');
   const box = (await source.boundingBox())!;
-  await page.getByRole('button', { name: '手写', exact: true }).click();
+  await page.getByRole('button', { name: 'Pen', exact: true }).click();
   await drag(page, { x: box.x + 80, y: box.y + 105 }, { x: box.x + 180, y: box.y + 110 });
   const inkStart = { x: box.x + box.width + 45, y: box.y + 230 };
   await drag(page, inkStart, { x: inkStart.x + 90, y: inkStart.y + 30 });
   await expect(page.locator('.ink-layer')).toHaveAttribute('data-ink-count', '2');
   const from = { x: box.x - 20, y: box.y - 15 },
     to = { x: inkStart.x + 125, y: box.y + box.height + 20 };
-  await page.getByRole('button', { name: '选择', exact: true }).click();
+  await page.getByRole('button', { name: 'Select', exact: true }).click();
   await drag(page, from, { x: box.x + 75, y: box.y + 160 });
   await expect(source).not.toHaveClass(/node-selected/);
   await page.keyboard.press('Escape');
@@ -123,7 +123,7 @@ test('one marquee selects a complete window and ink for movement, deletion and u
     .poll(async () => (await readWorkspace(page)).canvases.at(-1)!.nodes[0].x)
     .toBe(before.nodes[0].x);
   expect((await readWorkspace(page)).canvases.at(-1)!.ink).toEqual(before.ink);
-  await page.getByRole('button', { name: '删除选中内容', exact: true }).click();
+  await page.getByRole('button', { name: '删除', exact: true }).click();
   await expect(page.locator('[data-node-id]')).toHaveCount(0);
   await expect(page.locator('.ink-layer')).toHaveAttribute('data-ink-count', '0');
   await page.getByRole('button', { name: '撤销', exact: true }).click();

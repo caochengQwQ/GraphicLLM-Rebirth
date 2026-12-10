@@ -222,8 +222,6 @@ export function usePointerRouter({
       placement.place(client);
       return;
     }
-    if (target.closest('button,input,textarea,a,.node-menu')) return;
-
     if (event.pointerType === 'touch') {
       if (touches.current.size >= 2 && !touches.current.has(event.pointerId)) {
         event.preventDefault();
@@ -251,6 +249,7 @@ export function usePointerRouter({
         return;
       }
     }
+    if (target.closest('button,input,textarea,a,.node-menu')) return;
 
     const scroll = target.closest<HTMLElement>('.node-scroll,.pdf-scroll');
     if (tool === 'hand' || space.current || event.button === 1) {

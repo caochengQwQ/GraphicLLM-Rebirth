@@ -1,14 +1,15 @@
-import { useLayoutEffect, useMemo, useState, type PointerEvent } from 'react';
+import { useLayoutEffect, useMemo, useState, type CSSProperties, type PointerEvent } from 'react';
 import { displayOffset, dockSide } from '../../core/docking';
 import { curve, edgeAnchor } from '../../core/geometry';
 import type { VisibleEdge } from '../../core/graph';
-import { referenceColor, REFERENCE_COLORS } from '../../core/references';
+import { referenceColor, referenceColorSlot, REFERENCE_COLOR_COUNT } from '../../core/references';
 import { store } from '../../core/store';
 import { NODE_SIZES, type ArrowState, type InputSource, type Point, type Rect } from '../../core/types';
 import { findSurface, selectionRect } from '../../services/selection';
 import type { DockingView } from './useDockingView';
 
 type Anchor = Point & { clipped: boolean };
+const arrowhead = 'M 0 0 L 9 4.5 L 0 9 L 2.2 4.5 Z';
 
 const nodeElement = (view: DockingView, id: string) =>
   view.root.current?.querySelector<HTMLElement>(`.node-window[data-node-id="${CSS.escape(id)}"]`);
@@ -58,8 +59,7 @@ function measureEdge(view: DockingView, edge: VisibleEdge) {
     edge.reference.id,
   );
   if (!from) return;
-  const index = edge.to.references.findIndex(({ id }) => id === edge.reference.id);
-  const inlet = { ...body, y: body.y + 22 + Math.max(0, Math.min(2, index)) * 42, height: 0 };
+  const inlet = { ...body, y: body.y + 22 + Math.min(2, edge.referenceIndex) * 42, height: 0 };
   const to = view.toWorld(edgeAnchor(rect, body, inlet, from.x > target.x + target.width / 2));
   const offset = displayOffset(view.canvas.view, view.bindings, edge.to.id);
   const route = edge.reference.route && { ...edge.reference.route, y: edge.reference.route.y + offset };
@@ -76,12 +76,14 @@ export function EdgeLayer({
   view,
   edges,
   readOnly,
+  selected,
   startRoute,
   onArchivedSource,
 }: {
   view: DockingView;
   edges: VisibleEdge[];
   readOnly: boolean;
+  selected: ReadonlySet<string>;
   startRoute: (event: PointerEvent, targetId: string, referenceId: string) => void;
   onArchivedSource: (id: string) => void;
 }) {
@@ -113,72 +115,65 @@ export function EdgeLayer({
         height="1"
       >
         <defs>
-          {REFERENCE_COLORS.map((color, index) => (
-            <marker
-              key={color}
-              id={`reference-arrow-${index}`}
-              markerWidth="9"
-              markerHeight="9"
-              refX="8"
-              refY="4.5"
-              orient="auto"
-            >
-              <path d="M0 1 L8 4.5 L0 8" fill="none" stroke={color} strokeWidth="1.5" />
-            </marker>
-          ))}
-          <marker id="arrowhead" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto">
-            <path d="M0 1 L8 4.5 L0 8" fill="none" stroke="#0F766E" strokeWidth="1.5" />
-          </marker>
+          {Array.from({ length: REFERENCE_COLOR_COUNT }, (_, index) => {
+            const slot = referenceColorSlot(index);
+            return <EdgeMarker key={slot} id={`reference-arrow-${slot}`} color={referenceColor(slot)} />;
+          })}
+          <EdgeMarker id="arrowhead" color="var(--accent-primary)" />
         </defs>
         {measured.map(({ edge, from, to, route, mid }) => {
-          const color = referenceColor(edge.reference.id);
+          const slot = referenceColorSlot(edge.referenceIndex);
+          const label = `已折叠 ${edge.collapsedIds.length} 个节点`;
+          const onRoute = (event: PointerEvent) => startRoute(event, edge.to.id, edge.reference.id);
           return (
             <g
               key={edge.id}
-              className="reference-edge"
+              className={`reference-edge ${selected.has(edge.to.id) ? 'edge-selected' : ''}`}
               data-edge-id={edge.id}
               data-reference-id={edge.reference.id}
+              style={
+                {
+                  '--reference-color': referenceColor(slot),
+                  '--route-hit-radius': `${22 / v.zoom}px`,
+                } as CSSProperties
+              }
             >
               <path
                 d={curve(from, to, route)}
-                fill="none"
-                style={
-                  {
-                    '--edge-color': color,
-                    stroke: from.clipped ? 'color-mix(in srgb, var(--edge-color) 45%, transparent)' : color,
-                  } as React.CSSProperties
-                }
-                strokeWidth="1.7"
+                className={from.clipped ? 'edge-clipped' : undefined}
+                vectorEffect="non-scaling-stroke"
                 strokeDasharray={from.clipped ? '5 5' : undefined}
-                markerEnd={
-                  from.clipped ? undefined : `url(#reference-arrow-${REFERENCE_COLORS.indexOf(color)})`
-                }
+                markerEnd={from.clipped ? undefined : `url(#reference-arrow-${slot})`}
               />
               {!readOnly && (
-                <circle
-                  className="route-handle"
-                  cx={mid.x}
-                  cy={mid.y}
-                  r={5}
-                  onPointerDown={(event) => startRoute(event, edge.to.id, edge.reference.id)}
-                >
-                  <title>拖动调整箭头走向</title>
-                </circle>
+                <>
+                  <circle
+                    className="route-touch-target"
+                    data-controls
+                    cx={mid.x}
+                    cy={mid.y}
+                    r="0"
+                    onPointerDown={onRoute}
+                  />
+                  <circle className="route-handle" cx={mid.x} cy={mid.y} r="5" onPointerDown={onRoute}>
+                    <title>Adjust route</title>
+                  </circle>
+                </>
               )}
               {!readOnly && edge.collapsedIds.length > 0 && (
                 <g
                   className="collapsed-marker"
                   role="button"
                   tabIndex={0}
-                  aria-label={`展开 ${edge.collapsedIds.length} 个折叠节点`}
+                  aria-label={label}
                   onClick={() => expand(edge.collapsedIds)}
                   onKeyDown={(event) => {
                     if (event.key === 'Enter') expand(edge.collapsedIds);
                   }}
                 >
-                  <rect x={mid.x - 45} y={mid.y - 14} width="90" height="28" rx="12" />
-                  <text x={mid.x} y={mid.y + 4} textAnchor="middle" style={{ fontSize: 12 }}>
-                    展开 {edge.collapsedIds.length} 步
+                  <rect x={mid.x - 60} y={mid.y - 14} width="120" height="28" rx="9999" />
+                  <text x={mid.x} y={mid.y + 4} textAnchor="middle">
+                    {label}
                   </text>
                 </g>
               )}
@@ -198,16 +193,35 @@ export function EdgeLayer({
             className="archived-source"
             data-controls
             onClick={() => onArchivedSource(sourceId)}
-            style={{
-              left: rect.x * v.zoom + v.x - 2,
-              top: (rect.y + Math.min(92, rect.height / 2)) * v.zoom + v.y + index * 26,
-            }}
+            style={
+              {
+                left: rect.x * v.zoom + v.x - 2,
+                top: (rect.y + Math.min(92, rect.height / 2)) * v.zoom + v.y,
+                '--archive-index': index,
+              } as CSSProperties
+            }
           >
             已归档来源
           </button>
         ));
       })}
     </>
+  );
+}
+
+function EdgeMarker({ id, color }: { id: string; color: string }) {
+  return (
+    <marker
+      id={id}
+      markerUnits="userSpaceOnUse"
+      markerWidth="9"
+      markerHeight="9"
+      refX="9"
+      refY="4.5"
+      orient="auto"
+    >
+      <path d={arrowhead} fill={color} />
+    </marker>
   );
 }
 
@@ -228,9 +242,9 @@ export function ArrowPreview({ view, arrow }: { view: DockingView; arrow: ArrowS
         <path key={index} className="arrow-preview" d={curve(start, arrow.to)} markerEnd="url(#arrowhead)" />
       ))}
       {arrow.kind === 'placing' ? (
-        <rect className="placement-ghost" {...size} vectorEffect="non-scaling-stroke" />
+        <rect className="placement-ghost" {...size} rx="12" vectorEffect="non-scaling-stroke" />
       ) : (
-        <circle cx={arrow.to.x} cy={arrow.to.y} r="5" fill="#0F766E" />
+        <circle cx={arrow.to.x} cy={arrow.to.y} r="5" fill="var(--accent-primary)" />
       )}
     </svg>
   );

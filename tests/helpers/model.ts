@@ -5,9 +5,9 @@ export function sseAnswer(answer: string) {
 }
 
 export async function configureModel(page: Page, baseUrl: string, key = 'test-secret') {
-  await page.getByRole('button', { name: '模型设置', exact: true }).click();
-  await page.getByLabel('服务地址', { exact: true }).fill(baseUrl);
-  await page.getByLabel('模型名称', { exact: true }).fill('test-model');
+  await page.getByRole('button', { name: '配置模型', exact: true }).click();
+  await page.getByLabel('Base URL', { exact: true }).fill(baseUrl);
+  await page.getByLabel('Model ID', { exact: true }).fill('test-model');
   await page.getByLabel('API Key', { exact: true }).fill(key);
   await page.getByRole('button', { name: '保存', exact: true }).click();
 }

@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef } f
 import type { Canvas, InkPoint, InkStroke, Point, Rect } from '../core/types';
 import { bounds } from '../core/geometry';
 import { drawInk, inkGeometry, inkPath, inkSurfaceKey, segments } from '../core/ink';
+import { DEFAULT_INK_COLOR, SELECTED_INK_COLOR } from '../core/inkColors';
 
 export interface InkLayerHandle {
   preview: (points?: InkPoint[], color?: string, width?: number) => void;
@@ -95,7 +96,7 @@ export const InkLayer = forwardRef<InkLayerHandle, Props>(function InkLayer(prop
           paths.current.set(stroke, cached);
         }
         const marked = selectedIds.has(stroke.id);
-        context.fillStyle = marked ? '#1D4ED8' : stroke.color;
+        context.fillStyle = marked ? SELECTED_INK_COLOR : stroke.color;
         cached.paths.forEach((path) => context.fill(path));
         if (marked && cached.bounds) {
           const box = cached.bounds;
@@ -105,7 +106,7 @@ export const InkLayer = forwardRef<InkLayerHandle, Props>(function InkLayer(prop
       if (selectionCorners.length) {
         const rect = bounds(selectionCorners);
         const zoom = canvas.view.viewport.zoom;
-        context.strokeStyle = '#1D4ED8';
+        context.strokeStyle = SELECTED_INK_COLOR;
         context.lineWidth = 1 / zoom;
         context.setLineDash([5 / zoom, 4 / zoom]);
         context.strokeRect(rect.x - 8, rect.y - 8, rect.width + 16, rect.height + 16);
@@ -114,7 +115,7 @@ export const InkLayer = forwardRef<InkLayerHandle, Props>(function InkLayer(prop
     });
   };
 
-  const preview = (points?: InkPoint[], color = '#1C1F22', width = 3) => {
+  const preview = (points?: InkPoint[], color: string = DEFAULT_INK_COLOR, width = 3) => {
     pending.current = points ? { points, color, width } : undefined;
     if (liveFrame.current) return;
     liveFrame.current = requestAnimationFrame(() => {
@@ -201,7 +202,7 @@ export const InkLayer = forwardRef<InkLayerHandle, Props>(function InkLayer(prop
   }, [props.root]);
 
   return (
-    <div className="ink-layer" aria-label="画布笔迹" data-ink-count={props.canvas.ink.length}>
+    <div className="ink-layer" aria-hidden="true" data-ink-count={props.canvas.ink.length}>
       <canvas ref={committed} style={{ width: props.width, height: props.height }} />
       <canvas ref={live} className="ink-live" style={{ width: props.width, height: props.height }} />
     </div>

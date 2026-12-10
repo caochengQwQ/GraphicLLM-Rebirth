@@ -1,4 +1,4 @@
-import { useState, type ButtonHTMLAttributes } from 'react';
+import { useState, type ButtonHTMLAttributes, type Ref } from 'react';
 import {
   autoUpdate,
   flip,
@@ -10,30 +10,44 @@ import {
   useFocus,
   useHover,
   useInteractions,
+  useMergeRefs,
   useRole,
+  type Placement,
 } from '@floating-ui/react';
 
 export function TooltipButton({
   tooltip,
+  placement = 'right',
+  ref,
   children,
   ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & { tooltip: string }) {
+}: ButtonHTMLAttributes<HTMLButtonElement> & {
+  tooltip: string;
+  placement?: Placement;
+  ref?: Ref<HTMLButtonElement>;
+}) {
   const [open, setOpen] = useState(false);
   const { refs, floatingStyles, context } = useFloating({
     open,
     onOpenChange: setOpen,
-    placement: 'right',
+    placement,
     whileElementsMounted: autoUpdate,
-    middleware: [offset(10), flip(), shift({ padding: 8 })],
+    middleware: [offset(8), flip(), shift({ padding: 8 })],
   });
-  const hover = useHover(context, { delay: { open: 100, close: 0 }, move: false });
-  const focus = useFocus(context);
+  const reference = useMergeRefs([refs.setReference, ref]);
+  const hover = useHover(context, {
+    enabled: matchMedia('(hover: hover) and (pointer: fine)').matches,
+    mouseOnly: true,
+    delay: { open: 100, close: 0 },
+    move: false,
+  });
+  const focus = useFocus(context, { visibleOnly: true });
   const dismiss = useDismiss(context);
   const role = useRole(context, { role: 'tooltip' });
   const { getReferenceProps, getFloatingProps } = useInteractions([hover, focus, dismiss, role]);
   return (
     <>
-      <button ref={refs.setReference} {...getReferenceProps(props)}>
+      <button ref={reference} {...getReferenceProps({ 'aria-label': tooltip, ...props })}>
         {children}
       </button>
       {open && (

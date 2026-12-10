@@ -136,7 +136,7 @@ export async function saveNativeFile(blob: Blob, filename: string, share = true,
   if (share) {
     const { Share } = await import('@capacitor/share');
     try {
-      await Share.share({ title: safeName, url: result.uri, dialogTitle: '保存或分享文件' });
+      await Share.share({ title: safeName, url: result.uri, dialogTitle: '导出' });
     } catch (error) {
       if (!/cancel|取消|dismiss/i.test((error as Error).message)) throw error;
     }

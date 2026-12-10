@@ -1,7 +1,8 @@
-import { useRef, type RefObject } from 'react';
+import { useRef, type CSSProperties, type RefObject } from 'react';
 import {
   ChevronDown,
   Eraser,
+  Fingerprint,
   Hand,
   MoreHorizontal,
   MousePointer2,
@@ -12,8 +13,10 @@ import {
   Undo2,
 } from 'lucide-react';
 import { executeHistoryCommand, store } from '../../core/store';
+import { INK_COLORS } from '../../core/inkColors';
 import { FloatingMenu } from '../FloatingMenu';
 import { SelectionOptions } from '../SelectionOptions';
+import { TooltipButton } from '../TooltipButton';
 import type { DockingView } from './useDockingView';
 import type { InkGestures } from './useInkGestures';
 import type { CanvasTool } from './usePointerRouter';
@@ -52,13 +55,18 @@ export function CanvasToolbar({
       ref={toolbar}
       className="canvas-toolbar"
       data-controls
-      style={{ left: view.centerX, top: view.dock.insets.top + 21 }}
+      style={{
+        left: view.centerX,
+        top: view.dock.insets.top + 24,
+        maxWidth: view.size.width - view.dock.insets.left - view.dock.insets.right - 16,
+      }}
     >
-      <button
+      <TooltipButton
         ref={menuAnchor}
+        tooltip="画布"
+        placement="bottom"
         aria-expanded={!!contextMenu}
-        aria-label="画布菜单"
-        title="画布菜单（也可在空白处右键或长按）"
+        aria-label="Canvas menu"
         onClick={() => {
           const box = menuAnchor.current?.getBoundingClientRect();
           if (!box) return;
@@ -77,32 +85,32 @@ export function CanvasToolbar({
         }}
       >
         <MoreHorizontal size={18} />
-      </button>
-      <button
-        title="选择 (V)"
-        aria-label="选择"
-        className={tool === 'select' ? 'active' : ''}
+      </TooltipButton>
+      <TooltipButton
+        tooltip="Select (V)"
+        placement="bottom"
+        aria-label="Select"
+        aria-pressed={tool === 'select'}
         onClick={() => setTool('select')}
       >
         <MousePointer2 size={18} />
-        <span>选择</span>
-      </button>
-      <button
+      </TooltipButton>
+      <TooltipButton
         ref={shapeAnchor}
+        tooltip="Selection shape"
+        placement="bottom"
         aria-expanded={selection.menuOpen}
-        className="shape-menu-button"
-        aria-label="选择方式"
         onClick={() => selection.setMenuOpen(!selection.menuOpen)}
       >
         <ChevronDown size={13} />
-      </button>
+      </TooltipButton>
       {selection.menuOpen && (
         <FloatingMenu
           open
           close={() => selection.setMenuOpen(false)}
           anchor={shapeAnchor}
           className="shape-menu"
-          label="选择方式菜单"
+          label="Selection shape"
         >
           <SelectionOptions
             lasso={selection.lasso}
@@ -113,59 +121,62 @@ export function CanvasToolbar({
           />
         </FloatingMenu>
       )}
-      <button
-        title="平移 (H / 按住空格)"
-        aria-label="平移"
-        className={tool === 'hand' ? 'active' : ''}
+      <TooltipButton
+        tooltip="Pan (H / Space)"
+        placement="bottom"
+        aria-label="Pan"
+        aria-pressed={tool === 'hand'}
         onClick={() => setTool('hand')}
       >
         <Hand size={18} />
-      </button>
-      <span className="tool-divider" />
-      <button
-        title="手写 (P)"
-        aria-label="手写"
+      </TooltipButton>
+      <span className="tool-divider" aria-hidden="true" />
+      <TooltipButton
+        tooltip="Pen (P)"
+        placement="bottom"
+        aria-label="Pen"
         disabled={readOnly}
-        className={tool === 'pen' ? 'active' : ''}
+        aria-pressed={tool === 'pen'}
         onClick={() => setTool('pen')}
       >
         <PenLine size={18} />
-        <span>手写</span>
-      </button>
+      </TooltipButton>
       {(tool === 'pen' || tool === 'eraser') && (
-        <button
-          className={`touch-only ${fingerInk ? 'active' : ''}`}
-          aria-label="手指书写"
+        <TooltipButton
+          className="touch-only"
+          tooltip="Draw with touch"
+          placement="bottom"
           aria-pressed={fingerInk}
           onClick={() => setFingerInk(!fingerInk)}
         >
-          手指
-        </button>
+          <Fingerprint size={18} />
+        </TooltipButton>
       )}
-      <button
-        title="橡皮擦 · 整笔擦除 (E)"
-        aria-label="橡皮擦"
+      <TooltipButton
+        tooltip="Eraser (E)"
+        placement="bottom"
+        aria-label="Eraser"
         disabled={readOnly}
-        className={tool === 'eraser' ? 'active' : ''}
+        aria-pressed={tool === 'eraser'}
         onClick={() => setTool('eraser')}
       >
         <Eraser size={18} />
-      </button>
-      <button
+      </TooltipButton>
+      <TooltipButton
         ref={paletteAnchor}
-        title="画笔选项"
-        aria-label="画笔选项"
+        tooltip="Pen options"
+        placement="bottom"
         disabled={readOnly}
         aria-expanded={palette}
         onClick={() => setPalette(!palette)}
       >
         <Palette size={18} />
-      </button>
+      </TooltipButton>
       <FloatingMenu
         open={palette}
         close={() => setPalette(false)}
         anchor={paletteAnchor}
-        label="画笔选项"
+        label="Pen options"
         className="pen-palette"
       >
         <div className="palette-tools">
@@ -174,25 +185,27 @@ export function CanvasToolbar({
               setTool('pen');
               setPalette(false);
             }}
+            aria-label="Pen"
           >
-            画笔
+            <PenLine size={16} />
           </button>
           <button
             onClick={() => {
               setTool('eraser');
               setPalette(false);
             }}
+            aria-label="Eraser"
           >
-            橡皮擦
+            <Eraser size={16} />
           </button>
         </div>
         <div className="palette-colors">
-          {['#1C1F22', '#0F766E', '#DC2626', '#2563EB', '#D97706', '#7C3AED'].map((color) => (
+          {INK_COLORS.map((color, index) => (
             <button
               key={color}
-              aria-label={`笔色 ${color}`}
+              aria-label={`Ink color ${color}`}
               aria-pressed={color === ink.color}
-              style={{ background: color }}
+              style={{ '--ink-color': `var(--ink-${index + 1})` } as CSSProperties}
               onClick={() => ink.setColor(color)}
             />
           ))}
@@ -206,32 +219,32 @@ export function CanvasToolbar({
         </div>
       </FloatingMenu>
       {tool === 'pen' && (
-        <button
-          className={`gesture-toggle ${ink.recognize ? 'active' : ''}`}
+        <TooltipButton
+          tooltip="Recognize gestures"
+          placement="bottom"
           aria-pressed={ink.recognize}
           onClick={() => ink.setRecognize(!ink.recognize)}
         >
           <Scan size={15} />
-          识别手势
-        </button>
+        </TooltipButton>
       )}
-      <span className="tool-divider" />
-      <button
-        title="撤销 (⌘Z)"
-        aria-label="撤销"
+      <span className="tool-divider" aria-hidden="true" />
+      <TooltipButton
+        tooltip="撤销"
+        placement="bottom"
         disabled={!store.canUndo()}
         onClick={() => executeHistoryCommand('undo')}
       >
         <Undo2 size={17} />
-      </button>
-      <button
-        title="重做 (⇧⌘Z)"
-        aria-label="重做"
+      </TooltipButton>
+      <TooltipButton
+        tooltip="Redo"
+        placement="bottom"
         disabled={!store.canRedo()}
         onClick={() => executeHistoryCommand('redo')}
       >
         <Redo2 size={17} />
-      </button>
+      </TooltipButton>
     </div>
   );
 }

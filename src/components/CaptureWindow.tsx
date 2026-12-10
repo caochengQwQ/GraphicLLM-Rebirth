@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Camera, ClipboardPaste, Crop, ImagePlus, Send, X } from 'lucide-react';
+import { Camera, ClipboardPaste, Crop, ImagePlus, Pencil, Send, X } from 'lucide-react';
 import {
   captureOverlay,
   cropImage,
@@ -16,6 +16,7 @@ import { bounds } from '../core/geometry';
 import { readSavedWorkspace } from '../services/persistence';
 import type { CaptureResult } from '../core/types';
 import { Markdown } from './Markdown';
+import { TooltipButton } from './TooltipButton';
 
 export function CaptureWindow() {
   const [image, setImage] = useState<string>(),
@@ -38,7 +39,7 @@ export function CaptureWindow() {
     try {
       setImage(await imageFromFile(file));
       setRegion(undefined);
-      setMessage('拖动框选需要的区域，未框选时使用整张图片。');
+      setMessage('');
     } catch (error) {
       setMessage((error as Error).message);
     }
@@ -134,9 +135,6 @@ export function CaptureWindow() {
       setReceiptId(id);
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       setReceipt(undefined);
-      setMessage(
-        syncToCanvas ? '已发送到主窗口，画布会自动接收。' : '内容留在摘录助手中，当前画布不会添加节点。',
-      );
       setImage(undefined);
       setRegion(undefined);
       setQuestion('');
@@ -161,9 +159,8 @@ export function CaptureWindow() {
           return;
         }
       }
-      setMessage('剪贴板里没有图片。可以直接粘贴或拖入截图。');
-    } catch {
-      setMessage('请使用系统粘贴操作，或拖入／选择一张截图。');
+    } catch (error) {
+      setMessage((error as Error).message);
     }
   };
   return (
@@ -178,18 +175,19 @@ export function CaptureWindow() {
       }}
     >
       <header>
-        <div>
-          <strong>摘录助手</strong>
-          <small>框选内容，独立提问</small>
-        </div>
+        <strong>摘录窗口</strong>
         {overlay && (
-          <button aria-label="取消截图" onClick={() => void window.graphicllmDesktop?.cancelCapture()}>
+          <button
+            className="icon-button"
+            aria-label="取消"
+            onClick={() => void window.graphicllmDesktop?.cancelCapture()}
+          >
             <X size={20} />
           </button>
         )}
         {!overlay && (
-          <button aria-label="打开主画布" onClick={() => void openMainWindow()}>
-            打开画布
+          <button className="secondary-button" onClick={() => void openMainWindow()}>
+            画布
           </button>
         )}
       </header>
@@ -198,20 +196,20 @@ export function CaptureWindow() {
           <input
             type="checkbox"
             role="switch"
-            aria-label="同步到当前画布"
+            aria-label="Sync to canvas"
             checked={syncToCanvas}
             onChange={(event) => setSyncToCanvas(event.target.checked)}
           />
-          <span>
-            同步到当前画布
-            <small>{syncToCanvas ? '之后提交的摘录会添加到画布' : '关闭时仅在此窗口保留和提问'}</small>
-          </span>
+          当前画布
         </label>
       )}
       {!overlay && (
         <div className="capture-buttons">
           {!isNativeApp() && (
-            <button
+            <TooltipButton
+              className="icon-button"
+              tooltip="Capture screen"
+              placement="bottom"
               onClick={async () => {
                 try {
                   const value = await screenImage();
@@ -225,17 +223,24 @@ export function CaptureWindow() {
               }}
             >
               <Camera size={17} />
-              截取屏幕
-            </button>
+            </TooltipButton>
           )}
-          <button onClick={() => void pasteImage()}>
+          <TooltipButton
+            className="icon-button"
+            tooltip="粘贴内容"
+            placement="bottom"
+            onClick={() => void pasteImage()}
+          >
             <ClipboardPaste size={17} />
-            粘贴图片
-          </button>
-          <button onClick={() => picker.current?.click()}>
+          </TooltipButton>
+          <TooltipButton
+            className="icon-button"
+            tooltip="Open image"
+            placement="bottom"
+            onClick={() => picker.current?.click()}
+          >
             <ImagePlus size={17} />
-            选择图片
-          </button>
+          </TooltipButton>
         </div>
       )}
       <input
@@ -269,7 +274,7 @@ export function CaptureWindow() {
               setRegion(undefined);
             }}
           >
-            <img ref={preview} src={image} alt="待框选的截图" draggable={false} />
+            <img ref={preview} src={image} alt="Capture preview" draggable={false} />
             {region && (
               <div
                 className="capture-region"
@@ -283,22 +288,14 @@ export function CaptureWindow() {
             )}
           </div>
         ) : (
-          <div className="capture-empty">
-            <Crop size={34} />
-            <h2>把内容带到这里</h2>
-            <p>
-              {isNativeApp()
-                ? '系统截图后拷贝并粘贴到这里，也可以拖入图片。将这个窗口与阅读 App 并排使用。'
-                : '截取屏幕、粘贴图片，或拖入截图。'}
-              <br />
-              {syncToCanvas ? '主画布会收到你提交的内容。' : '默认独立使用，可开启同步后将内容加入画布。'}
-            </p>
+          <div className="capture-empty" aria-hidden="true">
+            <Crop size={24} />
           </div>
         )}
       </section>
       {overlay ? (
         <footer>
-          <span>拖动框选 · Esc 取消</span>
+          <span>Esc 取消</span>
           <button
             className="primary-button"
             disabled={!region || region.width < 0.003 || region.height < 0.003}
@@ -306,32 +303,34 @@ export function CaptureWindow() {
               if (image) await window.graphicllmDesktop?.finishCapture(await selectedImage());
             }}
           >
-            使用选区
+            保存
           </button>
         </footer>
       ) : (
         <>
-          {image && (
-            <button className="capture-reset" onClick={() => setRegion(undefined)}>
-              取消框选，使用整张
+          {region && (
+            <button className="ghost-button capture-reset" onClick={() => setRegion(undefined)}>
+              取消
             </button>
           )}
-          <label className="capture-question">
-            关于这张图的问题
-            <textarea
-              aria-label="摘录问题"
-              value={question}
-              onChange={(event) => setQuestion(event.target.value)}
-              placeholder="例如：解释选中的公式…"
-              rows={3}
-            />
-          </label>
+          <textarea
+            className="capture-question"
+            aria-label="输入问题…"
+            value={question}
+            onChange={(event) => setQuestion(event.target.value)}
+            placeholder="输入问题…"
+            rows={3}
+          />
           <footer>
-            <button disabled={!image || busy} onClick={() => void send('image')}>
-              {syncToCanvas ? '添加图片节点' : '保留摘录'}
+            <button className="secondary-button" disabled={!image || busy} onClick={() => void send('image')}>
+              保存
             </button>
-            <button disabled={!image || busy} onClick={() => void send('question')}>
-              {syncToCanvas ? '新建问题' : '准备问题'}
+            <button
+              className="secondary-button"
+              disabled={!image || busy}
+              onClick={() => void send('question')}
+            >
+              新建对话
             </button>
             <button
               className="primary-button"
@@ -339,19 +338,24 @@ export function CaptureWindow() {
               onClick={() => void send('ask')}
             >
               <Send size={16} />
-              提问
+              发送
             </button>
           </footer>
         </>
       )}
       {receipt && (
-        <section className="capture-receipt prose" aria-label="摘录回答">
+        <section className="capture-receipt prose" aria-label="摘录窗口">
           {receipt.question && <strong>{receipt.question}</strong>}
-          {receiptImage && <img className="markdown-image" src={receiptImage} alt="已保留的摘录" />}
+          {receiptImage && <img className="markdown-image" src={receiptImage} alt="Capture" />}
           {receipt.answer && <Markdown>{receipt.answer}</Markdown>}
-          {receipt.error && <p>{receipt.error}</p>}
-          <button
-            className="secondary-button"
+          {receipt.error && (
+            <p className="inline-error" role="alert">
+              {receipt.error}
+            </p>
+          )}
+          <TooltipButton
+            className="icon-button"
+            tooltip="Edit capture"
             disabled={receipt.status === 'streaming'}
             onClick={() => {
               setImage(receiptImage);
@@ -361,8 +365,8 @@ export function CaptureWindow() {
               setReceipt(undefined);
             }}
           >
-            继续编辑摘录
-          </button>
+            <Pencil size={16} />
+          </TooltipButton>
         </section>
       )}
       {message && (

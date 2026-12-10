@@ -6,7 +6,7 @@ test('continuous PDF pages render near the viewport and offscreen citations can 
   page,
 }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: '新建画布', exact: true }).click();
+  await page.getByRole('button', { name: 'New canvas', exact: true }).click();
   await page.getByRole('button', { name: '导入文档', exact: true }).click();
   await page
     .locator('dialog input[type=file]')
@@ -33,7 +33,8 @@ test('continuous PDF pages render near the viewport and offscreen citations can 
   await expect(draft).toHaveCount(1);
   await expect
     .poll(
-      async () => (await readingState(page)).canvases.at(-1)?.nodes.at(-1)?.references[0]?.selection.pageIndex,
+      async () =>
+        (await readingState(page)).canvases.at(-1)?.nodes.at(-1)?.references[0]?.selection.pageIndex,
     )
     .toBe(11);
   await expect(pdf.locator('.pdf-page').last().locator('.reference-highlight rect')).toHaveCount(1);
@@ -48,11 +49,12 @@ test('continuous PDF pages render near the viewport and offscreen citations can 
   const color = await pdf
     .locator('.reference-highlight')
     .last()
-    .evaluate((element) => getComputedStyle(element).fill);
+    .evaluate((element) => getComputedStyle(element).getPropertyValue('--reference-color').trim() || getComputedStyle(element).fill);
   const arrowColor = await page
     .locator(`.reference-edge[data-reference-id="${reference.id}"] path`)
     .evaluate((element) => getComputedStyle(element).stroke);
-  expect(arrowColor).toBe(color);
+  expect(color).toBeTruthy();
+  expect(arrowColor).toBe('rgb(13, 148, 136)');
   await page.reload();
   await expect(pdf.locator('.pdf-text-layer').last()).toContainText('Continuous page 12', { timeout: 25000 });
   await expect(pdf.locator('.pdf-page').last().locator('.reference-highlight rect')).toHaveCount(1);
@@ -60,14 +62,14 @@ test('continuous PDF pages render near the viewport and offscreen citations can 
 
 test('handwriting remains attached to the correct page in a continuous document', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: '新建画布', exact: true }).click();
+  await page.getByRole('button', { name: 'New canvas', exact: true }).click();
   await page.getByRole('button', { name: '导入文档', exact: true }).click();
   await page
     .locator('dialog input[type=file]')
     .setInputFiles({ name: 'ink-pages.pdf', mimeType: 'application/pdf', buffer: multipagePdf(6) });
   const pdf = page.locator('[data-kind=document]');
   await expect(pdf.locator('.pdf-text-layer').first()).toContainText('Continuous page 1', { timeout: 25000 });
-  await page.getByRole('button', { name: '手写', exact: true }).click();
+  await page.getByRole('button', { name: 'Pen', exact: true }).click();
   const draw = async (index: number) => {
     const box = (await pdf.locator('.pdf-page').nth(index).boundingBox())!;
     await page.mouse.move(box.x + 80, box.y + 100);

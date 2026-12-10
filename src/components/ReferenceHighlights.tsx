@@ -1,6 +1,6 @@
 import { useEffect, useState, type RefObject } from 'react';
 import type { Point, Rect } from '../core/types';
-import type { ReferenceHighlight } from '../core/references';
+import { referenceFill, type ReferenceHighlight } from '../core/references';
 import { selectionRects } from '../services/selection';
 
 export function ReferenceHighlights({
@@ -59,8 +59,7 @@ export function ReferenceHighlights({
           key={region.id}
           className="reference-highlight"
           data-reference-id={region.id}
-          fill={region.color}
-          fillOpacity={opacity}
+          fill={referenceFill(region.color, opacity)}
         >
           {region.polygon?.length ? (
             <polygon points={region.polygon.map((p) => `${p.x},${p.y}`).join(' ')} />

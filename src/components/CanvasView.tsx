@@ -1,16 +1,16 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Network, Plus } from 'lucide-react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { dockSide } from '../core/docking';
 import { visibleEdges } from '../core/graph';
-import { referenceColor, type ReferenceHighlight } from '../core/references';
+import { referenceColor, referenceColorSlot, type ReferenceHighlight } from '../core/references';
 import { ScrollGesture } from '../core/scrollGesture';
 import { modalOpen } from '../core/shortcuts';
 import { store, useWorkspaceSelector } from '../core/store';
-import { NODE_SIZES, type Canvas, type GraphNode, type InputSource, type Point } from '../core/types';
+import type { Canvas, GraphNode, InputSource, Point } from '../core/types';
 import { InkLayer, type InkLayerHandle } from './InkLayer';
 import { NodeWindow, type NodeActions } from './NodeWindow';
 import { CanvasActions, GestureCorrection, ZoomControls } from './canvas/CanvasActions';
 import { CanvasMenu } from './canvas/CanvasMenu';
+import { CanvasStart } from './canvas/CanvasStart';
 import { CanvasToolbar } from './canvas/CanvasToolbar';
 import { ArrowPreview, EdgeLayer } from './canvas/EdgeLayer';
 import { SelectionOverlay } from './canvas/SelectionOverlay';
@@ -40,8 +40,8 @@ interface Props {
   onPasteContent: (text: string, at: Point) => void;
   onPasteFiles: (files: File[], at: Point) => void;
   onConfigure: () => void;
-  onNewCanvas: () => void;
-  onFiles: () => void;
+  openWorkspaceDisabled: boolean;
+  onOpenWorkspace: () => void;
   locate?: InputSource & { nonce: number };
 }
 
@@ -168,7 +168,7 @@ export function CanvasView(props: Props) {
       const group = groups.get(edge.from.id) ?? [];
       group.push({
         id: edge.reference.id,
-        color: referenceColor(edge.reference.id),
+        color: referenceColor(referenceColorSlot(edge.referenceIndex)),
         selection: edge.reference.selection,
       });
       groups.set(edge.from.id, group);
@@ -179,7 +179,10 @@ export function CanvasView(props: Props) {
         prior &&
         values.length === prior.length &&
         values.every(
-          (value, index) => value.id === prior[index].id && value.selection === prior[index].selection,
+          (value, index) =>
+            value.id === prior[index].id &&
+            value.selection === prior[index].selection &&
+            value.color === prior[index].color,
         )
       )
         groups.set(id, prior);
@@ -228,6 +231,13 @@ export function CanvasView(props: Props) {
   const shown = canvas.nodes.filter((node) => !node.archivedAt && !node.collapsed);
   const collapsed = canvas.nodes.filter((node) => node.collapsed && !node.archivedAt);
   const selected = new Set(selectedNodeIds);
+  const annotatedQuestions = useMemo(() => {
+    const turns = new Set<string>();
+    for (const { anchor } of canvas.ink) {
+      if (anchor?.kind === 'text' && anchor.blockIndex === 0 && anchor.turnId) turns.add(anchor.turnId);
+    }
+    return turns;
+  }, [canvas.ink]);
   const renderNode = (node: GraphNode) => {
     const dock = dockSide(canvas.view, node.id);
     const rect = view.dock.rects.get(node.id) ?? view.display.get(node.id);
@@ -245,7 +255,7 @@ export function CanvasView(props: Props) {
         focus={props.focusId === node.id}
         selection={activeSelection?.sourceId === node.id ? activeSelection.selection : undefined}
         highlights={nodeHighlights.get(node.id) ?? noHighlights}
-        joint={(view.bindings.get(node.id)?.size ?? 0) > 1}
+        firstQuestionAnnotated={annotatedQuestions.has(node.turns[0]?.id)}
         opacity={canvas.view.referenceOpacity}
         readOnly={readOnly}
         configured={props.configured}
@@ -260,20 +270,17 @@ export function CanvasView(props: Props) {
       className={`canvas tool-${tool} ${arrowState.kind === 'placing' ? 'is-placing' : ''}`}
       data-testid="canvas"
       data-region-selecting={!!selection.drawing}
+      data-grid-hidden={v.zoom < 0.45}
       tabIndex={0}
-      aria-label="工作画布"
+      aria-label="画布"
       onContextMenu={router.contextMenu}
       onPointerDownCapture={router.down}
       onClickCapture={router.click}
       onPointerMove={router.move}
       onPointerUp={(event) => router.up(event.nativeEvent)}
       onPointerCancel={router.cancelPointer}
-      style={{ backgroundPosition: `${v.x}px ${v.y}px`, backgroundSize: `${24 * v.zoom}px ${24 * v.zoom}px` }}
+      style={{ '--grid-position': `${v.x}px ${v.y}px`, '--grid-size': `${24 * v.zoom}px` } as CSSProperties}
     >
-      <div className="canvas-breadcrumb">
-        工作空间 <span>/</span> {canvas.title}
-        <small>{canvas.nodes.filter((node) => !node.archivedAt).length} 个窗口</small>
-      </div>
       <CanvasToolbar
         view={view}
         toolbar={toolbar}
@@ -301,13 +308,19 @@ export function CanvasView(props: Props) {
         view={view}
         edges={edges}
         readOnly={readOnly}
+        selected={selected}
         startRoute={router.startRoute}
         onArchivedSource={props.onArchivedSource}
       />
       <div
         key={canvas.id}
         className="canvas-world"
-        style={{ transform: `translate(${v.x}px, ${v.y}px) scale(${v.zoom})`, zIndex: 1 }}
+        style={
+          {
+            transform: `translate(${v.x}px, ${v.y}px) scale(${v.zoom})`,
+            '--node-scale': v.zoom,
+          } as CSSProperties
+        }
       >
         {shown.filter((node) => !view.dock.rects.has(node.id)).map(renderNode)}
       </div>
@@ -334,36 +347,7 @@ export function CanvasView(props: Props) {
       <GestureCorrection view={view} correction={ink.correction} />
       <CanvasMenu view={view} anchor={menuAnchor} clipboard={clipboard} {...props} />
       {!canvas.nodes.some((node) => !node.archivedAt) && !canvas.ink.length && (
-        <div className="empty-canvas">
-          <div className="empty-symbol">
-            <Network size={33} />
-          </div>
-          {!props.configured && <h2>尚未连接 AI 模型</h2>}
-          {!readOnly && (
-            <>
-              {!props.configured && (
-                <button className="secondary-button" onClick={props.onConfigure}>
-                  去配置
-                </button>
-              )}
-              <button className="primary-button" onClick={() => props.onAdd()}>
-                <Plus size={16} />
-                导入文档
-              </button>
-              <button
-                className="secondary-button"
-                onClick={() =>
-                  props.onNewQuestion({
-                    x: (view.size.width / 2 - v.x) / v.zoom - NODE_SIZES.M.width / 2,
-                    y: (180 - v.y) / v.zoom,
-                  })
-                }
-              >
-                新建对话
-              </button>
-            </>
-          )}
-        </div>
+        <CanvasStart view={view} readOnly={readOnly} onError={props.onToast} {...props} />
       )}
       {!readOnly && collapsed.length > 0 && (
         <button
@@ -376,15 +360,9 @@ export function CanvasView(props: Props) {
             }))
           }
         >
-          已折叠 {collapsed.length} 个节点 · 全部展开
+          已折叠 {collapsed.length} 个节点
         </button>
       )}
-      <div
-        className="canvas-hint"
-        style={{ left: view.dock.insets.left + 30, bottom: view.dock.insets.bottom + 24 }}
-      >
-        {tool === 'pen' && !ink.recognize ? '自由书写 · 开启「识别手势」可将圈选与箭头转为操作' : ''}
-      </div>
       <ZoomControls view={view} />
     </div>
   );

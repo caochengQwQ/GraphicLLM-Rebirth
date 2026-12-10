@@ -161,7 +161,7 @@ if (primaryInstance)
         minWidth: 760,
         minHeight: 580,
         title: 'GraphicLLM',
-        backgroundColor: '#f5f6f9',
+        backgroundColor: '#F5F4F0',
         webPreferences: {
           preload: path.join(__dirname, 'preload.cjs'),
           contextIsolation: true,

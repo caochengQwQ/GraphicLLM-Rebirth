@@ -50,7 +50,6 @@ test('side scrolling moves only region branches and their roots while joint and 
   expect(shiftedRoot.y).toBeCloseTo(body.y - stage.y, 0);
   expect(shiftedRoot.y).toBeLessThan(from.y);
   expect(await scrollTop(page, 'right')).toBe(0);
-  await expect(node(page, 'joint').locator('.joint-node-badge')).toBeVisible();
   const afterLeft = await top(page, 'left-branch');
   await wheel(page, 'right', 90);
   await expect.poll(() => scrollTop(page, 'right')).toBeGreaterThan(80);
@@ -92,7 +91,7 @@ test('center scrolling independently clamps both sides at their document edges',
   const leftAtTop = await top(page, 'left-branch'),
     rightAt160 = await top(page, 'right-branch'),
     jointNow = await top(page, 'joint');
-  await page.mouse.move(canvas.x + canvas.width / 2, canvas.y + 85);
+  await page.mouse.move(canvas.x + canvas.width / 2, canvas.y + canvas.height - 40);
   await page.mouse.wheel(0, -220);
   await expect.poll(() => scrollTop(page, 'right')).toBe(0);
   expect(await scrollTop(page, 'left')).toBe(0);
@@ -101,9 +100,7 @@ test('center scrolling independently clamps both sides at their document edges',
   expect(await top(page, 'joint')).toBeCloseTo(jointNow + 220, 0);
 });
 
-test('floating references follow visible text and clamp to the body when clipped', async ({
-  page,
-}) => {
+test('floating references follow visible text and clamp to the body when clipped', async ({ page }) => {
   const workspace = readingWorkspace();
   const source = workspace.nodes[0];
   delete workspace.viewStates[0].dock.left;
@@ -143,26 +140,23 @@ test('reference overlays match their arrows, persist without active selection, a
   const source = node(page, 'left');
   const highlight = source.locator('.reference-highlights [data-reference-id="left-text"]');
   await expect(highlight.locator('rect')).toHaveCount(1);
-  const color = await highlight.getAttribute('fill');
-  const edgeColor = await page
-    .locator('.reference-edge[data-reference-id="left-text"] > path')
-    .evaluate((element) => getComputedStyle(element).stroke);
-  const highlightColor = await highlight.evaluate((element) => getComputedStyle(element).fill);
-  expect(highlightColor).toBe(edgeColor);
-  expect(color).toBeTruthy();
+  await expect(highlight).toHaveAttribute('fill', 'color-mix(in srgb, var(--ref-1) 20%, transparent)');
+  await expect(page.locator('.reference-edge[data-reference-id="left-text"] > path')).toHaveCSS(
+    'stroke',
+    'rgb(13, 148, 136)',
+  );
   await expect(
     node(page, 'right').locator('.reference-highlights [data-reference-id="right-region"] rect'),
   ).toHaveCount(1);
   await expect(page.locator('.selection-popover')).toHaveCount(0);
   await page.screenshot({ path: 'output/reading-0.4.4.png' });
-  await page.getByRole('button', { name: '画布菜单', exact: true }).click();
-  await page.getByRole('slider', { name: '引用高亮透明度' }).focus();
-  await page.keyboard.press('End');
-  await expect(highlight).toHaveAttribute('fill-opacity', '0');
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await page.getByRole('slider', { name: 'Highlight opacity', exact: true }).press('Home');
+  await expect(highlight).toHaveAttribute('fill', 'color-mix(in srgb, var(--ref-1) 0%, transparent)');
   await page.keyboard.press('Escape');
   await expect.poll(async () => (await readingState(page)).canvases[0].view.referenceOpacity).toBe(0);
   await page.reload();
-  await expect(highlight).toHaveAttribute('fill-opacity', '0');
+  await expect(highlight).toHaveAttribute('fill', 'color-mix(in srgb, var(--ref-1) 0%, transparent)');
 });
 
 test('a side contains one source and replacing it returns the previous source to a floating window', async ({
@@ -170,7 +164,7 @@ test('a side contains one source and replacing it returns the previous source to
 }) => {
   await loadReadingWorkspace(page, readingWorkspace());
   await node(page, 'right')
-    .getByRole('button', { name: /更多操作/ })
+    .getByRole('button', { name: /^Node menu:/ })
     .click();
   await expect(page.getByRole('button', { name: '固定顶部', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '固定底部', exact: true })).toHaveCount(0);

@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { store } from '../../core/store';
+import { canCollapse } from '../../core/graph';
 import { lastAnswered, wholeSource, type GraphNode } from '../../core/types';
 import type { DockingView } from './useDockingView';
 import type { InkGestures } from './useInkGestures';
@@ -37,7 +38,7 @@ export function CanvasActions({
   onDelete: () => void;
 }) {
   const { arrowState, readOnly, selectedInkIds, selectedNodeIds } = store.get().interaction;
-  const bar = { top: view.dock.insets.top + view.toolbarHeight + 30, left: view.centerX };
+  const bar = { top: view.dock.insets.top + view.toolbarHeight + 32, left: view.centerX };
   if (arrowState.kind === 'placing')
     return (
       <div className="placement-banner" role="status" data-controls style={bar}>
@@ -57,19 +58,11 @@ export function CanvasActions({
       data-controls
       style={bar}
     >
-      <span>
-        {[
-          nodes.length ? `已选 ${nodes.length} 个节点` : '',
-          selectedInkIds.length ? `${selectedInkIds.length} 笔` : '',
-        ]
-          .filter(Boolean)
-          .join(' · ')}
-      </span>
       {nodes.length > 0 && (
         <>
           <button
-            title="复制节点（Ctrl/Cmd+C）"
-            aria-label="复制节点"
+            title="复制"
+            aria-label="复制"
             onClick={() => {
               view.root.current?.focus();
               document.execCommand('copy');
@@ -78,8 +71,8 @@ export function CanvasActions({
             <Copy size={14} />
           </button>
           <button
-            title="剪切节点（Ctrl/Cmd+X）"
-            aria-label="剪切节点"
+            title="Cut (⌘X / Ctrl+X)"
+            aria-label="Cut"
             onClick={() => {
               view.root.current?.focus();
               document.execCommand('cut');
@@ -98,7 +91,8 @@ export function CanvasActions({
             引出提问
           </button>
           <button
-            title="归档选中节点"
+            title="归档"
+            aria-label="归档"
             onClick={() => {
               onArchive(selectedNodeIds);
               clear();
@@ -106,28 +100,34 @@ export function CanvasActions({
           >
             <Archive size={15} />
           </button>
-          <button title="折叠中间节点" onClick={() => onCollapse(selectedNodeIds)}>
+          <button
+            title="折叠"
+            aria-label="折叠"
+            disabled={!nodes.some((node) => canCollapse(view.canvas, node.id))}
+            onClick={() => onCollapse(selectedNodeIds)}
+          >
             <Network size={15} />
           </button>
         </>
       )}
       {selectedInkIds.length > 0 && (
         <>
-          <button aria-label="复制笔迹" onClick={ink.copy}>
+          <button title="复制" aria-label={nodes.length ? 'Copy ink' : '复制'} onClick={ink.copy}>
             <Copy size={16} />
           </button>
-          <button onClick={ink.question}>用笔迹提问</button>
+          <button
+            title="引出提问"
+            aria-label={nodes.length ? 'Ask about ink' : '引出提问'}
+            onClick={ink.question}
+          >
+            <ArrowUpRight size={15} />
+          </button>
         </>
       )}
-      <button
-        title="删除（Cmd/Ctrl+Backspace / Delete）"
-        className="danger-action"
-        aria-label={nodes.length ? (selectedInkIds.length ? '删除选中内容' : '删除选中节点') : '删除笔迹'}
-        onClick={onDelete}
-      >
+      <button title="删除" className="danger-action" aria-label="删除" onClick={onDelete}>
         <Trash2 size={15} />
       </button>
-      <button title="取消选择" aria-label={nodes.length ? '取消选择' : '取消笔迹选择'} onClick={clear}>
+      <button title="取消" aria-label="取消" onClick={clear}>
         <X size={14} />
       </button>
     </div>
@@ -150,7 +150,6 @@ export function GestureCorrection({
       style={{
         position: 'absolute',
         zIndex: 18,
-        fontSize: 12,
         left: Math.max(8, Math.min(view.size.width - 100, x + correction.point.x * zoom + 8)),
         top: Math.max(8, Math.min(view.size.height - 36, y + correction.point.y * zoom + 8)),
       }}
@@ -174,17 +173,17 @@ export function ZoomControls({ view }: { view: DockingView }) {
     <div
       className="zoom-controls"
       data-controls
-      style={{ right: view.dock.insets.right + 27, bottom: view.dock.insets.bottom + 20 }}
+      style={{ right: view.dock.insets.right + 24, bottom: view.dock.insets.bottom + 16 }}
     >
-      <button title="缩小画布" aria-label="缩小画布" onClick={() => zoom(v.zoom / 1.2)}>
+      <button title="Zoom out" aria-label="Zoom out" onClick={() => zoom(v.zoom / 1.2)}>
         <Minus size={16} />
       </button>
       <span>{Math.round(v.zoom * 100)}%</span>
-      <button title="放大画布" aria-label="放大画布" onClick={() => zoom(v.zoom * 1.2)}>
+      <button title="Zoom in" aria-label="Zoom in" onClick={() => zoom(v.zoom * 1.2)}>
         <Plus size={16} />
       </button>
       <i />
-      <button title="适应画布 (F)" aria-label="适应画布" onClick={view.fit}>
+      <button title="Fit canvas (F)" aria-label="Fit canvas" onClick={view.fit}>
         <Maximize size={16} />
       </button>
     </div>

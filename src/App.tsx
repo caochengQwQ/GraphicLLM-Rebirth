@@ -1,17 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Archive,
-  ArrowLeft,
   ArrowUpRight,
-  BookOpen,
-  CircleHelp,
   Download,
   FileText,
   GitBranch,
   LayoutGrid,
   LoaderCircle,
   MessageSquare,
-  Network,
   Plus,
   RotateCcw,
   Search,
@@ -37,7 +33,6 @@ import {
   makeNode,
   uid,
   lastAnswered,
-  MODEL_REQUIRED,
   NODE_SIZES,
   nodeText,
   type DocumentFormat,
@@ -62,11 +57,11 @@ import {
   ContextDialog,
   HelpDialog,
   SettingsDialog,
+  CanvasSettingsDialog,
   FileDialog,
   ImportDialog,
   Dialog,
 } from './components/Dialogs';
-import { exportCanvasPdf } from './services/pdfExport';
 import { onNativeFile } from './services/native';
 import { TooltipButton } from './components/TooltipButton';
 import { processDetachedCapture } from './services/captureSession';
@@ -90,13 +85,13 @@ export function App({
   if (!canvas) throw new Error('找不到问题节点。');
   const canvases = Object.values(canvasesById);
   const [page, setPage] = useState<'canvas' | 'archive'>('canvas');
-  const [dialog, setDialog] = useState<'add' | 'settings' | 'help' | 'files' | null>(null);
+  const [dialog, setDialog] = useState<'add' | 'model' | 'settings' | 'help' | 'files' | null>(null);
   const [contextId, setContextId] = useState<string>();
   const [focusId, setFocusId] = useState<string>();
   const [credential, setCredential] = useState<{ address: string; key: string }>();
   const [requestStats, setRequestStats] = useState<Record<string, RequestStats>>({});
   const [toast, setToast] = useState('');
-  const [busy, setBusy] = useState('');
+  const [busy, setBusy] = useState(false);
   const [pendingImport, setPendingImport] = useState<WorkspaceData>();
   const [pendingDelete, setPendingDelete] = useState<() => void>();
   const [archiveSearch, setArchiveSearch] = useState('');
@@ -123,6 +118,17 @@ export function App({
       ? [{ node, canvas: canvasesById[node.canvasId], date: node.archivedAt }]
       : [],
   );
+  const filteredArchives =
+    page === 'archive'
+      ? archives
+          .filter(
+            ({ node, canvas }) =>
+              (archiveCanvas === 'all' || canvas.id === archiveCanvas) &&
+              (!archiveSearch ||
+                `${node.title} ${nodeText(node)}`.toLowerCase().includes(archiveSearch.toLowerCase())),
+          )
+          .sort((a, b) => b.date.localeCompare(a.date))
+      : [];
   const openArchive = (id?: string) => {
     store.interact({ arrowState: { kind: 'idle' } });
     window.getSelection()?.removeAllRanges();
@@ -247,10 +253,10 @@ export function App({
   const addFiles = async (files: File[]) => {
     if (readOnly || busy || !files.length) return;
     const canvasId = canvas.id;
+    setBusy(true);
     try {
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
-        setBusy(`正在导入 ${file.name}…`);
         if (file.size > 80 * 1024 * 1024) throw new Error('单份材料不能超过 80 MB。');
         const ext = file.name.split('.').at(-1)?.toLowerCase();
         if (file.type.startsWith('image/') || ['png', 'jpg', 'jpeg', 'webp'].includes(ext ?? '')) {
@@ -303,9 +309,9 @@ export function App({
       setDialog(null);
       setPage('canvas');
     } catch (e) {
-      showToast((e as Error).message || '文件读取失败，请检查格式。');
+      showToast((e as Error).message);
     } finally {
-      setBusy('');
+      setBusy(false);
     }
   };
   const archive = (ids: string[], branch = false) => {
@@ -322,10 +328,7 @@ export function App({
   };
   const collapse = (ids: string[]) => {
     const eligible = ids.filter((id) => canCollapse(canvas, id));
-    if (!eligible.length) {
-      showToast('只有具有上下游连接的已回答节点可以折叠');
-      return;
-    }
+    if (!eligible.length) return;
     store.canvas(canvas.id, (c) => ({
       ...c,
       nodes: c.nodes.map((n) => (eligible.includes(n.id) ? { ...n, collapsed: true } : n)),
@@ -373,14 +376,11 @@ export function App({
       node?.canvasId !== canvasId ||
       node.kind !== 'dialog' ||
       node.archivedAt ||
-      runtime.runsByNodeId[id]
+      runtime.runsByNodeId[id] ||
+      !modelConfigured(document.workspace.provider, apiKey)
     )
       return;
     const settings = document.workspace.provider;
-    if (!modelConfigured(settings, apiKey)) {
-      showToast(MODEL_REQUIRED);
-      return;
-    }
     const retry = node.turns.find((turn) => turn.id === retryId && turn.status === 'error');
     if (!retry && node.turns.some((turn) => turn.status === 'error')) return;
     const draft = draftsByNodeId[id];
@@ -422,19 +422,19 @@ export function App({
 
   const restore = async (file?: File) => {
     if (!file || readOnly || busy || generating) return;
-    setBusy('正在恢复工作区…');
+    setBusy(true);
     try {
       setPendingImport(await readWorkspaceFile(file));
     } catch (error) {
       showToast((error as Error).message);
     } finally {
-      setBusy('');
+      setBusy(false);
       if (restoreFile.current) restoreFile.current.value = '';
     }
   };
   const finishImport = async (mode: ImportMode) => {
     if (!pendingImport || busy || readOnly || generating) return;
-    setBusy('正在恢复工作区…');
+    setBusy(true);
     try {
       await flushNow();
       const previous = store.records();
@@ -445,7 +445,7 @@ export function App({
     } catch (error) {
       showToast((error as Error).message);
     } finally {
-      setBusy('');
+      setBusy(false);
       setPendingImport(undefined);
     }
   };
@@ -470,18 +470,6 @@ export function App({
     void exportWorkspace(store.records())
       .then(() => showToast('已保存'))
       .catch((e) => showToast(e.message));
-  const exportPdf = async () => {
-    setDialog(null);
-    setBusy('正在导出 PDF…');
-    try {
-      await exportCanvasPdf(canvas);
-      showToast('画布 PDF 已导出');
-    } catch (e) {
-      showToast((e as Error).message || 'PDF 导出失败。');
-    } finally {
-      setBusy('');
-    }
-  };
   handlers.current = (command, native = false) => {
     const { interaction } = store.get();
     const scope = resolveFocusScope(
@@ -533,7 +521,7 @@ export function App({
     const node = makeNode(
       item.mode === 'image' ? 'document' : 'dialog',
       { x: (75 - v.x) / v.zoom, y: (130 - v.y) / v.zoom },
-      item.mode === 'image' ? '图片摘录' : '新建对话',
+      item.mode === 'image' ? '摘录窗口' : '新建对话',
     );
     const asset = await makeAsset(parseDataUrl(item.image), '');
     await putAsset(asset);
@@ -665,9 +653,8 @@ export function App({
           <strong>
             Graphic<span>LLM</span>
           </strong>
-          <span className="preview-badge">RE:THINK</span>
         </div>
-        <nav className="canvas-tabs" aria-label="画布标签">
+        <nav className="canvas-tabs" aria-label="画布">
           {workspace.openCanvasIds
             .flatMap((id) => (canvasesById[id] ? [canvasesById[id]] : []))
             .map((c) =>
@@ -675,7 +662,7 @@ export function App({
                 <input
                   key={c.id}
                   autoFocus
-                  aria-label="画布名称"
+                  aria-label="重命名"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   onBlur={commitRename}
@@ -704,8 +691,8 @@ export function App({
                   </button>
                   <button
                     className="tab-close"
-                    aria-label={`关闭画布：${c.title}`}
-                    title="关闭画布（Ctrl/Cmd+W）"
+                    aria-label={`Close canvas: ${c.title}`}
+                    title="Close canvas (⌘W / Ctrl+W)"
                     disabled={readOnly}
                     onClick={() => closeCanvas(c.id)}
                   >
@@ -716,8 +703,8 @@ export function App({
             )}
           <button
             className="new-tab"
-            title="新建画布"
-            aria-label="新建画布"
+            title="New canvas"
+            aria-label="New canvas"
             disabled={readOnly}
             onClick={addCanvas}
           >
@@ -725,8 +712,8 @@ export function App({
           </button>
           <button
             className="new-tab"
-            title="恢复关闭的画布（Ctrl/Cmd+Shift+T）"
-            aria-label="恢复关闭的画布"
+            title="恢复"
+            aria-label="Reopen canvas"
             disabled={readOnly || !workspace.closedTabs.length}
             onClick={reopenCanvas}
           >
@@ -734,14 +721,17 @@ export function App({
           </button>
         </nav>
         <div className="header-right">
-          <button className="model-pill" onClick={() => setDialog('settings')} disabled={readOnly}>
+          {busy && <LoaderCircle className="spin" size={16} role="status" aria-label="Working" />}
+          <button
+            className="model-pill secondary-button"
+            aria-label="配置模型"
+            onClick={() => setDialog('model')}
+            disabled={readOnly}
+          >
             <span className={`model-dot ${configured ? 'remote' : ''}`} />
-            {configured ? workspace.provider.model : '配置模型'}
+            <span>{configured ? workspace.provider.model : '配置模型'}</span>
           </button>
           {readOnly && <span className="save-state">已在其他窗口打开</span>}
-          <button title="使用指南" aria-label="使用指南" onClick={() => setDialog('help')}>
-            <CircleHelp size={18} />
-          </button>
         </div>
       </header>
       <div className="app-main">
@@ -751,19 +741,14 @@ export function App({
               <LayoutGrid size={20} />
               <span>画布</span>
             </button>
-            <button
-              className={page === 'archive' ? 'active' : ''}
-              onClick={() => openArchive()}
-            >
+            <button className={page === 'archive' ? 'active' : ''} onClick={() => openArchive()}>
               <Archive size={20} />
               <span>归档</span>
-              {archives.length > 0 && <small>{archives.length}</small>}
             </button>
           </div>
           <div className="sidebar-bottom">
             <TooltipButton
-              tooltip="打开独立摘录窗口"
-              aria-label="打开独立摘录窗口"
+              tooltip="摘录窗口"
               disabled={readOnly}
               onClick={() => {
                 try {
@@ -775,103 +760,73 @@ export function App({
             >
               <PanelRightOpen size={19} />
             </TooltipButton>
-            <TooltipButton
-              tooltip="导出完整工作区"
-              aria-label="导出工作区"
-              onClick={() => setDialog('files')}
-            >
+            <TooltipButton tooltip="导出" onClick={() => setDialog('files')}>
               <Download size={19} />
             </TooltipButton>
             <TooltipButton
               tooltip="打开 .gllm"
-              aria-label="打开 .gllm"
-              disabled={readOnly || generating || !!busy}
+              disabled={readOnly || generating || busy}
               onClick={() => restoreFile.current?.click()}
             >
               <Upload size={19} />
             </TooltipButton>
-            <TooltipButton
-              tooltip="模型设置"
-              aria-label="模型设置"
-              disabled={readOnly}
-              onClick={() => setDialog('settings')}
-            >
+            <TooltipButton tooltip="设置" onClick={() => setDialog('settings')}>
               <Settings2 size={20} />
             </TooltipButton>
-            <div className="local-avatar">G</div>
           </div>
         </aside>
         <main className="main-panel">
           {page === 'canvas' ? (
-            <>
-              <CanvasView
-                canvas={canvas}
-                focusId={focusId}
-                onFocus={setFocusId}
-                onArchive={archive}
-                onArchivedSource={openArchive}
-                onDelete={(ids, inkIds) => removeNodes(ids, canvas.id, inkIds)}
-                onCollapse={collapse}
-                onContext={setContextId}
-                onSend={(id, retry) => void send(canvas.id, id, retry)}
-                configured={configured}
-                onCancel={(id) => store.abortRun(id)}
-                onToast={showToast}
-                onAdd={openAdd}
-                onNewQuestion={newQuestion}
-                onConfigure={() => setDialog('settings')}
-                onPasteContent={(text, at) => {
-                  sourcePosition.current = at;
-                  addText('粘贴内容', text, 'document', 'text');
+            <CanvasView
+              canvas={canvas}
+              focusId={focusId}
+              onFocus={setFocusId}
+              onArchive={archive}
+              onArchivedSource={openArchive}
+              onDelete={(ids, inkIds) => removeNodes(ids, canvas.id, inkIds)}
+              onCollapse={collapse}
+              onContext={setContextId}
+              onSend={(id, retry) => void send(canvas.id, id, retry)}
+              configured={configured}
+              onCancel={(id) => store.abortRun(id)}
+              onToast={showToast}
+              onAdd={openAdd}
+              onNewQuestion={newQuestion}
+              onConfigure={() => setDialog('model')}
+              onPasteContent={(text, at) => {
+                sourcePosition.current = at;
+                addText('粘贴内容', text, 'document', 'text');
+                sourcePosition.current = undefined;
+              }}
+              onPasteFiles={(files, at) => {
+                sourcePosition.current = at;
+                void addFiles(files).finally(() => {
                   sourcePosition.current = undefined;
-                }}
-                onPasteFiles={(files, at) => {
-                  sourcePosition.current = at;
-                  void addFiles(files).finally(() => {
-                    sourcePosition.current = undefined;
-                  });
-                }}
-                onNewCanvas={addCanvas}
-                onFiles={() => setDialog('files')}
-                locate={locate}
-              />
-            </>
+                });
+              }}
+              openWorkspaceDisabled={readOnly || generating || busy}
+              onOpenWorkspace={() => restoreFile.current?.click()}
+              locate={locate}
+            />
           ) : (
             <div className="archive-page">
-              <div className="archive-top">
-                <button className="back-button" onClick={() => setPage('canvas')}>
-                  <ArrowLeft size={16} />
-                  返回画布
-                </button>
-                <span>WORKSPACE / ARCHIVE</span>
-              </div>
-              <div className="archive-title">
-                <div>
-                  <div className="eyebrow">留一点空间给当前的思考</div>
-                  <h1>归档</h1>
-                  <p>暂时放下的线索，随时可以回来。所有引用和上下文都还在。</p>
-                </div>
-                <div className="archive-count">
-                  <strong>{archives.length}</strong>
-                  <span>个归档节点</span>
-                </div>
-              </div>
+              <h1>归档</h1>
               <div className="archive-filters">
                 <label className="search-field">
                   <Search size={17} />
                   <input
-                    aria-label="搜索归档"
-                    placeholder="搜索标题、问题或内容…"
+                    aria-label="搜索"
+                    placeholder="搜索"
                     value={archiveSearch}
                     onChange={(e) => setArchiveSearch(e.target.value)}
                   />
                 </label>
                 <select
-                  aria-label="筛选画布"
+                  aria-label="画布"
                   value={archiveCanvas}
                   onChange={(e) => setArchiveCanvas(e.target.value)}
                 >
-                  <option value="all">所有画布</option>
+                  <option value="all">全部</option>
                   {canvases.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.title}
@@ -880,116 +835,69 @@ export function App({
                 </select>
               </div>
               <div className="archive-list">
-                {archives
-                  .filter(
-                    (item) =>
-                      (archiveCanvas === 'all' || item.canvas.id === archiveCanvas) &&
-                      `${item.node.title} ${nodeText(item.node)}`
-                        .toLowerCase()
-                        .includes(archiveSearch.toLowerCase()),
-                  )
-                  .sort((a, b) => b.date.localeCompare(a.date))
-                  .map(({ node, canvas: sourceCanvas, date }) => (
-                    <div className="archive-row" key={node.id} data-archive-id={node.id} tabIndex={-1}>
-                      <span className={`archive-row-icon ${node.kind}`}>
-                        {node.kind === 'document' ? <FileText size={21} /> : <MessageSquare size={21} />}
+                {filteredArchives.map(({ node, canvas: sourceCanvas, date }) => (
+                  <div className="archive-row" key={node.id} data-archive-id={node.id} tabIndex={-1}>
+                    <span className={`archive-row-icon ${node.kind}`}>
+                      {node.kind === 'document' ? <FileText size={21} /> : <MessageSquare size={21} />}
+                    </span>
+                    <div className="archive-row-info">
+                      <strong>{node.title}</strong>
+                      <p>{node.turns[0]?.question || node.content.slice(0, 110)}</p>
+                      <span>
+                        {sourceCanvas.title}
+                        <i />
+                        {node.references.length} 处引用
+                        <i />
+                        {new Date(date).toLocaleString('zh-CN')}
                       </span>
-                      <div className="archive-row-info">
-                        <strong>{node.title}</strong>
-                        <p>{node.turns[0]?.question || node.content.slice(0, 110)}</p>
-                        <span>
-                          {sourceCanvas.title}
-                          <i />
-                          {node.references.length} 处引用
-                          <i />
-                          {new Date(date).toLocaleString('zh-CN')}
-                        </span>
-                      </div>
-                      <button
-                        className="secondary-button"
-                        disabled={readOnly}
-                        onClick={() => {
-                          store.node(sourceCanvas.id, node.id, { archivedAt: undefined, collapsed: false });
-                          showToast('已恢复到原画布');
-                        }}
-                      >
-                        <RotateCcw size={14} />
-                        恢复
-                      </button>
-                      <button
-                        className="icon-button danger-action"
-                        aria-label={`删除节点：${node.title}`}
-                        disabled={readOnly}
-                        onClick={() => removeNodes([node.id], sourceCanvas.id)}
-                      >
-                        <Trash2 size={18} />
-                      </button>
-                      <button
-                        className="icon-button"
-                        title="恢复并定位"
-                        disabled={readOnly}
-                        onClick={() => {
-                          store.node(sourceCanvas.id, node.id, { archivedAt: undefined, collapsed: false });
-                          switchCanvas(sourceCanvas.id);
-                          setLocate({
-                            sourceId: node.id,
-                            selection: { kind: 'whole', quote: '' },
-                            nonce: ++nonce.current,
-                          });
-                        }}
-                      >
-                        <ArrowUpRight size={18} />
-                      </button>
                     </div>
-                  ))}
+                    <button
+                      className="secondary-button"
+                      disabled={readOnly}
+                      onClick={() => {
+                        store.node(sourceCanvas.id, node.id, { archivedAt: undefined, collapsed: false });
+                      }}
+                    >
+                      <RotateCcw size={14} />
+                      恢复
+                    </button>
+                    <button
+                      className="icon-button danger-action"
+                      aria-label="删除"
+                      title="删除"
+                      disabled={readOnly}
+                      onClick={() => removeNodes([node.id], sourceCanvas.id)}
+                    >
+                      <Trash2 size={18} />
+                    </button>
+                    <button
+                      className="icon-button"
+                      aria-label="定位"
+                      title="定位"
+                      disabled={readOnly}
+                      onClick={() => {
+                        store.node(sourceCanvas.id, node.id, { archivedAt: undefined, collapsed: false });
+                        switchCanvas(sourceCanvas.id);
+                        setLocate({
+                          sourceId: node.id,
+                          selection: { kind: 'whole', quote: '' },
+                          nonce: ++nonce.current,
+                        });
+                      }}
+                    >
+                      <ArrowUpRight size={18} />
+                    </button>
+                  </div>
+                ))}
               </div>
-              {(!archives.length ||
-                !archives.some(
-                  (item) =>
-                    (archiveCanvas === 'all' || item.canvas.id === archiveCanvas) &&
-                    `${item.node.title} ${nodeText(item.node)}`
-                      .toLowerCase()
-                      .includes(archiveSearch.toLowerCase()),
-                )) && (
-                <div className="archive-empty">
-                  <Archive size={34} />
-                  <h3>{archives.length ? '没有匹配的归档' : '这里为暂时放下的思路留着位置'}</h3>
-                  <p>从节点菜单中归档一个节点或独立分支。</p>
-                </div>
-              )}
-              <div className="archive-note">
-                <Network size={17} />
-                <p>归档只整理视线。已被下游问题引用的内容，仍沿原有路径提供上下文。</p>
-              </div>
+              {!filteredArchives.length && <p className="archive-empty">暂无归档</p>}
             </div>
           )}
         </main>
       </div>
-      <footer className="app-status">
-        <span>
-          <span className="status-dot" />
-          本地工作区
-        </span>
-        <span>
-          {page === 'canvas'
-            ? `${canvas.nodes.filter((n) => n.kind === 'document').length} 份来源 · ${canvas.nodes.filter((n) => n.kind === 'dialog').length} 个问题`
-            : '所有画布的归档'}
-          <span className="status-divider">/</span>只连接你选择的上下文
-        </span>
-        <button onClick={() => setDialog('help')}>
-          <BookOpen size={12} />
-          操作指南
-        </button>
-      </footer>
       {toast && (
         <div className="toast" role="status">
           {toast}
-        </div>
-      )}
-      {busy && dialog !== 'add' && (
-        <div className="busy-toast" role="status">
-          <LoaderCircle className="spin" size={16} />
-          {busy}
         </div>
       )}
       <input
@@ -1012,6 +920,15 @@ export function App({
         />
       )}
       {dialog === 'settings' && (
+        <CanvasSettingsDialog
+          opacity={canvas.view.referenceOpacity}
+          readOnly={readOnly}
+          onChange={(referenceOpacity) => store.view(canvas.id, (view) => ({ ...view, referenceOpacity }))}
+          onShortcuts={() => setDialog('help')}
+          close={() => setDialog(null)}
+        />
+      )}
+      {dialog === 'model' && (
         <SettingsDialog
           settings={workspace.provider}
           apiKey={apiKey}
@@ -1037,7 +954,6 @@ export function App({
             setDialog(null);
             restoreFile.current?.click();
           }}
-          onPdf={exportPdf}
           readOnly={readOnly}
         />
       )}
@@ -1052,7 +968,7 @@ export function App({
             <>
               <button onClick={() => setPendingDelete(undefined)}>取消</button>
               <button
-                className="primary-button"
+                className="danger-button"
                 onClick={() => {
                   pendingDelete();
                   setPendingDelete(undefined);

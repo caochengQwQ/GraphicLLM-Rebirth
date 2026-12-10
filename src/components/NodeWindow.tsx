@@ -2,6 +2,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -14,7 +15,6 @@ import {
   Pencil,
   ArrowUpRight,
   FileText,
-  Grip,
   MessageSquare,
   MoreHorizontal,
   Network,
@@ -39,7 +39,12 @@ import { store, useNode, useNodeDraft, useNodeRun, useNodeView, useWorkspaceSele
 import { canCollapse } from '../core/graph';
 import { PdfView } from './PdfView';
 import { FloatingMenu } from './FloatingMenu';
-import { referenceColor, type ReferenceHighlight } from '../core/references';
+import {
+  referenceBackground,
+  referenceColor,
+  referenceColorSlot,
+  type ReferenceHighlight,
+} from '../core/references';
 import { NodeMaterial } from './canvas/NodeMaterial';
 import { useReadingPosition } from '../services/readingPosition';
 import { AssetImage } from './AssetImage';
@@ -71,7 +76,7 @@ interface NodeWindowProps extends Rect {
   focus: boolean;
   selection?: SourceSelection;
   highlights: ReferenceHighlight[];
-  joint: boolean;
+  firstQuestionAnnotated: boolean;
   dock?: DockSide;
   followPaused: boolean;
   opacity: number;
@@ -137,7 +142,7 @@ const TurnView = memo(function TurnView({
         </div>
       )}
       {turn.imageAssetIds?.map((hash) => (
-        <AssetImage key={hash} hash={hash} className="node-attached-image" alt="节点附图" />
+        <AssetImage key={hash} hash={hash} className="node-attached-image" alt="Attachment" />
       ))}
       <NodeMaterial
         nodeId={turn.status === 'answered' ? nodeId : undefined}
@@ -165,11 +170,13 @@ const TurnView = memo(function TurnView({
 
 function ReferenceChip({
   reference,
+  index,
   actions,
   removable,
   onRemove,
 }: {
   reference: GraphNode['references'][number];
+  index: number;
   actions: NodeActions;
   removable: boolean;
   onRemove: () => void;
@@ -179,13 +186,19 @@ function ReferenceChip({
     ({ document }) => !!document.nodesById[reference.sourceId]?.archivedAt,
   );
   const { selection } = reference;
+  const slot = referenceColorSlot(index);
   return (
     <div
       className="reference-chip"
-      style={{ '--reference-color': referenceColor(reference.id) } as CSSProperties}
+      style={
+        {
+          '--reference-color': referenceColor(slot),
+          '--reference-background': referenceBackground(slot),
+        } as CSSProperties
+      }
     >
       <button
-        title={selection.quote || '引用整个来源'}
+        title={selection.quote || sourceTitle}
         onClick={() =>
           archived ? actions.onArchivedSource(reference.sourceId) : actions.onLocate(reference)
         }
@@ -194,11 +207,11 @@ function ReferenceChip({
         <span>
           {sourceTitle}
           {selection.pageIndex !== undefined ? ` · p.${selection.pageIndex + 1}` : ''}
-          <small>{selection.kind === 'whole' ? '整个来源' : selection.quote || '选中区域（图像）'}</small>
+          {selection.quote && <small>{selection.quote}</small>}
         </span>
       </button>
       {removable && (
-        <button aria-label="移除引用" className="remove-ref" onClick={onRemove}>
+        <button aria-label="Remove reference" className="remove-ref" onClick={onRemove}>
           ×
         </button>
       )}
@@ -217,6 +230,8 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
   const menuAnchor = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const turnList = useRef<HTMLDivElement>(null);
+  const questionMatchesTitle = node?.turns[0]?.question === node?.title && !props.firstQuestionAnnotated;
   const updateView = useCallback(
     (patch: Partial<NodeViewState>) => store.nodeView(canvasId, nodeId, patch),
     [canvasId, nodeId],
@@ -235,6 +250,32 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
   useEffect(() => {
     if (focus) input.current?.focus({ preventScroll: true });
   }, [focus]);
+  useLayoutEffect(() => {
+    const scroll = scrollRef.current;
+    const turns = turnList.current;
+    if (!scroll || !turns) return;
+    const title = scroll.closest('.node-window')?.querySelector('.node-heading strong');
+    const updateFade = () => {
+      scroll.parentElement?.toggleAttribute(
+        'data-overflow',
+        scroll.scrollTop + scroll.clientHeight < scroll.scrollHeight - 1,
+      );
+      scroll.parentElement?.toggleAttribute(
+        'data-question-in-title',
+        questionMatchesTitle && !!title && title.scrollWidth <= title.clientWidth,
+      );
+    };
+    const observer = new ResizeObserver(updateFade);
+    observer.observe(scroll);
+    observer.observe(turns);
+    if (title) observer.observe(title);
+    scroll.addEventListener('scroll', updateFade, { passive: true });
+    updateFade();
+    return () => {
+      scroll.removeEventListener('scroll', updateFade);
+      observer.disconnect();
+    };
+  }, [node?.kind, node?.title, questionMatchesTitle]);
   if (!node) return null;
   const dialog = node.kind === 'dialog';
   const error = node.turns.some((turn) => turn.status === 'error');
@@ -289,16 +330,11 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
             ))}
           </div>
         )}
-        {props.joint && (
-          <span className="joint-node-badge" title="左右联合引用 · 随画布滚动">
-            ↔
-          </span>
-        )}
         <button
           ref={menuAnchor}
           aria-expanded={menu}
           className="icon-button node-menu-toggle"
-          aria-label={`更多操作：${node.title}`}
+          aria-label={`Node menu: ${node.title}`}
           onClick={() => setMenu(!menu)}
         >
           <MoreHorizontal size={19} />
@@ -310,30 +346,29 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
             anchor={menuAnchor}
             placement="bottom-end"
             className="node-menu"
-            label={`节点菜单：${node.title}`}
+            label={node.title}
           >
             {(!dialog || dock) && !readOnly && (
-              <div className="dock-options">
+              <div className="dock-options" role="group" aria-label="Dock">
                 {(
                   [
                     [undefined, '浮动'],
                     ['left', '贴左'],
                     ['right', '贴右'],
                   ] as const
-                )
-                  .filter(([side]) => !dialog || !side)
-                  .map(([side, label]) => (
-                    <button
-                      key={label}
-                      className={dock === side ? 'active' : ''}
-                      onClick={() => {
-                        store.dock(canvasId, nodeId, side);
-                        setMenu(false);
-                      }}
-                    >
-                      {label}
-                    </button>
-                  ))}
+                ).map(([side, label]) => (
+                  <button
+                    key={label}
+                    aria-pressed={dock === side}
+                    disabled={dialog && !!side}
+                    onClick={() => {
+                      store.dock(canvasId, nodeId, side);
+                      setMenu(false);
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
               </div>
             )}
             <button
@@ -375,6 +410,7 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
                   <Archive size={15} />
                   归档分支
                 </button>
+                <div className="menu-divider" role="separator" />
                 <button
                   className="danger-action"
                   onClick={() => {
@@ -392,10 +428,11 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
       </header>
       {dialog && (node.references.length || node.frozenInputs?.length) ? (
         <div className="reference-list" data-controls>
-          {node.references.map((ref) => (
+          {node.references.map((ref, index) => (
             <ReferenceChip
               key={ref.id}
               reference={ref}
+              index={index}
               actions={actions}
               removable={!readOnly && !node.turns.length && node.references.length > 1}
               onRemove={() => update({ references: node.references.filter((item) => item.id !== ref.id) })}
@@ -421,40 +458,44 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
           readOnly={readOnly}
         />
       ) : (
-        <div ref={scrollRef} className="node-scroll">
-          {dialog ? (
-            node.turns.map((turn) => (
-              <TurnView
-                key={turn.id}
-                turn={turn}
-                nodeId={nodeId}
-                run={run?.turnId === turn.id ? run : undefined}
-                configured={configured}
-                readOnly={readOnly}
-                selection={selection?.turnId === turn.id ? selection : undefined}
-                highlights={highlightsByTurn.get(turn.id) ?? noHighlights}
+        <div className="node-reading">
+          <div ref={scrollRef} className="node-scroll">
+            {dialog ? (
+              <div ref={turnList} className="dialog-turns">
+                {node.turns.map((turn) => (
+                  <TurnView
+                    key={turn.id}
+                    turn={turn}
+                    nodeId={nodeId}
+                    run={run?.turnId === turn.id ? run : undefined}
+                    configured={configured}
+                    readOnly={readOnly}
+                    selection={selection?.turnId === turn.id ? selection : undefined}
+                    highlights={highlightsByTurn.get(turn.id) ?? noHighlights}
+                    opacity={opacity}
+                    actions={actions}
+                  />
+                ))}
+                {draft?.imageAssetIds.map((hash) => (
+                  <AssetImage key={hash} hash={hash} className="node-attached-image" alt="Attachment" />
+                ))}
+              </div>
+            ) : (
+              <NodeMaterial
+                nodeId={node.id}
+                inkSource={node.id}
+                text={node.content}
+                plainText={node.documentFormat === 'text'}
+                highlights={props.highlights}
+                selection={selection}
                 opacity={opacity}
-                actions={actions}
-              />
-            ))
-          ) : (
-            <NodeMaterial
-              nodeId={node.id}
-              inkSource={node.id}
-              text={node.content}
-              plainText={node.documentFormat === 'text'}
-              highlights={props.highlights}
-              selection={selection}
-              opacity={opacity}
-            >
-              {node.imageAssetId && (
-                <AssetImage hash={node.imageAssetId} className="node-attached-image" alt="节点附图" />
-              )}
-            </NodeMaterial>
-          )}
-          {draft?.imageAssetIds.map((hash) => (
-            <AssetImage key={hash} hash={hash} className="node-attached-image" alt="节点附图" />
-          ))}
+              >
+                {node.imageAssetId && (
+                  <AssetImage hash={node.imageAssetId} className="node-attached-image" alt={node.title} />
+                )}
+              </NodeMaterial>
+            )}
+          </div>
         </div>
       )}
       {dialog && !error && !run && (
@@ -506,18 +547,14 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
               (node.frozenInputs?.filter((block) => block.selection).length ?? 0)}{' '}
             处引用
           </button>
-          {run?.toolStatus && (
-            <span
-              role="status"
-              title={run.toolStatus}
-              style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-            >
-              {run.toolStatus}
+          {(run?.toolStatus || (!configured && draft?.text.trim())) && (
+            <span className="node-generation-status" role="status" title={run?.toolStatus ?? MODEL_REQUIRED}>
+              {run?.toolStatus ?? MODEL_REQUIRED}
             </span>
           )}
           {!run && !error && (
             <button
-              className="send-button"
+              className="primary-button send-button"
               disabled={readOnly || !configured || !draft?.text.trim()}
               title={!configured ? MODEL_REQUIRED : undefined}
               onClick={() => actions.onSend(node.id)}
@@ -527,7 +564,7 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
             </button>
           )}
           {run && (
-            <button className="stop-button" onClick={() => actions.onCancel(node.id)}>
+            <button className="secondary-button stop-button" onClick={() => actions.onCancel(node.id)}>
               <Square size={12} />
               停止
             </button>
@@ -537,8 +574,8 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
       {canReference && !readOnly && (
         <button
           className="output-port"
-          title="拖动箭头 · 引用整个来源"
-          aria-label={`引出引用：${node.title}`}
+          title="引出提问"
+          aria-label={`Reference: ${node.title}`}
           onPointerDown={(event) => actions.onArrow(event, [wholeSource(node)])}
           onClick={(event) => {
             if (event.detail === 0) actions.onReference([wholeSource(node)]);
@@ -550,11 +587,9 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
       {!readOnly && (
         <button
           className={dock ? `dock-resize-handle dock-resize-${dock}` : 'resize-handle'}
-          aria-label={`调整大小：${node.title}`}
+          aria-label={`Resize: ${node.title}`}
           onPointerDown={(event) => actions.onResize(event, node)}
-        >
-          <Grip size={13} />
-        </button>
+        />
       )}
     </article>
   );

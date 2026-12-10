@@ -11,7 +11,7 @@ import { ensurePdfManifest, pdfEngine, openPdf } from '../services/pdf';
 import { getAsset } from '../services/persistence';
 import { pageAtOffset, useReadingPosition } from '../services/readingPosition';
 import { uid, type GraphNode, type NodeViewState, type SourceSelection } from '../core/types';
-import type { ReferenceHighlight } from '../core/references';
+import { referenceFill, type ReferenceHighlight } from '../core/references';
 import { assetBlob } from '../services/assets';
 
 function pageGeometry(node: GraphNode, view: NodeViewState, page: PdfPageObject) {
@@ -108,7 +108,7 @@ const PdfPage = memo(
           image.close();
         })().catch((error) => {
           if (!cancelled) {
-            setError(error.message || 'PDF 页面渲染失败。');
+            setError(error.message);
             setLoading(false);
           }
         });
@@ -179,8 +179,7 @@ const PdfPage = memo(
                   key={ref.id}
                   className="reference-highlight"
                   data-reference-id={ref.id}
-                  fill={ref.color}
-                  fillOpacity={opacity}
+                  fill={referenceFill(ref.color, opacity)}
                 >
                   {ref.selection.kind === 'lasso' && ref.selection.polygon?.length ? (
                     <polygon points={ref.selection.polygon.map((p) => `${p.x},${p.y}`).join(' ')} />
@@ -190,18 +189,7 @@ const PdfPage = memo(
                 </g>
               ))}
             {activeSelection?.rects?.map((rect, i) => (
-              <rect
-                key={i}
-                {...rect}
-                style={
-                  {
-                    fill: 'color-mix(in srgb, var(--accent-primary) 20%, transparent)',
-                    '--accent-primary': '#0F766E',
-                  } as React.CSSProperties
-                }
-                stroke="#0F766E"
-                strokeWidth={0.002}
-              />
+              <rect key={i} {...rect} className="pdf-selection" strokeWidth={0.002} />
             ))}
           </svg>
         </div>
@@ -271,7 +259,7 @@ export function PdfView({
         if (!opened) await (await pdfEngine()).closeDocument(document).toPromise();
       }
     })().catch((e) => {
-      if (!cancelled) setError(e.message || 'PDF 打开失败。');
+      if (!cancelled) setError(e.message);
     });
     return () => {
       cancelled = true;
@@ -301,19 +289,19 @@ export function PdfView({
   return (
     <div className="pdf-view">
       <div className="pdf-toolbar" data-controls>
-        <span className="pdf-page-indicator" aria-label="当前页">
+        <span className="pdf-page-indicator" aria-label="Page">
           {currentPage} / {doc?.pageCount ?? node.pageCount ?? '…'}
         </span>
         <i />
-        <button title="缩小页面" onClick={() => update({ pdfZoom: Math.max(0.5, view.pdfZoom - 0.25) })}>
+        <button title="Zoom out" onClick={() => update({ pdfZoom: Math.max(0.5, view.pdfZoom - 0.25) })}>
           <Minus size={14} />
         </button>
         <span>{Math.round(view.pdfZoom * 100)}%</span>
-        <button title="放大页面" onClick={() => update({ pdfZoom: Math.min(3, view.pdfZoom + 0.25) })}>
+        <button title="Zoom in" onClick={() => update({ pdfZoom: Math.min(3, view.pdfZoom + 0.25) })}>
           <Plus size={14} />
         </button>
         <button
-          title="旋转页面"
+          title="Rotate page"
           onClick={() => update({ rotation: ((view.rotation + 90) % 360) as NodeViewState['rotation'] })}
         >
           <RotateCw size={14} />
@@ -344,8 +332,8 @@ export function PdfView({
           />
         ))}
         {!doc && !error && (
-          <div className="pdf-loading">
-            <LoaderCircle className="spin" size={18} /> 正在读取 PDF
+          <div className="pdf-loading" role="status" aria-label="Loading PDF">
+            <LoaderCircle className="spin" size={18} />
           </div>
         )}
       </div>
