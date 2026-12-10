@@ -10,7 +10,7 @@ enum ModelEndpoint {
               body.utf8.count <= 32 * 1024 * 1024, key.rangeOfCharacter(from: .controlCharacters) == nil else {
             throw NSError(domain: "GraphicLLM", code: 1, userInfo: [NSLocalizedDescriptionKey: "模型地址或请求无效。请使用 HTTPS 服务地址。"])
         }
-        var request = URLRequest(url: url, timeoutInterval: 180)
+        var request = URLRequest(url: url, timeoutInterval: 900)
         request.httpMethod = "POST"
         request.httpBody = body.data(using: .utf8)
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -36,8 +36,8 @@ final class ModelStream: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     func start(_ request: URLRequest, configuration: URLSessionConfiguration = .ephemeral) {
         configuration.urlCache = nil
         configuration.httpCookieStorage = nil
-        configuration.timeoutIntervalForRequest = 180
-        configuration.timeoutIntervalForResource = 600
+        configuration.timeoutIntervalForRequest = 900
+        configuration.timeoutIntervalForResource = 900
         let session = URLSession(configuration: configuration, delegate: self, delegateQueue: .main)
         self.session = session
         task = session.dataTask(with: request)

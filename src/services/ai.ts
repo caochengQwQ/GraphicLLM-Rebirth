@@ -1,5 +1,14 @@
 import { SYSTEM_INSTRUCTIONS } from '../core/context';
+import { estimateTokens, SUMMARY_HEADINGS } from '../core/compression';
 import { MODEL_REQUIRED, type ProviderSettings } from '../core/types';
+import { hashText } from './assets';
+import {
+  chatPdfTools,
+  pdfToolError,
+  responsesPdfTools,
+  type PdfToolResult,
+  type PdfToolRunner,
+} from './pdfTools';
 import { modelFetch } from './transport';
 
 function parseAddress(baseUrl: string) {
@@ -38,40 +47,110 @@ export interface ModelContext {
   tail: string;
   upstreamImages: string[];
   turnImages: string[];
+  workspaceId?: string;
+  firstLayer2BlockId?: string;
+  runTool?: PdfToolRunner;
+  withoutTools?: () => Promise<ModelContext>;
 }
 
-export function requestBody(settings: ProviderSettings, context: ModelContext) {
-  const parts = (text: string, images: string[]) => {
-    if (settings.protocol === 'responses')
-      return [
+export interface RequestStats {
+  estimatedTokens: number;
+  promptTokens?: number;
+  cachedTokens?: number;
+}
+
+const openAIAddress = (settings: ProviderSettings) =>
+  settings.preset === 'openai' || parseAddress(settings.baseUrl)?.hostname === 'api.openai.com';
+
+export async function promptCacheKey(
+  settings: ProviderSettings,
+  { workspaceId, firstLayer2BlockId }: ModelContext,
+) {
+  if (openAIAddress(settings) && workspaceId && firstLayer2BlockId)
+    return (await hashText(`${workspaceId}:${firstLayer2BlockId}`)).slice(0, 32);
+}
+
+function contentParts(protocol: ProviderSettings['protocol'], text: string, images: string[]): WireItem[] {
+  return protocol === 'responses'
+    ? [
         { type: 'input_text', text },
         ...images.map((image_url) => ({ type: 'input_image', image_url, detail: 'auto' })),
-      ];
-    return [{ type: 'text', text }, ...images.map((url) => ({ type: 'image_url', image_url: { url } }))];
-  };
+      ]
+    : [{ type: 'text', text }, ...images.map((url) => ({ type: 'image_url', image_url: { url } }))];
+}
+
+type WireItem = Record<string, unknown>;
+interface WireRequest {
+  tools?: typeof chatPdfTools | typeof responsesPdfTools;
+  tool_choice?: 'none';
+  model: string;
+  stream: true;
+  store?: false;
+  include?: string[];
+  instructions?: string;
+  temperature?: 0;
+  prompt_cache_key?: string;
+  stream_options?: { include_usage: true };
+  input?: WireItem[];
+  messages?: WireItem[];
+}
+
+export function requestBody(
+  settings: ProviderSettings,
+  context: ModelContext,
+  {
+    tools = true,
+    include = true,
+    cacheKey,
+    temperature,
+  }: { tools?: boolean; include?: boolean; cacheKey?: string; temperature?: 0 } = {},
+): WireRequest {
+  const { protocol } = settings;
   const input = [
     ...(context.materials || context.upstreamImages.length
-      ? [{ role: 'user', content: parts(context.materials, context.upstreamImages) }]
+      ? [{ role: 'user', content: contentParts(protocol, context.materials, context.upstreamImages) }]
       : []),
-    { role: 'user', content: parts(context.tail, context.turnImages) },
+    { role: 'user', content: contentParts(protocol, context.tail, context.turnImages) },
   ];
-  return settings.protocol === 'responses'
-    ? { model: settings.model.trim(), stream: true, store: false, instructions: SYSTEM_INSTRUCTIONS, input }
+  const common = {
+    model: settings.model.trim(),
+    stream: true as const,
+    ...(cacheKey ? { prompt_cache_key: cacheKey } : {}),
+    ...(temperature === undefined ? {} : { temperature }),
+  };
+  return protocol === 'responses'
+    ? {
+        ...(tools ? { tools: responsesPdfTools } : {}),
+        ...common,
+        store: false,
+        ...(include ? { include: ['reasoning.encrypted_content'] } : {}),
+        instructions: SYSTEM_INSTRUCTIONS,
+        input,
+      }
     : {
-        model: settings.model.trim(),
-        stream: true,
+        ...(tools ? { tools: chatPdfTools } : {}),
+        ...common,
+        ...(openAIAddress(settings) ||
+        settings.preset === 'deepseek' ||
+        parseAddress(settings.baseUrl)?.hostname === 'api.deepseek.com'
+          ? { stream_options: { include_usage: true } }
+          : {}),
         messages: [{ role: 'system', content: SYSTEM_INSTRUCTIONS }, ...input],
       };
 }
 
 /** Parse across arbitrary transport chunks, including CRLF and multiple data lines. */
-export async function* sseEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
+export async function* sseEvents(
+  body: ReadableStream<Uint8Array>,
+  onChunk?: () => void,
+): AsyncGenerator<string> {
   const reader = body.getReader(),
     decoder = new TextDecoder();
   let buffer = '';
   try {
     while (true) {
       const { value, done } = await reader.read();
+      if (value) onChunk?.();
       buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
       let match: RegExpExecArray | null;
       while ((match = /\r?\n\r?\n/.exec(buffer))) {
@@ -100,61 +179,416 @@ export async function* sseEvents(body: ReadableStream<Uint8Array>): AsyncGenerat
   }
 }
 
-export async function generate(
-  settings: ProviderSettings,
-  apiKey: string,
-  context: ModelContext,
-  signal: AbortSignal,
-  onDelta: (delta: string) => void,
-) {
-  if (!modelConfigured(settings, apiKey)) throw new Error(MODEL_REQUIRED);
-  const body = JSON.stringify(requestBody(settings, context));
-  if (new TextEncoder().encode(body).byteLength > 24 * 1024 * 1024)
-    throw new Error('当前上下文超过 24 MB，请缩小来源范围后重试。');
-  const response = await modelFetch(
-    endpoint(settings),
-    body,
-    apiKey.trim(),
-    AbortSignal.any([signal, AbortSignal.timeout(180000)]),
-  );
-  if (!response.ok) {
-    const detail = await response.text();
-    let message = detail.slice(0, 240);
+class ModelHttpError extends Error {
+  readonly serviceMessage: string;
+
+  constructor(
+    readonly status: number,
+    readonly detail: string,
+  ) {
+    let message: string | undefined;
     try {
-      message = JSON.parse(detail).error?.message ?? message;
+      message = JSON.parse(detail)?.error?.message;
     } catch {
       /* Plain-text errors are supported. */
     }
-    throw new Error(`服务返回 ${response.status}：${message}`);
+    super(`服务返回 ${status}：${message ?? detail.slice(0, 240)}`);
+    this.serviceMessage = message ?? detail;
   }
-  if (!response.body) throw new Error('服务没有返回响应流。');
-  let received = false,
-    completed = false;
-  for await (const data of sseEvents(response.body)) {
+}
+
+interface FunctionCall {
+  id: string;
+  name: string;
+  args: string;
+}
+
+interface OutputItem extends WireItem {
+  type: string;
+  call_id?: string;
+  name?: string;
+  arguments?: string;
+  content?: { type: string; text?: string; refusal?: string }[];
+}
+
+interface Usage {
+  prompt_tokens?: number;
+  input_tokens?: number;
+  prompt_tokens_details?: { cached_tokens?: number };
+  input_tokens_details?: { cached_tokens?: number };
+  prompt_cache_hit_tokens?: number;
+}
+
+interface StreamEvent {
+  type?: string;
+  message?: string;
+  error?: { message?: string };
+  delta?: string;
+  item?: OutputItem;
+  output_index?: number;
+  response?: { error?: { message?: string }; output?: OutputItem[]; usage?: Usage };
+  usage?: Usage;
+  choices?: {
+    delta?: {
+      content?: string;
+      reasoning_content?: string;
+      tool_calls?: { index: number; id?: string; function?: { name?: string; arguments?: string } }[];
+    };
+    finish_reason?: string;
+  }[];
+}
+
+async function readRound(
+  body: ReadableStream<Uint8Array>,
+  onDelta: (delta: string) => void,
+  onChunk: () => void,
+) {
+  let text = '';
+  let reasoning = '';
+  let completed = false;
+  let promptTokens: number | undefined;
+  let cachedTokens: number | undefined;
+  const chatCalls = new Map<number, FunctionCall>();
+  const items = new Map<number, OutputItem>();
+  const append = (delta?: string) => {
+    if (typeof delta !== 'string' || !delta) return;
+    text += delta;
+    onDelta(delta);
+  };
+
+  for await (const data of sseEvents(body, onChunk)) {
     if (data === '[DONE]') {
       completed = true;
       break;
     }
-    const event = JSON.parse(data);
+    const event = JSON.parse(data) as StreamEvent;
     if (event.error || event.type === 'response.failed' || event.type === 'error')
       throw new Error(
         event.error?.message ?? event.response?.error?.message ?? event.message ?? '生成失败。',
       );
     if (event.type === 'response.incomplete') throw new Error('服务未完成回答，请检查模型输出限制后重试。');
-    const delta =
-      settings.protocol === 'responses'
-        ? event.type === 'response.output_text.delta' || event.type === 'response.refusal.delta'
-          ? event.delta
-          : ''
-        : event.choices?.[0]?.delta?.content;
-    if (typeof delta === 'string' && delta) {
-      received = true;
-      onDelta(delta);
+    const usage = event.response?.usage ?? event.usage;
+    promptTokens = usage?.prompt_tokens ?? usage?.input_tokens ?? promptTokens;
+    cachedTokens =
+      usage?.prompt_tokens_details?.cached_tokens ??
+      usage?.prompt_cache_hit_tokens ??
+      usage?.input_tokens_details?.cached_tokens ??
+      cachedTokens;
+    if (event.type === 'response.output_text.delta' || event.type === 'response.refusal.delta')
+      append(event.delta);
+    if (event.type === 'response.output_item.done' && event.item && event.output_index !== undefined)
+      items.set(event.output_index, event.item);
+    if (event.type === 'response.completed') {
+      event.response?.output?.forEach((item, index) => {
+        const streamed = items.get(index);
+        const preserveReasoning =
+          item.type === 'reasoning' &&
+          streamed?.type === 'reasoning' &&
+          item.id === streamed.id &&
+          typeof streamed.encrypted_content === 'string' &&
+          !item.encrypted_content;
+        items.set(index, preserveReasoning ? streamed : item);
+      });
+      completed = true;
+      break;
     }
-    if (event.type === 'response.completed' || event.choices?.[0]?.finish_reason === 'stop') completed = true;
-    if (['length', 'content_filter'].includes(event.choices?.[0]?.finish_reason))
+    const choice = event.choices?.[0];
+    append(choice?.delta?.content);
+    reasoning += choice?.delta?.reasoning_content ?? '';
+    for (const fragment of choice?.delta?.tool_calls ?? []) {
+      const call = chatCalls.get(fragment.index) ?? { id: '', name: '', args: '' };
+      if (fragment.id && fragment.id !== call.id) call.id += fragment.id;
+      call.name += fragment.function?.name ?? '';
+      call.args += fragment.function?.arguments ?? '';
+      chatCalls.set(fragment.index, call);
+    }
+    if (choice?.finish_reason === 'stop' || choice?.finish_reason === 'tool_calls') completed = true;
+    if (choice?.finish_reason === 'length' || choice?.finish_reason === 'content_filter')
       throw new Error('回答被服务截断，可以调整模型设置后重试。');
   }
-  if (!received) throw new Error('服务没有返回文本，请检查模型与接口类型。');
   if (!completed) throw new Error('连接在回答完成前中断，已保留收到的内容。');
+  const inOrder = <T>(entries: Map<number, T>) =>
+    [...entries].sort(([a], [b]) => a - b).map(([, item]) => item);
+  const output = inOrder(items);
+  if (!text) {
+    append(
+      output
+        .filter(({ type }) => type === 'message')
+        .flatMap(({ content }) => content ?? [])
+        .map(({ text, refusal }) => text ?? refusal ?? '')
+        .join(''),
+    );
+  }
+  const calls = [
+    ...inOrder(chatCalls),
+    ...output
+      .filter(({ type }) => type === 'function_call')
+      .map((item) => ({
+        id: item.call_id ?? '',
+        name: item.name ?? '',
+        args: item.arguments ?? '',
+      })),
+  ];
+  if (calls.some(({ id, name }) => !id || !name))
+    throw new Error('The model returned an invalid function call.');
+  return { text, reasoning, output, calls, promptTokens, cachedTokens };
+}
+
+const TOTAL_TIMEOUT = 900_000;
+const IDLE_TIMEOUT = 90_000;
+const MAX_TOOL_ROUNDS = 20;
+const MAX_PARALLEL_CALLS = 4;
+const noTools = new Set<string>();
+const noInclude = new Set<string>();
+const unsupportedInclude = (detail: string) =>
+  /\binclude\b|reasoning\.encrypted_content/i.test(detail) &&
+  /unknown|unsupported|not supported|does not support|invalid|unexpected|unrecogni[sz]ed|extra|not (allowed|permitted)/i.test(
+    detail,
+  );
+
+async function withModelDeadline<T>(signal: AbortSignal, run: (signal: AbortSignal) => Promise<T>) {
+  const deadline = new AbortController();
+  const timer = setTimeout(
+    () => deadline.abort(new DOMException('The model request timed out.', 'TimeoutError')),
+    TOTAL_TIMEOUT,
+  );
+  try {
+    return await run(AbortSignal.any([signal, deadline.signal]));
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function requestRound(
+  address: string,
+  request: WireRequest,
+  apiKey: string,
+  signal: AbortSignal,
+  onDelta: (delta: string) => void,
+) {
+  signal.throwIfAborted();
+  const body = JSON.stringify(request);
+  if (new TextEncoder().encode(body).byteLength > 24 * 1024 * 1024)
+    throw new Error('当前上下文超过 24 MB，请缩小来源范围后重试。');
+  const idle = new AbortController();
+  let watchdog: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const response = await modelFetch(address, body, apiKey, AbortSignal.any([signal, idle.signal]));
+    if (!response.ok) throw new ModelHttpError(response.status, await response.text());
+    if (!response.body) throw new Error('服务没有返回响应流。');
+    return await readRound(response.body, onDelta, () => {
+      clearTimeout(watchdog);
+      watchdog = setTimeout(
+        () => idle.abort(new DOMException('The model stream was idle for 90 seconds.', 'TimeoutError')),
+        IDLE_TIMEOUT,
+      );
+    });
+  } finally {
+    clearTimeout(watchdog);
+  }
+}
+
+async function executeCalls(
+  calls: FunctionCall[],
+  runTool: PdfToolRunner | undefined,
+  onToolStatus?: (status?: string) => void,
+) {
+  const active: (string | undefined)[] = [];
+  const update = (index: number, status?: string) => {
+    active[index] = status;
+    onToolStatus?.(active.find(Boolean));
+  };
+  return Promise.all(
+    calls.map(async ({ name, args }, index) => {
+      if (index >= MAX_PARALLEL_CALLS) return pdfToolError('At most four tool calls are allowed per round.');
+      if (!runTool) return pdfToolError('This question has no inherited files.');
+      try {
+        return await runTool(name, args, (status) => update(index, status));
+      } catch (error) {
+        return pdfToolError((error as Error).message);
+      } finally {
+        if (active[index]) update(index);
+      }
+    }),
+  );
+}
+
+function appendToolRound(
+  body: WireRequest,
+  round: Awaited<ReturnType<typeof readRound>>,
+  results: PdfToolResult[],
+) {
+  const { calls, output, text, reasoning } = round;
+  if (body.input) {
+    body.input.push(
+      ...output,
+      ...calls.map(({ id }, index) => ({
+        type: 'function_call_output',
+        call_id: id,
+        output: results[index].image
+          ? contentParts('responses', results[index].text, [results[index].image])
+          : results[index].text,
+      })),
+    );
+  } else if (body.messages) {
+    body.messages.push(
+      {
+        role: 'assistant',
+        content: text || null,
+        ...(reasoning ? { reasoning_content: reasoning } : {}),
+        tool_calls: calls.map(({ id, name, args }) => ({
+          id,
+          type: 'function',
+          function: { name, arguments: args },
+        })),
+      },
+      ...calls.map(({ id }, index) => ({ role: 'tool', tool_call_id: id, content: results[index].text })),
+    );
+    const images = results.flatMap(({ image, text }, index) =>
+      image ? contentParts('chat', `Tool result ${calls[index].id}: ${text}`, [image]) : [],
+    );
+    if (images.length) body.messages.push({ role: 'user', content: images });
+  }
+}
+
+interface GenerationOptions {
+  onToolStatus?: (status?: string) => void;
+  onStats?: (stats: RequestStats) => void;
+}
+
+export function generate(
+  settings: ProviderSettings,
+  apiKey: string,
+  context: ModelContext,
+  signal: AbortSignal,
+  onDelta: (delta: string) => void,
+  options: GenerationOptions = {},
+) {
+  return complete(settings, apiKey, context, signal, onDelta, options);
+}
+
+async function complete(
+  settings: ProviderSettings,
+  apiKey: string,
+  context: ModelContext,
+  signal: AbortSignal,
+  onDelta: (delta: string) => void,
+  {
+    onToolStatus,
+    onStats,
+    tools = true,
+    temperature,
+  }: GenerationOptions & { tools?: boolean; temperature?: 0 },
+) {
+  if (!modelConfigured(settings, apiKey)) throw new Error(MODEL_REQUIRED);
+  const address = endpoint(settings);
+  const providerModel = JSON.stringify([
+    parseAddress(settings.baseUrl)?.href.replace(/\/$/, ''),
+    settings.model.trim(),
+  ]);
+  const includeKey = JSON.stringify([address, settings.model.trim()]);
+  return withModelDeadline(signal, async (deadline) => {
+    let activeContext = context;
+    let allowTools = tools && !noTools.has(providerModel);
+    const build = async () =>
+      requestBody(settings, activeContext, {
+        tools: allowTools,
+        include: !noInclude.has(includeKey),
+        cacheKey: await promptCacheKey(settings, activeContext),
+        temperature,
+      });
+    if (tools && !allowTools && context.withoutTools) activeContext = await context.withoutTools();
+    let body = await build();
+    let rounds = 0;
+    while (true) {
+      let round;
+      try {
+        round = await requestRound(address, body, apiKey.trim(), deadline, onDelta);
+      } catch (error) {
+        if (!(error instanceof ModelHttpError)) throw error;
+        if (body.include && error.status === 400 && unsupportedInclude(error.detail)) {
+          console.warn('The model endpoint rejected the Responses include parameter. Retrying without it.');
+          noInclude.add(includeKey);
+          delete body.include;
+          continue;
+        }
+        if (
+          allowTools &&
+          [400, 422].includes(error.status) &&
+          /tool|function|unsupported/i.test(error.detail)
+        ) {
+          noTools.add(providerModel);
+          allowTools = false;
+          if (context.withoutTools) activeContext = await context.withoutTools();
+          body = await build();
+          continue;
+        }
+        throw error;
+      }
+      if (onStats) {
+        const { promptTokens, cachedTokens } = round;
+        const text = JSON.stringify(body, (key, value) =>
+          ['image_url', 'encrypted_content'].includes(key) ? undefined : value,
+        );
+        onStats({
+          estimatedTokens: Math.ceil(estimateTokens(text, body.input?.length ?? body.messages?.length)),
+          promptTokens,
+          cachedTokens,
+        });
+      }
+      if (!round.calls.length || !allowTools || body.tool_choice === 'none') {
+        if (!round.text) throw new Error('服务没有返回文本，请检查模型与接口类型。');
+        return;
+      }
+      const results = await executeCalls(round.calls, activeContext.runTool, onToolStatus);
+      deadline.throwIfAborted();
+      appendToolRound(body, round, results);
+      rounds++;
+      if (rounds === MAX_TOOL_ROUNDS) body.tool_choice = 'none';
+    }
+  });
+}
+
+export async function testModelConnection(settings: ProviderSettings, apiKey: string, signal: AbortSignal) {
+  try {
+    await complete(
+      settings,
+      apiKey,
+      { materials: '', tail: 'Reply with OK.', upstreamImages: [], turnImages: [] },
+      signal,
+      () => {},
+      { tools: false },
+    );
+  } catch (error) {
+    if (error instanceof ModelHttpError) throw new Error(error.serviceMessage || error.message);
+    throw error;
+  }
+}
+
+export async function summarizeTurns(
+  settings: ProviderSettings,
+  apiKey: string,
+  text: string,
+  signal: AbortSignal,
+) {
+  let summary = '';
+  await complete(
+    settings,
+    apiKey,
+    {
+      materials: text,
+      tail:
+        'Summarize the inherited turns in their original language. Preserve established facts, exact data and formulas, ' +
+        'and questions still open. Do not add timestamps. Use at most 1,000 tokens and these exact headings in order, each on its own line:\n' +
+        SUMMARY_HEADINGS.join('\n'),
+      upstreamImages: [],
+      turnImages: [],
+    },
+    signal,
+    (delta) => {
+      summary += delta;
+    },
+    { tools: false, temperature: 0 },
+  );
+  return summary;
 }

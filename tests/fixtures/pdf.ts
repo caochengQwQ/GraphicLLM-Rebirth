@@ -26,7 +26,7 @@ export function samplePdf(rotation = 0): Buffer {
   return Buffer.from(pdf);
 }
 
-export function multipagePdf(count = 12): Buffer {
+export function multipagePdf(count = 12, size: [number, number] = [600, 800]): Buffer {
   const fontId = count + 3;
   const streams = Array.from(
     { length: count },
@@ -38,7 +38,7 @@ export function multipagePdf(count = 12): Buffer {
     `<< /Type /Pages /Kids [${streams.map((_, i) => `${i + 3} 0 R`).join(' ')}] /Count ${count} >>`,
     ...streams.map(
       (_, i) =>
-        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << /Font << /F1 ${fontId} 0 R >> >> /Contents ${fontId + 1 + i} 0 R >>`,
+        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${size.join(' ')}] /Resources << /Font << /F1 ${fontId} 0 R >> >> /Contents ${fontId + 1 + i} 0 R >>`,
     ),
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
     ...streams.map((stream) => `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`),

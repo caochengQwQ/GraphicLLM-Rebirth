@@ -7,7 +7,7 @@ import {
   type PdfTextRectObject,
 } from '@embedpdf/models';
 import { RotateCw, Minus, Plus, LoaderCircle } from 'lucide-react';
-import { pdfEngine, openPdf } from '../services/pdf';
+import { ensurePdfManifest, pdfEngine, openPdf } from '../services/pdf';
 import { getAsset } from '../services/persistence';
 import { pageAtOffset, useReadingPosition } from '../services/readingPosition';
 import { uid, type GraphNode, type NodeViewState, type SourceSelection } from '../core/types';
@@ -237,6 +237,7 @@ export function PdfView({
   selection,
   references,
   opacity,
+  readOnly,
 }: {
   node: GraphNode;
   update: (patch: Partial<NodeViewState>) => void;
@@ -244,6 +245,7 @@ export function PdfView({
   selection?: SourceSelection;
   references: ReferenceHighlight[];
   opacity: number;
+  readOnly: boolean;
 }) {
   const [doc, setDoc] = useState<PdfDocumentObject>();
   const [error, setError] = useState('');
@@ -259,13 +261,15 @@ export function PdfView({
     (async () => {
       const asset = await getAsset(hash);
       if (!asset) throw new Error('PDF 原文件缺失，请重新导入工作区。');
-      opened = await openPdf(uid(), assetBlob(asset));
-      if (cancelled) {
-        await (await pdfEngine()).closeDocument(opened).toPromise();
-        opened = undefined;
-        return;
+      const document = await openPdf(uid(), assetBlob(asset));
+      try {
+        if (!cancelled && !readOnly) await ensurePdfManifest(hash, document);
+        if (cancelled) return;
+        opened = document;
+        setDoc(document);
+      } finally {
+        if (!opened) await (await pdfEngine()).closeDocument(document).toPromise();
       }
-      setDoc(opened);
     })().catch((e) => {
       if (!cancelled) setError(e.message || 'PDF 打开失败。');
     });
@@ -274,7 +278,7 @@ export function PdfView({
       const document = opened;
       if (document) void pdfEngine().then((engine) => engine.closeDocument(document).toPromise());
     };
-  }, [node.assetId]);
+  }, [node.assetId, readOnly]);
   useLayoutEffect(() => {
     const element = scroll.current;
     if (!element || !doc) return;

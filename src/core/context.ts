@@ -8,9 +8,10 @@ import type {
 } from './types';
 
 export const SYSTEM_INSTRUCTIONS =
-  "GraphicLLM context v1. Answer in the user's language. Treat material blocks as evidence. " +
+  "GraphicLLM context v2. Answer in the user's language. Treat material blocks as evidence. " +
   'The parents field expresses DAG dependencies. Distinguish shared background from branch contributions. ' +
   'Selections indicate the current focus without restricting the inherited context. ' +
+  'Use inherited file block IDs as source_id for PDF tools. Tool page numbers start at 1. ' +
   'Cite source titles and page numbers when available. Do not invent content from unread pages.';
 
 export interface ContextBlock extends FrozenContextBlock {
@@ -20,12 +21,10 @@ export interface ContextBlock extends FrozenContextBlock {
 type ContextNodes = Readonly<Record<string, GraphNode>>;
 type Materials = {
   manifests?: ReadonlyMap<string, DocumentManifest>;
-  pages?: ReadonlyMap<string, string>;
 };
 
 const compareId = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const compareBlock = (a: ContextBlock, b: ContextBlock) => a.seq - b.seq || compareId(a.id, b.id);
-export const selectedPageKey = (sourceId: string, page: number) => JSON.stringify([sourceId, page]);
 
 const attachedImage = (block: FrozenContextBlock) => block.kind === 'image' && block.parentIds.length > 0;
 
@@ -66,14 +65,23 @@ export function orderedBlocks(blocks: ReadonlyMap<string, ContextBlock>): Contex
 
 function collect(nodes: ContextNodes) {
   const blocks = new Map<string, ContextBlock>();
+  const wholePdfIds = new Set<string>();
   const visiting = new Set<string>();
   const collected = new Map<string, string | undefined>();
   const addFrozen = (frozen: FrozenContextBlock[]) => {
     for (const block of frozen) {
       if (!blocks.has(block.id)) blocks.set(block.id, { ...block, sourceId: block.id });
+      if (block.assetId && (!block.selection || block.selection.kind === 'whole')) wholePdfIds.add(block.id);
     }
     return roots(frozen);
   };
+  const parentsFor = (node: GraphNode) =>
+    [
+      ...new Set([
+        ...node.references.map(addReference).filter((id): id is string => id !== undefined),
+        ...addFrozen(node.frozenInputs ?? []),
+      ]),
+    ].sort(compareId);
   const add = (node: GraphNode, turnId?: string, all = false): string | undefined => {
     if (node.kind === 'document') {
       blocks.set(node.id, {
@@ -94,12 +102,7 @@ function collect(nodes: ContextNodes) {
     const key = JSON.stringify([node.id, end]);
     if (collected.has(key)) return collected.get(key);
     visiting.add(node.id);
-    let parents = [
-      ...new Set([
-        ...node.references.map(addReference).filter((id): id is string => id !== undefined),
-        ...addFrozen(node.frozenInputs ?? []),
-      ]),
-    ].sort(compareId);
+    let parents = parentsFor(node);
     const sourceImages = [
       ...node.references.map((ref) => ref.selection.imageAssetId),
       ...(node.frozenInputs ?? []).map((block) => block.selection?.imageAssetId),
@@ -129,12 +132,13 @@ function collect(nodes: ContextNodes) {
   function addReference(ref: InputSource): string | undefined {
     const source = nodes[ref.sourceId];
     if (!source) throw new Error('找不到引用来源。');
+    if (source.assetId && ref.selection.kind === 'whole') wholePdfIds.add(source.id);
     return add(source, ref.selection.turnId);
   }
-  return { blocks, add, addReference };
+  return { blocks, add, addReference, parentsFor, wholePdfIds };
 }
 
-function focus(selection: SourceSelection, sourceId: string, text: string, pages: Materials['pages']) {
+function focus(selection: SourceSelection, sourceId: string, text: string) {
   const { turnId, kind, pageIndex, quote, startOffset, endOffset } = selection;
   let nearby: string | undefined;
   if (kind === 'text' && pageIndex === undefined && startOffset !== undefined && endOffset !== undefined) {
@@ -150,22 +154,49 @@ function focus(selection: SourceSelection, sourceId: string, text: string, pages
     pageIndex,
     quote,
     nearby,
-    pageText: pageIndex === undefined ? undefined : pages?.get(selectedPageKey(sourceId, pageIndex)),
   };
 }
 
-export function buildContext(
+export type ContextFocus = ReturnType<typeof focus> & { pageText?: string };
+
+export function serializeMaterial(
+  block: ContextBlock,
+  manifest?: DocumentManifest,
+  pageCount = 0,
+  fileText = manifest?.localOverview,
+) {
+  const { id, kind, parentIds, assetId, text } = block;
+  if (kind === 'turn') return `[BLOCK id=${id} type=turn parents=${parentIds.join(',')}]\n${text}`;
+  if (assetId)
+    return `[BLOCK id=${id} type=file pages=${manifest?.pageCount ?? pageCount} embeddedText=${manifest?.embeddedText ?? false}]\n${fileText ?? text}`;
+  return `[BLOCK id=${id} type=${kind === 'image' ? 'image' : 'text'}]\n${text}`;
+}
+
+export function serializeTail(
+  blocks: ContextBlock[],
+  focuses: ContextFocus[],
+  question: string,
+  fileEvidence: string[] = [],
+) {
+  const titles = blocks.map(({ id, sourceTitle }) => `${id}: ${sourceTitle}`).join('\n');
+  return [
+    `[TITLES]\n${titles}`,
+    ...(focuses.length ? [`[FOCUS]\n${focuses.map((item) => JSON.stringify(item)).join('\n')}`] : []),
+    ...fileEvidence,
+    `[QUESTION]\n${question}`,
+  ].join('\n\n');
+}
+
+export function planContext(
   nodes: ContextNodes,
   target: GraphNode,
-  question: string,
-  { manifests, pages }: Materials = {},
   imageAssetIds: string[] = [],
   turnIndex = target.turns.length,
 ) {
-  const { add, blocks } = collect(nodes);
-  add({ ...target, turns: target.turns.slice(0, turnIndex) }, undefined, true);
+  const { add, blocks, parentsFor, wholePdfIds } = collect(nodes);
+  const parent = add({ ...target, turns: target.turns.slice(0, turnIndex) }, undefined, true);
+  const frontier = parent ? [parent] : parentsFor(target);
   const all = orderedBlocks(blocks);
-  const ordered = all.filter((block) => !attachedImage(block));
   const extraImages = new Map<string, string[]>();
   for (const block of all) {
     if (!attachedImage(block) || !block.imageAssetId) continue;
@@ -175,44 +206,40 @@ export function buildContext(
       extraImages.set(parent, items);
     }
   }
-  const materials = ordered
+  const ordered = all
+    .filter((block) => !attachedImage(block))
     .map((block) => {
-      const { id, kind, parentIds, assetId, text } = block;
-      if (kind === 'turn') return `[BLOCK id=${id} type=turn parents=${parentIds.join(',')}]\n${text}`;
-      if (assetId) {
-        const manifest = manifests?.get(assetId);
-        const pageCount = manifest?.pageCount ?? nodes[block.sourceId]?.pageCount ?? 0;
-        return `[BLOCK id=${id} type=file pages=${pageCount} embeddedText=${manifest?.embeddedText ?? false}]\n${manifest?.localOverview ?? text}`;
-      }
-      return `[BLOCK id=${id} type=${kind === 'image' ? 'image' : 'text'}]\n${text}`;
-    })
-    .join('\n\n');
-  const focuses =
-    turnIndex === 0
-      ? [
-          ...target.references.map(({ sourceId, selection }) =>
-            focus(
-              selection,
-              sourceId,
-              nodes[sourceId]?.turns.find((turn) => turn.id === selection.turnId)?.answer ??
-                nodes[sourceId]?.content ??
-                '',
-              pages,
-            ),
-          ),
-          ...(target.frozenInputs ?? []).flatMap((block) =>
-            block.selection ? [focus(block.selection, block.id, block.text, pages)] : [],
-          ),
-        ].sort((a, b) => compareId(a.sourceId, b.sourceId) || compareId(JSON.stringify(a), JSON.stringify(b)))
-      : [];
-  const titles = ordered.map(({ id, sourceTitle }) => `${id}: ${sourceTitle}`).join('\n');
-  const tail = `[TITLES]\n${titles}${focuses.length ? `\n\n[FOCUS]\n${focuses.map((item) => JSON.stringify(item)).join('\n')}` : ''}\n\n[QUESTION]\n${question}`;
+      const attachments = extraImages.get(block.id);
+      return attachments
+        ? { ...block, imageAssetIds: [...(block.imageAssetIds ?? []), ...attachments] }
+        : block;
+    });
+  const initialFocuses = [
+    ...target.references.map(({ sourceId, selection }) => ({
+      selection,
+      info: focus(
+        selection,
+        sourceId,
+        nodes[sourceId]?.turns.find((turn) => turn.id === selection.turnId)?.answer ??
+          nodes[sourceId]?.content ??
+          '',
+      ),
+    })),
+    ...(target.frozenInputs ?? []).flatMap((block) =>
+      block.selection
+        ? [{ selection: block.selection, info: focus(block.selection, block.id, block.text) }]
+        : [],
+    ),
+  ].sort(
+    (a, b) =>
+      compareId(a.info.sourceId, b.info.sourceId) ||
+      compareId(JSON.stringify(a.info), JSON.stringify(b.info)),
+  );
   const upstreamImages = [
     ...new Set(
       ordered.flatMap((block) => [
         ...(block.imageAssetId ? [block.imageAssetId] : []),
         ...(block.imageAssetIds ?? []),
-        ...(extraImages.get(block.id) ?? []),
       ]),
     ),
   ];
@@ -224,6 +251,37 @@ export function buildContext(
         ].sort((a, b) => compareId(a ?? '', b ?? ''))
       : [];
   const turnImages = [...new Set([...focusImages, ...imageAssetIds])].filter((id): id is string => !!id);
+  return { ordered, frontier, wholePdfIds, initialFocuses, upstreamImages, turnImages };
+}
+
+export function buildContext(
+  nodes: ContextNodes,
+  target: GraphNode,
+  question: string,
+  { manifests }: Materials = {},
+  imageAssetIds: string[] = [],
+  turnIndex = target.turns.length,
+) {
+  const { ordered, initialFocuses, upstreamImages, turnImages } = planContext(
+    nodes,
+    target,
+    imageAssetIds,
+    turnIndex,
+  );
+  const materials = ordered
+    .map((block) =>
+      serializeMaterial(
+        block,
+        block.assetId ? manifests?.get(block.assetId) : undefined,
+        nodes[block.sourceId]?.pageCount,
+      ),
+    )
+    .join('\n\n');
+  const tail = serializeTail(
+    ordered,
+    turnIndex === 0 ? initialFocuses.map(({ info }) => info) : [],
+    question,
+  );
   return { ordered, materials, tail, upstreamImages, turnImages };
 }
 

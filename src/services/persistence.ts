@@ -4,10 +4,12 @@ import {
   uid,
   type Asset,
   type DocumentManifest,
+  type DocumentPage,
   type WorkspaceData,
   type WorkspaceRecords,
 } from '../core/types';
 import type { StoreWrite } from '../core/store';
+import type { CompressionCache, CompressionUnit } from '../core/compression';
 import { migrateV1ToV2, resetStreaming, type LegacyAsset } from './migrations';
 import { assert, validateLegacyWorkspace, validateRecords } from './workspaceRecords';
 import { isNativeApp, saveNativeFile } from './native';
@@ -86,6 +88,62 @@ async function readLegacy() {
 export const getAsset = async (hash: string): Promise<Asset | undefined> => (await db()).get('assets', hash);
 export const getManifest = async (hash: string): Promise<DocumentManifest | undefined> =>
   (await db()).get('document_manifests', hash);
+
+export async function getDocumentPages(
+  hash: string,
+  start = 0,
+  end = Number.MAX_SAFE_INTEGER,
+): Promise<DocumentPage[]> {
+  return (await db()).getAll('document_pages', IDBKeyRange.bound([hash, start], [hash, end]));
+}
+
+export async function putPdfIndex(manifest: DocumentManifest, pages: DocumentPage[]) {
+  const tx = (await db()).transaction(['document_manifests', 'document_pages'], 'readwrite');
+  await Promise.all([
+    tx.objectStore('document_manifests').put(manifest),
+    ...pages.map((page) => tx.objectStore('document_pages').put(page)),
+    tx.done,
+  ]);
+}
+
+type StoredCompression = CompressionUnit & { lastUsed: number };
+const nextUse = (entries: StoredCompression[]) =>
+  entries.reduce((latest, entry) => Math.max(latest, entry.lastUsed + 1), Date.now());
+
+export const compressionCache: CompressionCache = {
+  async read() {
+    return (await db()).getAll('compressions');
+  },
+  async touch(hashes) {
+    const tx = (await db()).transaction('compressions', 'readwrite');
+    const all: StoredCompression[] = await tx.store.getAll();
+    const selected = new Set(hashes);
+    const lastUsed = nextUse(all);
+    await Promise.all([
+      ...all
+        .filter(({ unitHash }) => selected.has(unitHash))
+        .map((entry, index) => tx.store.put({ ...entry, lastUsed: lastUsed + index })),
+      tx.done,
+    ]);
+  },
+  async write(unit) {
+    const tx = (await db()).transaction('compressions', 'readwrite');
+    const all: StoredCompression[] = await tx.store.getAll();
+    const existing = all.find(({ unitHash }) => unitHash === unit.unitHash);
+    const saved = { ...(existing ?? unit), lastUsed: nextUse(all) };
+    const evicted = all
+      .filter(({ unitHash }) => unitHash !== unit.unitHash)
+      .sort((a, b) => b.lastUsed - a.lastUsed)
+      .slice(499);
+    await Promise.all([
+      tx.store.put(saved),
+      ...evicted.map(({ unitHash }) => tx.store.delete(unitHash)),
+      tx.done,
+    ]);
+    return saved;
+  },
+};
+
 export const putAsset = async (asset: Asset) => {
   const database = await db();
   const transaction = database.transaction('assets', 'readwrite');

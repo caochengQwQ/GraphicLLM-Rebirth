@@ -1,8 +1,7 @@
 import { INTERRUPTED, type CaptureResult, type ProviderSettings } from '../core/types';
 import { generate } from './ai';
-import { parseDataUrl } from './assets';
+import { encodeModelImage, parseDataUrl } from './assets';
 import { readCaptureResult, saveCaptureResult, type CaptureItem } from './capture';
-import { encodeModelImage } from './modelContext';
 
 const completed = new Set<string>();
 

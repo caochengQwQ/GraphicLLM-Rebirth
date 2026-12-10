@@ -257,6 +257,19 @@ export interface DocumentManifest {
   pageCount: number;
   embeddedText: boolean;
   localOverview: string;
+  outline: DocumentOutlineItem[];
+}
+
+export interface DocumentOutlineItem {
+  title: string;
+  pageIndex?: number;
+  children?: DocumentOutlineItem[];
+}
+
+export interface DocumentPage {
+  hash: string;
+  pageIndex: number;
+  text: string;
 }
 export const uid = () => {
   if (crypto.randomUUID) return crypto.randomUUID();

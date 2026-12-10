@@ -1,11 +1,13 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowUpRight, FileText, FolderOpen, KeyRound, Upload, X } from 'lucide-react';
 import { contextBranches } from '../core/context';
+import { DEFAULT_CONTEXT_WINDOW } from '../core/compression';
 import { AssetImage } from './AssetImage';
 import type { ImportMode } from '../services/workspaceFile';
 import type { Canvas, DocumentFormat, InputSource, ProviderSettings } from '../core/types';
 import { MODEL_REQUIRED } from '../core/types';
-import { endpointAddress, modelConfigured } from '../services/ai';
+import { endpointAddress, modelConfigured, testModelConnection, type RequestStats } from '../services/ai';
+import { secretAddress } from '../services/secrets';
 import { Markdown } from './Markdown';
 
 export function Dialog({
@@ -24,7 +26,6 @@ export function Dialog({
   footer?: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const headingId = useId();
   useEffect(() => {
     const element = ref.current;
     element?.showModal();
@@ -33,7 +34,7 @@ export function Dialog({
   return (
     <dialog
       ref={ref}
-      aria-labelledby={headingId}
+      aria-label={title}
       className={`dialog ${wide ? 'dialog-wide' : ''}`}
       onCancel={(e) => {
         e.preventDefault();
@@ -45,7 +46,7 @@ export function Dialog({
     >
       <div className="dialog-heading">
         <div>
-          <h2 id={headingId}>{title}</h2>
+          <h2>{title}</h2>
           {subtitle && <p>{subtitle}</p>}
         </div>
         <button className="icon-button" aria-label="关闭窗口" onClick={close}>
@@ -252,6 +253,23 @@ export function FileDialog({
   );
 }
 
+type Preset = NonNullable<ProviderSettings['preset']>;
+const presets: Record<Preset, { label: string; defaults?: Pick<ProviderSettings, 'baseUrl' | 'protocol'> }> =
+  {
+    openai: { label: 'OpenAI', defaults: { baseUrl: 'https://api.openai.com/v1', protocol: 'responses' } },
+    deepseek: { label: 'DeepSeek', defaults: { baseUrl: 'https://api.deepseek.com/v1', protocol: 'chat' } },
+    anthropic: {
+      label: 'Anthropic（兼容接口）',
+      defaults: { baseUrl: 'https://api.anthropic.com/v1', protocol: 'chat' },
+    },
+    openrouter: {
+      label: 'OpenRouter',
+      defaults: { baseUrl: 'https://openrouter.ai/api/v1', protocol: 'chat' },
+    },
+    ollama: { label: 'Ollama（本机）', defaults: { baseUrl: 'http://localhost:11434/v1', protocol: 'chat' } },
+    custom: { label: '自定义兼容服务' },
+  };
+
 export function SettingsDialog({
   settings,
   apiKey,
@@ -260,37 +278,100 @@ export function SettingsDialog({
 }: {
   settings: ProviderSettings;
   apiKey: string;
-  save: (settings: ProviderSettings, key: string) => void;
+  save: (settings: ProviderSettings, key: string) => Promise<void>;
   close: () => void;
 }) {
   const [value, setValue] = useState(settings);
-  const [key, setKey] = useState(apiKey);
+  const [editedKey, setKey] = useState<string>();
   const [error, setError] = useState('');
+  const [connected, setConnected] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const connection = useRef<AbortController>(undefined);
+  const key = editedKey ?? apiKey;
+  useEffect(() => () => connection.current?.abort(), []);
+
+  const update = (patch: Partial<ProviderSettings>) => {
+    if (patch.baseUrl !== undefined && secretAddress(patch.baseUrl) !== secretAddress(value.baseUrl))
+      setKey('');
+    setValue({ ...value, ...patch });
+    setConnected(false);
+    setError('');
+  };
+  const test = async () => {
+    connection.current = new AbortController();
+    const { signal } = connection.current;
+    setBusy(true);
+    setError('');
+    setConnected(false);
+    try {
+      await testModelConnection(value, key, signal);
+      if (!signal.aborted) setConnected(true);
+    } catch (error) {
+      if (!signal.aborted) setError((error as Error).message);
+    } finally {
+      if (!signal.aborted) setBusy(false);
+    }
+  };
+  const submit = async () => {
+    if (value.baseUrl.trim() || value.model.trim() || key.trim()) {
+      if (!modelConfigured(value, key)) {
+        setError(MODEL_REQUIRED);
+        return;
+      }
+      const address = endpointAddress(value);
+      if ('error' in address) {
+        setError(address.error);
+        return;
+      }
+    }
+    setBusy(true);
+    setError('');
+    try {
+      await save({ ...value, model: value.model.trim(), baseUrl: value.baseUrl.trim() }, key.trim());
+      close();
+    } catch (error) {
+      setError((error as Error).message);
+      setBusy(false);
+    }
+  };
   return (
     <Dialog title="模型设置" close={close}>
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (value.baseUrl.trim() || value.model.trim() || key.trim()) {
-            if (!modelConfigured(value, key)) {
-              setError(MODEL_REQUIRED);
-              return;
-            }
-            const address = endpointAddress(value);
-            if ('error' in address) {
-              setError(address.error);
-              return;
-            }
-          }
-          save({ ...value, model: value.model.trim(), baseUrl: value.baseUrl.trim() }, key.trim());
-          close();
+          if (!busy) void submit();
         }}
       >
+        <label>
+          服务商
+          <select
+            value={value.preset ?? 'custom'}
+            disabled={busy}
+            onChange={(e) => {
+              const preset = e.target.value as Preset;
+              const defaults = presets[preset].defaults;
+              update({
+                preset,
+                ...defaults,
+                ...(defaults && secretAddress(defaults.baseUrl) !== secretAddress(value.baseUrl)
+                  ? { model: '' }
+                  : {}),
+              });
+            }}
+          >
+            {Object.entries(presets).map(([preset, { label }]) => (
+              <option value={preset} key={preset}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
         <label>
           接口类型
           <select
             value={value.protocol}
-            onChange={(e) => setValue({ ...value, protocol: e.target.value as ProviderSettings['protocol'] })}
+            disabled={busy}
+            onChange={(e) => update({ protocol: e.target.value as ProviderSettings['protocol'] })}
           >
             <option value="responses">OpenAI Responses</option>
             <option value="chat">兼容 Chat Completions</option>
@@ -300,7 +381,8 @@ export function SettingsDialog({
           服务地址
           <input
             value={value.baseUrl}
-            onChange={(e) => setValue({ ...value, baseUrl: e.target.value })}
+            disabled={busy}
+            onChange={(e) => update({ baseUrl: e.target.value })}
             placeholder="https://api.openai.com/v1"
           />
         </label>
@@ -308,8 +390,22 @@ export function SettingsDialog({
           模型名称
           <input
             value={value.model}
-            onChange={(e) => setValue({ ...value, model: e.target.value })}
+            disabled={busy}
+            onChange={(e) => update({ model: e.target.value })}
             placeholder="填写你的服务提供的模型 ID"
+          />
+        </label>
+        <label>
+          上下文窗口
+          <input
+            type="number"
+            min={1}
+            max={Number.MAX_SAFE_INTEGER}
+            step={1}
+            value={value.contextWindow ?? ''}
+            placeholder={String(DEFAULT_CONTEXT_WINDOW)}
+            disabled={busy}
+            onChange={(e) => update({ contextWindow: e.target.value ? e.target.valueAsNumber : undefined })}
           />
         </label>
         <label>
@@ -320,16 +416,27 @@ export function SettingsDialog({
             type="password"
             autoComplete="off"
             value={key}
-            onChange={(e) => setKey(e.target.value)}
+            disabled={busy}
+            onChange={(e) => {
+              setKey(e.target.value);
+              setConnected(false);
+              setError('');
+            }}
             placeholder="本机免鉴权服务可以留空"
           />
         </label>
         {error && <p className="inline-error">{error}</p>}
+        {connected && <p role="status">连接成功</p>}
         <div className="dialog-footer">
+          <button type="button" className="secondary-button" disabled={busy} onClick={() => void test()}>
+            测试连接
+          </button>
           <button type="button" className="secondary-button" onClick={close}>
             取消
           </button>
-          <button className="primary-button">保存</button>
+          <button className="primary-button" disabled={busy}>
+            保存
+          </button>
         </div>
       </form>
     </Dialog>
@@ -389,11 +496,13 @@ export function ImportDialog({
 export function ContextDialog({
   canvas,
   id,
+  stats,
   close,
   locate,
 }: {
   canvas: Canvas;
   id: string;
+  stats?: RequestStats;
   close: () => void;
   locate: (source: InputSource) => void;
 }) {
@@ -403,6 +512,13 @@ export function ContextDialog({
   const plan = contextBranches(nodes, node.references);
   return (
     <Dialog title="上下文" subtitle={node.title} close={close} wide>
+      {stats && (
+        <p>
+          Estimated tokens {stats.estimatedTokens.toLocaleString()}
+          {stats.cachedTokens !== undefined &&
+            ` · Cached tokens ${stats.cachedTokens.toLocaleString()}${stats.promptTokens === undefined ? '' : ` / ${stats.promptTokens.toLocaleString()}`}`}
+        </p>
+      )}
       {plan.shared.length > 0 && (
         <section className="context-section">
           <h3>共享背景</h3>

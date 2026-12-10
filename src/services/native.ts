@@ -28,6 +28,9 @@ interface NativePlugin {
   }): Promise<{ dataUrl: string }>;
   requestModel(request: { id: string; url: string; body: string; key: string }): Promise<void>;
   cancelModel(request: { id: string }): Promise<void>;
+  getSecret(request: { id: string }): Promise<{ value?: string }>;
+  setSecret(request: { id: string; value: string }): Promise<void>;
+  deleteSecret(request: { id: string }): Promise<void>;
   addListener(event: 'modelChunk', listener: (event: NativeChunk) => void): Promise<PluginListenerHandle>;
   addListener(
     event: 'shortcut',
@@ -44,6 +47,11 @@ export const nativeCapture = {
   paste: async () => (await plugin.pasteImage()).image,
 };
 export const isNativeApp = () => Capacitor.isNativePlatform();
+export const nativeSecrets = {
+  get: async (id: string) => (await plugin.getSecret({ id })).value,
+  set: (id: string, value: string) => plugin.setSecret({ id, value }),
+  delete: (id: string) => plugin.deleteSecret({ id }),
+};
 export async function captureNativeCanvas(element: HTMLElement) {
   document.documentElement.dataset.exporting = 'true';
   try {

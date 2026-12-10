@@ -1,5 +1,19 @@
-import type { PdfDocumentObject, PdfEngine } from '@embedpdf/models';
+import {
+  PdfActionType,
+  type PdfBookmarkObject,
+  type PdfDocumentObject,
+  type PdfEngine,
+} from '@embedpdf/models';
 import wasmUrl from '@embedpdf/pdfium/pdfium.wasm?url';
+import {
+  uid,
+  type DocumentManifest,
+  type DocumentOutlineItem,
+  type DocumentPage,
+  type Rect,
+} from '../core/types';
+import { assetBlob, encodeModelImage } from './assets';
+import { getAsset, getManifest, putPdfIndex } from './persistence';
 
 let enginePromise: Promise<PdfEngine<Blob>> | undefined;
 export function pdfEngine(): Promise<PdfEngine<Blob>> {
@@ -12,10 +26,139 @@ export async function openPdf(id: string, data: Blob): Promise<PdfDocumentObject
     .openDocumentBuffer({ id, content: await data.arrayBuffer() }, { normalizeRotation: true })
     .toPromise();
 }
-export async function inspectPdf(id: string, data: Blob): Promise<number> {
+async function withPdf<T>(
+  hash: string,
+  use: (engine: PdfEngine<Blob>, doc: PdfDocumentObject) => Promise<T>,
+  data?: Blob,
+) {
+  if (!data) {
+    const asset = await getAsset(hash);
+    if (!asset) throw new Error('PDF 原文件缺失，请重新导入工作区。');
+    data = assetBlob(asset);
+  }
   const engine = await pdfEngine();
-  const document = await openPdf(id, data);
-  const count = document.pageCount;
-  await engine.closeDocument(document).toPromise();
-  return count;
+  const doc = await openPdf(uid(), data);
+  try {
+    return await use(engine, doc);
+  } finally {
+    await engine.closeDocument(doc).toPromise();
+  }
+}
+
+export function pdfOutline(bookmarks: PdfBookmarkObject[], pageCount: number): DocumentOutlineItem[] {
+  return bookmarks.map(({ title, target, children }) => {
+    const pageIndex =
+      target?.type === 'destination'
+        ? target.destination.pageIndex
+        : target?.action.type === PdfActionType.Goto
+          ? target.action.destination.pageIndex
+          : undefined;
+    return {
+      title: title.replace(/\s+/g, ' ').trim(),
+      ...(pageIndex !== undefined && pageIndex >= 0 && pageIndex < pageCount ? { pageIndex } : {}),
+      ...(children?.length ? { children: pdfOutline(children, pageCount) } : {}),
+    };
+  });
+}
+
+function outlineLines(outline: DocumentOutlineItem[], level = 0): string[] {
+  return outline.flatMap(({ title, pageIndex, children }) => [
+    ...(title
+      ? [`${'  '.repeat(level)}- ${title}${pageIndex === undefined ? '' : ` (p. ${pageIndex + 1})`}`]
+      : []),
+    ...outlineLines(children ?? [], title ? level + 1 : level),
+  ]);
+}
+
+function hasEmbeddedText(text: string) {
+  let count = 0;
+  for (const char of text) {
+    if (/[^\s\p{C}\uFFFD]/u.test(char) && ++count === 30) return true;
+  }
+  return false;
+}
+
+export function describePdf(
+  hash: string,
+  pageCount: number,
+  pages: DocumentPage[],
+  outline: DocumentOutlineItem[],
+): DocumentManifest {
+  const embeddedText = pages.some(({ text }) => hasEmbeddedText(text));
+  const headings = outlineLines(outline);
+  const firstPage = pages.find(({ pageIndex }) => pageIndex === 0)?.text.trim() ?? '';
+  const excerpt = firstPage.match(/^[\s\S]{1,600}/u)?.[0];
+  return {
+    hash,
+    pageCount,
+    embeddedText,
+    outline,
+    localOverview: [
+      `Pages: ${pageCount}`,
+      `Embedded text: ${embeddedText}`,
+      ...(headings.length ? [`Outline:\n${headings.join('\n')}`] : []),
+      ...(excerpt ? [`Page 1 excerpt:\n${excerpt}`] : []),
+    ].join('\n'),
+  };
+}
+
+const indexing = new Map<string, Promise<DocumentManifest>>();
+export function ensurePdfManifest(
+  hash: string,
+  source?: PdfDocumentObject | Blob,
+): Promise<DocumentManifest> {
+  const pending = indexing.get(hash);
+  if (pending) return pending;
+  const extract = async (engine: PdfEngine<Blob>, doc: PdfDocumentObject) => {
+    const { bookmarks } = await engine.getBookmarks(doc).toPromise();
+    const pages: DocumentPage[] = [];
+    for (const { index: pageIndex } of doc.pages) {
+      const text = await engine.extractText(doc, [pageIndex]).toPromise();
+      pages.push({ hash, pageIndex, text: text.replace(/\r\n?/g, '\n').trim() });
+    }
+    const manifest = describePdf(hash, doc.pageCount, pages, pdfOutline(bookmarks, doc.pageCount));
+    await putPdfIndex(manifest, pages);
+    return manifest;
+  };
+  const work = (async () => {
+    const manifest = await getManifest(hash);
+    if (manifest) return manifest;
+    if (source instanceof Blob || !source) return withPdf(hash, extract, source);
+    return extract(await pdfEngine(), source);
+  })().finally(() => indexing.delete(hash));
+  indexing.set(hash, work);
+  return work;
+}
+
+export function renderPdfPage(
+  engine: PdfEngine<Blob>,
+  doc: PdfDocumentObject,
+  pageIndex: number,
+  region?: Rect,
+) {
+  const page = doc.pages[pageIndex];
+  if (!page) throw new Error('The PDF page is out of range.');
+  const { width, height } = page.size;
+  const size = region ? { width: width * region.width, height: height * region.height } : page.size;
+  const options = {
+    scaleFactor: Math.min(1, 1280 / Math.max(size.width, size.height)),
+    dpr: 1,
+    rotation: page.rotation,
+  };
+  return (
+    region
+      ? engine.renderPageRect(
+          doc,
+          page,
+          { origin: { x: region.x * width, y: region.y * height }, size },
+          options,
+        )
+      : engine.renderPage(doc, page, options)
+  ).toPromise();
+}
+
+export function readPdfImage(hash: string, pageIndex: number, region?: Rect) {
+  return withPdf(hash, async (engine, doc) =>
+    encodeModelImage(await renderPdfPage(engine, doc, pageIndex, region)),
+  );
 }

@@ -537,6 +537,17 @@ export class WorkspaceStore {
     this.emit();
   }
 
+  setToolStatus(nodeId: string, runId: string, toolStatus?: string) {
+    const { runsByNodeId } = this.state.runtime;
+    const run = runsByNodeId[nodeId];
+    if (run?.runId !== runId || run.toolStatus === toolStatus) return;
+    this.state = {
+      ...this.state,
+      runtime: { runsByNodeId: { ...runsByNodeId, [nodeId]: { ...run, toolStatus } } },
+    };
+    this.emit();
+  }
+
   finishRun(nodeId: string, runId: string, error?: string) {
     this.persistRun(nodeId, runId, error ? 'error' : 'answered', error);
   }

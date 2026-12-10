@@ -1,4 +1,5 @@
 import Capacitor
+import Security
 import WebKit
 
 @objc(GraphicLLMNativePlugin)
@@ -8,6 +9,9 @@ public class GraphicLLMNativePlugin: CAPPlugin, CAPBridgedPlugin {
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "requestModel", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "cancelModel", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getSecret", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setSecret", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "deleteSecret", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "captureCanvas", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "readImportedFile", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openCaptureWindow", returnType: CAPPluginReturnPromise),
@@ -91,6 +95,60 @@ public class GraphicLLMNativePlugin: CAPPlugin, CAPBridgedPlugin {
             if let id = call.getString("id") { self?.streams.removeValue(forKey: id)?.cancel() }
             call.resolve()
         }
+    }
+
+    private func secretQuery(_ call: CAPPluginCall) -> [String: Any]? {
+        guard !captureWindow, let id = call.getString("id"),
+              id.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else {
+            call.reject("Invalid secret request.")
+            return nil
+        }
+        return [kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: "com.graphicllm.rebirth.model-key",
+                kSecAttrAccount as String: id]
+    }
+
+    private func rejectKeychain(_ call: CAPPluginCall, _ status: OSStatus) {
+        call.reject(SecCopyErrorMessageString(status, nil) as String? ?? "Keychain error \(status).")
+    }
+
+    @objc func getSecret(_ call: CAPPluginCall) {
+        guard var query = secretQuery(call) else { return }
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        if status == errSecItemNotFound { call.resolve([:]); return }
+        guard status == errSecSuccess else { rejectKeychain(call, status); return }
+        guard let data = item as? Data, let value = String(data: data, encoding: .utf8) else {
+            call.reject("Invalid secret data.")
+            return
+        }
+        call.resolve(["value": value])
+    }
+
+    @objc func setSecret(_ call: CAPPluginCall) {
+        guard var query = secretQuery(call) else { return }
+        guard let value = call.getString("value"), !value.isEmpty else {
+            call.reject("Invalid secret value.")
+            return
+        }
+        let data = Data(value.utf8)
+        var status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if status == errSecItemNotFound {
+            query[kSecValueData as String] = data
+            query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            status = SecItemAdd(query as CFDictionary, nil)
+        }
+        if status == errSecSuccess { call.resolve() }
+        else { rejectKeychain(call, status) }
+    }
+
+    @objc func deleteSecret(_ call: CAPPluginCall) {
+        guard let query = secretQuery(call) else { return }
+        let status = SecItemDelete(query as CFDictionary)
+        if status == errSecSuccess || status == errSecItemNotFound { call.resolve() }
+        else { rejectKeychain(call, status) }
     }
 
     @objc func captureCanvas(_ call: CAPPluginCall) {

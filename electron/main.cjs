@@ -1,4 +1,5 @@
-const { app, BrowserWindow, ipcMain, net, protocol, shell, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, net, protocol, shell, Menu, safeStorage } = require('electron');
+const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
@@ -20,6 +21,53 @@ function allowedSender(event) {
     (isDevelopment ? url?.startsWith('http://127.0.0.1:5173/') : url?.startsWith('graphicllm://app/'))
   );
 }
+
+function secretPath(event, id) {
+  if (!allowedSender(event) || typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id))
+    throw new Error('Invalid secret request.');
+  return path.join(app.getPath('userData'), 'secrets.bin');
+}
+
+function requireSecureStorage() {
+  if (
+    !safeStorage.isEncryptionAvailable() ||
+    (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text')
+  )
+    throw new Error('Secure storage is unavailable.');
+}
+
+function readSecrets(filename) {
+  if (!fs.existsSync(filename)) return {};
+  requireSecureStorage();
+  return JSON.parse(safeStorage.decryptString(fs.readFileSync(filename)));
+}
+
+function writeSecrets(filename, values) {
+  requireSecureStorage();
+  const temp = `${filename}.tmp`;
+  try {
+    fs.writeFileSync(temp, safeStorage.encryptString(JSON.stringify(values)), { mode: 0o600 });
+    fs.renameSync(temp, filename);
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
+}
+
+ipcMain.handle('secret:get', (event, id) => readSecrets(secretPath(event, id))[id]);
+ipcMain.handle('secret:set', (event, id, value) => {
+  const filename = secretPath(event, id);
+  if (typeof value !== 'string' || !value) throw new Error('Invalid secret value.');
+  writeSecrets(filename, { ...readSecrets(filename), [id]: value });
+});
+ipcMain.handle('secret:delete', (event, id) => {
+  const filename = secretPath(event, id);
+  const values = readSecrets(filename);
+  if (!Object.hasOwn(values, id)) return;
+  delete values[id];
+  if (Object.keys(values).length) writeSecrets(filename, values);
+  else fs.unlinkSync(filename);
+});
+
 function validEndpoint(value) {
   const url = new URL(value);
   if (url.username || url.password || url.search || url.hash) throw new Error('Invalid service address.');
@@ -58,7 +106,7 @@ ipcMain.on('ai:start', async (event, payload) => {
         ...(payload.key ? { Authorization: `Bearer ${payload.key}` } : {}),
       },
       body: payload.body,
-      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(180000)]),
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(900_000)]),
     });
     emit({ kind: 'headers', status: response.status, contentType: response.headers.get('content-type') });
     const decoder = new TextDecoder();

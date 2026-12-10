@@ -22,6 +22,9 @@ contextBridge.exposeInMainWorld('graphicllmDesktop', {
   },
   request: (payload) => ipcRenderer.send('ai:start', payload),
   cancel: (id) => ipcRenderer.send('ai:cancel', id),
+  getSecret: (id) => ipcRenderer.invoke('secret:get', id),
+  setSecret: (id, value) => ipcRenderer.invoke('secret:set', id, value),
+  deleteSecret: (id) => ipcRenderer.invoke('secret:delete', id),
   edit: (command) => ipcRenderer.send('workspace:edit', command),
   onShortcut: (callback) => {
     const listener = (_event, command) => callback(command);

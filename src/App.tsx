@@ -53,8 +53,8 @@ import { commitImport, putAsset, type WorkspaceSession } from './services/persis
 import { exportWorkspace, prepareImport, readWorkspaceFile, type ImportMode } from './services/workspaceFile';
 import { pairedTurns, splitConversation } from './services/migrations';
 import { makeAsset, parseDataUrl } from './services/assets';
-import { inspectPdf } from './services/pdf';
-import { generate, modelConfigured } from './services/ai';
+import { ensurePdfManifest } from './services/pdf';
+import { generate, modelConfigured, type RequestStats } from './services/ai';
 import { modelContext } from './services/modelContext';
 import { CanvasView } from './components/CanvasView';
 import {
@@ -70,6 +70,7 @@ import { exportCanvasPdf } from './services/pdfExport';
 import { onNativeFile } from './services/native';
 import { TooltipButton } from './components/TooltipButton';
 import { processDetachedCapture } from './services/captureSession';
+import { readModelKey, saveModelKey, secretAddress } from './services/secrets';
 
 export function App({
   session,
@@ -90,7 +91,8 @@ export function App({
   const [dialog, setDialog] = useState<'add' | 'settings' | 'help' | 'files' | null>(null);
   const [contextId, setContextId] = useState<string>();
   const [focusId, setFocusId] = useState<string>();
-  const [apiKey, setApiKey] = useState('');
+  const [credential, setCredential] = useState<{ address: string; key: string }>();
+  const [requestStats, setRequestStats] = useState<Record<string, RequestStats>>({});
   const [toast, setToast] = useState('');
   const [busy, setBusy] = useState('');
   const [pendingImport, setPendingImport] = useState<WorkspaceData>();
@@ -111,6 +113,8 @@ export function App({
   const nativeFileQueue = useRef(Promise.resolve());
   const showToast = (message: string) => setToast(message);
   const generating = Object.keys(runtime.runsByNodeId).length > 0;
+  const address = secretAddress(workspace.provider.baseUrl);
+  const apiKey = credential?.address === address ? credential.key : '';
   const configured = modelConfigured(workspace.provider, apiKey);
   const archives = Object.values(nodesById).flatMap((node) =>
     node.archivedAt && canvasesById[node.canvasId]
@@ -126,6 +130,21 @@ export function App({
     const controllers = running.current;
     return () => controllers.forEach((controller) => controller.abort());
   }, []);
+  useEffect(() => {
+    if (!address) return;
+    let active = true;
+    void readModelKey(workspace.id, address).then(
+      (key) => {
+        if (active) setCredential((current) => (current?.address === address ? current : { address, key }));
+      },
+      (error: Error) => {
+        if (active) setToast(error.message);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [workspace.id, address]);
 
   useEffect(() => {
     document
@@ -226,10 +245,10 @@ export function App({
         }
         const node = makeNode('document', positionForNewSource(i), file.name.replace(/\.[^.]+$/, ''));
         if (ext === 'pdf') {
-          const data = new Blob([await file.arrayBuffer()], { type: 'application/pdf' });
+          const data = file.slice(0, file.size, 'application/pdf');
           const asset = await makeAsset(data, file.name);
-          const pageCount = await inspectPdf(uid(), data);
           await putAsset(asset);
+          const { pageCount } = await ensurePdfManifest(asset.hash, data);
           Object.assign(node, NODE_SIZES.L, { assetId: asset.hash, pageCount });
         } else if (['txt', 'md', 'markdown', 'json'].includes(ext ?? '')) {
           if (file.size > 5 * 1024 * 1024) throw new Error('文本材料不能超过 5 MB。');
@@ -353,10 +372,26 @@ export function App({
     if (!run) return;
     const controller = run.abortController;
     try {
-      const context = await modelContext(document.nodesById, node, question, images, retry);
+      const context = await modelContext(document.nodesById, node, question, images, {
+        workspaceId: document.workspace.id,
+        settings,
+        apiKey,
+        signal: controller.signal,
+        retry,
+      });
       controller.signal.throwIfAborted();
-      await generate(settings, apiKey, context, controller.signal, (delta) =>
-        store.appendDelta(id, run.runId, delta),
+      await generate(
+        settings,
+        apiKey,
+        context,
+        controller.signal,
+        (delta) => store.appendDelta(id, run.runId, delta),
+        {
+          onToolStatus: (status) => store.setToolStatus(id, run.runId, status),
+          onStats: (stats) => {
+            if (!controller.signal.aborted) setRequestStats((current) => ({ ...current, [id]: stats }));
+          },
+        },
       );
       store.finishRun(id, run.runId);
     } catch (error) {
@@ -962,8 +997,10 @@ export function App({
           settings={workspace.provider}
           apiKey={apiKey}
           close={() => setDialog(null)}
-          save={(provider, key) => {
-            setApiKey(key);
+          save={async (provider, key) => {
+            const nextAddress = secretAddress(provider.baseUrl);
+            if (nextAddress !== address || key !== apiKey) await saveModelKey(workspace.id, nextAddress, key);
+            setCredential({ address: nextAddress, key });
             store.updateWorkspace((doc) => ({ ...doc, workspace: { ...doc.workspace, provider } }));
             showToast('已保存');
           }}
@@ -1014,6 +1051,7 @@ export function App({
         <ContextDialog
           canvas={canvas}
           id={contextId}
+          stats={requestStats[contextId]}
           close={() => setContextId(undefined)}
           locate={locateSource}
         />

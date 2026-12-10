@@ -12,6 +12,8 @@ export async function hashAsset(data: ArrayBuffer) {
   return Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+export const hashText = (text: string) => hashAsset(new TextEncoder().encode(text).buffer);
+
 export async function makeAsset(data: Blob, name: string): Promise<Asset> {
   const buffer = await data.arrayBuffer();
   return { hash: await hashAsset(buffer), mimeType: data.type, name, data: buffer };
@@ -31,3 +33,17 @@ export function validImageData(url: string) {
   return padding ? (content.length + padding.length) % 4 === 0 : content.length % 4 !== 1;
 }
 export const assetBlob = (asset: Asset) => new Blob([asset.data], { type: asset.mimeType });
+
+export async function encodeModelImage(blob: Blob) {
+  const bitmap = await createImageBitmap(blob);
+  try {
+    const scale = Math.min(1, 1280 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    canvas.getContext('2d')?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/png');
+  } finally {
+    bitmap.close();
+  }
+}

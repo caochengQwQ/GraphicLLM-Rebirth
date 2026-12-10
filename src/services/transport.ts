@@ -25,6 +25,9 @@ declare global {
       request: (payload: { id: string; url: string; body: string; key: string }) => void;
       cancel: (id: string) => void;
       subscribe: (listener: (event: StreamEvent) => void) => () => void;
+      getSecret: (id: string) => Promise<string | undefined>;
+      setSecret: (id: string, value: string) => Promise<void>;
+      deleteSecret: (id: string) => Promise<void>;
       onShortcut: (listener: (command: import('../core/shortcuts').AppShortcut) => void) => () => void;
       edit: (command: 'undo' | 'redo') => void;
     };

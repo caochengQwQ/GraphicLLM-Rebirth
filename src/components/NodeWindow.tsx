@@ -383,6 +383,7 @@ export function NodeWindow(props: NodeWindowProps) {
           selection={selection}
           references={props.highlights}
           opacity={canvas.view.referenceOpacity}
+          readOnly={readOnly}
         />
       ) : (
         <div ref={scrollRef} className="node-scroll">
@@ -452,6 +453,15 @@ export function NodeWindow(props: NodeWindowProps) {
               (node.frozenInputs?.filter((block) => block.selection).length ?? 0)}{' '}
             处引用
           </button>
+          {run?.toolStatus && (
+            <span
+              role="status"
+              title={run.toolStatus}
+              style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+            >
+              {run.toolStatus}
+            </span>
+          )}
           {!run && !error && (
             <button
               className="send-button"
