@@ -90,6 +90,6 @@ export async function readingState(
 export async function confirmImport(page: Page, mode = '作为新工作区打开') {
   const dialog = page.getByRole('dialog', { name: '打开 .gllm' });
   await dialog.getByRole('radio', { name: mode }).check();
-  await dialog.getByRole('button', { name: '保存', exact: true }).click();
+  await dialog.getByRole('button', { name: '打开', exact: true }).click();
   await expect(dialog).toHaveCount(0);
 }

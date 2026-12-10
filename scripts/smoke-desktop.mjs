@@ -33,7 +33,7 @@ try {
   const page = await application.firstWindow();
   await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 1120));
   const errors = [];
-  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('pageerror', (error) => errors.push(error.stack || error.message));
   await expect(page.getByTestId('canvas')).toBeVisible();
   assert.equal(await page.evaluate(() => location.origin), 'graphicllm://app');
   assert.equal(await page.evaluate(() => typeof window.require), 'undefined');
@@ -69,7 +69,7 @@ try {
   assert.equal(application.windows().length, 1);
   await page.keyboard.press(`${modifier}+Shift+t`);
   await expect(page.locator('[data-node-id]')).toHaveCount(1);
-  await page.getByRole('button', { name: /^Close canvas: 新画布/ }).click();
+  await page.getByRole('button', { name: /^关闭画布：新画布/ }).last().click();
   await expect(page.locator('[data-node-id]')).toHaveCount(1);
   await page.mouse.click(700, 320, { button: 'right' });
   await page.getByRole('menuitem', { name: '新建对话', exact: true }).click();
@@ -85,12 +85,12 @@ try {
   await chatInput.fill('');
 
   await page.getByRole('button', { name: '配置模型', exact: true }).click();
-  await page.getByLabel('Base URL', { exact: true }).fill(`http://127.0.0.1:${server.address().port}/v1`);
-  await page.getByLabel('Model ID', { exact: true }).fill('desktop-test-model');
+  await page.getByLabel('服务地址', { exact: true }).fill(`http://127.0.0.1:${server.address().port}/v1`);
+  await page.getByLabel('模型', { exact: true }).fill('desktop-test-model');
   await page.getByLabel('API Key', { exact: true }).fill('desktop-test-key');
   await page.getByRole('button', { name: '保存', exact: true }).click();
   const port = await page
-    .getByRole('button', { name: 'Reference: desktop-notes', exact: true })
+    .getByRole('button', { name: '引用：desktop-notes', exact: true })
     .boundingBox();
   await page.mouse.move(port.x + port.width / 2, port.y + port.height / 2);
   await page.mouse.down();
@@ -148,20 +148,26 @@ try {
     }, destination);
     return destination;
   };
-  const pdfPath = await prepareDownload('desktop-export.pdf');
-  await page.getByRole('button', { name: '导出工作区', exact: true }).click();
-  await page.getByRole('button', { name: /导出当前画布为 PDF/ }).click();
+  const pdfPath = path.join(profile, 'desktop-export.pdf');
+  await application.evaluate(({ dialog }, filePath) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath });
+  }, pdfPath);
+  await page.getByRole('button', { name: '导出', exact: true }).click();
+  const exportDialog = page.getByRole('dialog', { name: '导出', exact: true });
+  await exportDialog.getByRole('button', { name: '打印 / 导出 PDF', exact: true }).click();
+  await exportDialog.getByRole('button', { name: '导出', exact: true }).click();
   await expect
-    .poll(() => application.evaluate(() => globalThis.graphicllmDownloadState), { timeout: 30000 })
-    .toBe('completed');
-  assert.equal((await readFile(pdfPath)).subarray(0, 5).toString(), '%PDF-');
+    .poll(async () => (await readFile(pdfPath).catch(() => Buffer.alloc(0))).subarray(0, 5).toString(), {
+      timeout: 30000,
+    })
+    .toBe('%PDF-');
   const workspacePath = await prepareDownload('desktop-workspace.gllm');
   await page.getByTestId('canvas').focus();
   await page.keyboard.press(`${modifier}+s`);
   await expect.poll(() => application.evaluate(() => globalThis.graphicllmDownloadState)).toBe('completed');
   const archive = unzipSync(new Uint8Array(await readFile(workspacePath)));
   assert.ok(Object.keys(archive).some((name) => name.startsWith('assets/')));
-  assert.equal(strFromU8(archive['workspace.json']).includes('desktop-test-key'), false);
+  assert.equal(strFromU8(archive['manifest.json'] ?? archive['workspace.json']).includes('desktop-test-key'), false);
   await mkdir('test-results', { recursive: true });
   await page.screenshot({ path: 'test-results/desktop.png' });
   assert.deepEqual(errors, []);

@@ -300,13 +300,13 @@ export function NodeSearch({
             <output>
               {count ? Math.min(index + 1, count) : 0}/{count}
             </output>
-            <button title="Previous match" className="icon-button" disabled={!count} onClick={() => step(-1)}>
+            <button title="上一个" aria-label="上一个" className="icon-button" disabled={!count} onClick={() => step(-1)}>
               <ChevronUp size={16} />
             </button>
-            <button title="Next match" className="icon-button" disabled={!count} onClick={() => step(1)}>
+            <button title="下一个" aria-label="下一个" className="icon-button" disabled={!count} onClick={() => step(1)}>
               <ChevronDown size={16} />
             </button>
-            <button title="Close" className="icon-button" onClick={close}>
+            <button title="关闭" aria-label="关闭" className="icon-button" onClick={close}>
               <X size={16} />
             </button>
           </>

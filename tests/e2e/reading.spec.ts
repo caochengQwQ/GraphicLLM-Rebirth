@@ -151,7 +151,7 @@ test('reference overlays match their arrows, persist without active selection, a
   await expect(page.locator('.selection-popover')).toHaveCount(0);
   await page.screenshot({ path: 'output/reading-0.4.4.png' });
   await page.getByRole('button', { name: '设置', exact: true }).click();
-  await page.getByRole('slider', { name: 'Highlight opacity', exact: true }).press('Home');
+  await page.getByRole('slider', { name: '引用高亮透明度', exact: true }).press('Home');
   await expect(highlight).toHaveAttribute('fill', 'color-mix(in srgb, var(--ref-1) 0%, transparent)');
   await page.keyboard.press('Escape');
   await expect.poll(async () => (await readingState(page)).canvases[0].view.referenceOpacity).toBe(0);
@@ -164,7 +164,7 @@ test('a side contains one source and replacing it returns the previous source to
 }) => {
   await loadReadingWorkspace(page, readingWorkspace());
   await node(page, 'right')
-    .getByRole('button', { name: /^Node menu:/ })
+    .getByRole('button', { name: /^节点菜单：/ })
     .click();
   await expect(page.getByRole('button', { name: '固定顶部', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '固定底部', exact: true })).toHaveCount(0);

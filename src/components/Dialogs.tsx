@@ -54,7 +54,7 @@ export function Dialog({
           <h2>{title}</h2>
           {subtitle && <p>{subtitle}</p>}
         </div>
-        <button className="icon-button" aria-label="Close" onClick={close}>
+        <button className="icon-button" aria-label="关闭" onClick={close}>
           <X size={20} />
         </button>
       </div>
@@ -115,7 +115,7 @@ export function AddSourceDialog({
           <button
             className="file-drop"
             disabled={busy}
-            aria-label="Open file"
+            aria-label="选择文件"
             onClick={() => input.current?.click()}
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
@@ -143,7 +143,7 @@ export function AddSourceDialog({
         >
           <div className="form-row">
             <label>
-              Type
+              类型
               <select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
                 <option value="document">文档与 PDF</option>
                 <option value="dialog">问答对话</option>
@@ -151,31 +151,31 @@ export function AddSourceDialog({
             </label>
             {kind === 'document' && (
               <label>
-                Format
+                格式
                 <select value={format} onChange={(e) => setFormat(e.target.value as DocumentFormat)}>
                   <option value="markdown">Markdown</option>
-                  <option value="text">Plain text</option>
+                  <option value="text">纯文本</option>
                 </select>
               </label>
             )}
             <label className="grow">
-              Title
+              标题
               <input value={title} onChange={(e) => setTitle(e.target.value)} />
             </label>
           </div>
           <div className="source-editor-heading">
-            <label htmlFor="source-content-editor">Content</label>
+            <label htmlFor="source-content-editor">内容</label>
             <button
               type="button"
               className="secondary-button"
               aria-pressed={preview}
               onClick={() => setPreview(!preview)}
             >
-              {preview ? 'Edit' : 'Preview'}
+              {preview ? '编辑' : '预览'}
             </button>
           </div>
           {preview ? (
-            <div className="source-preview prose" aria-label="Preview">
+            <div className="source-preview prose" aria-label="预览">
               <Markdown plainText={kind === 'document' && format === 'text'}>{content}</Markdown>
             </div>
           ) : (
@@ -219,7 +219,7 @@ export function CanvasSettingsDialog({
   return (
     <Dialog title="设置" close={close}>
       <div className="reference-opacity">
-        <label htmlFor="reference-opacity">Highlight opacity</label>
+        <label htmlFor="reference-opacity">引用高亮透明度</label>
         <output htmlFor="reference-opacity">{percent}%</output>
         <input
           id="reference-opacity"
@@ -331,7 +331,7 @@ export function SettingsDialog({
         }}
       >
         <label>
-          Provider
+          服务商
           <select
             value={value.preset ?? 'custom'}
             disabled={busy}
@@ -355,7 +355,7 @@ export function SettingsDialog({
           </select>
         </label>
         <label>
-          Protocol
+          接口协议
           <select
             value={value.protocol}
             disabled={busy}
@@ -366,7 +366,7 @@ export function SettingsDialog({
           </select>
         </label>
         <label>
-          Base URL
+          服务地址
           <input
             value={value.baseUrl}
             disabled={busy}
@@ -375,11 +375,11 @@ export function SettingsDialog({
           />
         </label>
         <label>
-          Model ID
+          模型
           <input value={value.model} disabled={busy} onChange={(e) => update({ model: e.target.value })} />
         </label>
         <label>
-          Context window
+          上下文窗口
           <input
             type="number"
             min={1}
@@ -465,7 +465,7 @@ export function ImportDialog({
             取消
           </button>
           <button className="primary-button" disabled={busy}>
-            保存
+            打开
           </button>
         </div>
       </form>
@@ -494,9 +494,9 @@ export function ContextDialog({
     <Dialog title="上下文" subtitle={node.title} close={close} wide>
       {stats && (
         <p>
-          Estimated tokens {stats.estimatedTokens.toLocaleString()}
+          约 {stats.estimatedTokens.toLocaleString()} tokens
           {stats.cachedTokens !== undefined &&
-            ` · Cached tokens ${stats.cachedTokens.toLocaleString()}${stats.promptTokens === undefined ? '' : ` / ${stats.promptTokens.toLocaleString()}`}`}
+            ` · 缓存 ${stats.cachedTokens.toLocaleString()}${stats.promptTokens === undefined ? '' : ` / ${stats.promptTokens.toLocaleString()}`}`}
         </p>
       )}
       {plan.shared.length > 0 && (
@@ -537,7 +537,7 @@ export function ContextDialog({
             <AssetImage
               className="context-image"
               hash={branch.reference.selection.imageAssetId}
-              alt="Reference snapshot"
+              alt="引用截图"
             />
           )}
           {branch.blocks.map((block) => (
@@ -556,7 +556,7 @@ export function ContextDialog({
             <AssetImage
               hash={block.selection?.imageAssetId ?? block.imageAssetId ?? ''}
               className="context-image"
-              alt="Reference snapshot"
+              alt="引用截图"
             />
           )}
         </details>
@@ -566,22 +566,22 @@ export function ContextDialog({
 }
 
 const shortcuts = [
-  ['Select', 'V'],
-  ['Pen', 'P'],
-  ['Eraser', 'E'],
-  ['Pan', 'H / Space'],
-  ['Fit canvas', 'F'],
+  ['选择', 'V'],
+  ['画笔', 'P'],
+  ['橡皮擦', 'E'],
+  ['平移', 'H / Space'],
+  ['适应画布', 'F'],
   ['撤销', '⌘ / Ctrl+Z'],
-  ['Redo', '⌘ / Ctrl+Shift+Z'],
-  ['New canvas', '⌘ / Ctrl+T'],
-  ['Close canvas', '⌘ / Ctrl+W'],
-  ['Reopen canvas', '⌘ / Ctrl+Shift+T'],
+  ['重做', '⌘ / Ctrl+Shift+Z'],
+  ['新建画布', '⌘ / Ctrl+T'],
+  ['关闭画布', '⌘ / Ctrl+W'],
+  ['恢复关闭的画布', '⌘ / Ctrl+Shift+T'],
   ['复制', '⌘ / Ctrl+C'],
-  ['Cut', '⌘ / Ctrl+X'],
-  ['粘贴内容', '⌘ / Ctrl+V'],
-  ['导出', '⌘ / Ctrl+S'],
-  ['搜索', '⌘ / Ctrl+K'],
-  ['搜索', '⌘ / Ctrl+F'],
+  ['剪切', '⌘ / Ctrl+X'],
+  ['粘贴', '⌘ / Ctrl+V'],
+  ['保存 / 导出', '⌘ / Ctrl+S'],
+  ['全局搜索', '⌘ / Ctrl+K'],
+  ['节点内搜索', '⌘ / Ctrl+F'],
   ['取消', 'Esc'],
   ['发送', '⌘ / Ctrl+Enter'],
 ] as const;

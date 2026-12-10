@@ -43,12 +43,12 @@ export function ReferenceChip({
         <span className="ref-dot" />
         <span>
           {sourceTitle}
-          {selection.pageIndex !== undefined ? ` · p.${selection.pageIndex + 1}` : ''}
+          {selection.pageIndex !== undefined ? ` · 第 ${selection.pageIndex + 1} 页` : ''}
           {selection.quote && <small>{selection.quote}</small>}
         </span>
       </button>
       {removable && (
-        <button aria-label="Remove reference" className="remove-ref" onClick={onRemove}>
+        <button aria-label="移除引用" className="remove-ref" onClick={onRemove}>
           ×
         </button>
       )}

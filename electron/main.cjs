@@ -37,7 +37,7 @@ function requireSecureStorage() {
     !safeStorage.isEncryptionAvailable() ||
     (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text')
   )
-    throw new Error('Secure storage is unavailable.');
+    throw new Error('系统安全存储不可用，无法保存 API Key。');
 }
 
 function readSecrets(filename) {
@@ -74,14 +74,14 @@ ipcMain.handle('secret:delete', (event, id) => {
 
 function validEndpoint(value) {
   const url = new URL(value);
-  if (url.username || url.password || url.search || url.hash) throw new Error('Invalid service address.');
+  if (url.username || url.password || url.search || url.hash) throw new Error('服务地址无效。');
   if (
     url.protocol !== 'https:' &&
     !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))
   )
-    throw new Error('Unsupported service protocol.');
+    throw new Error('仅支持 HTTPS 或本机 HTTP 服务地址。');
   if (!/(\/responses|\/chat\/completions)$/.test(url.pathname))
-    throw new Error('Unsupported service endpoint.');
+    throw new Error('服务地址接口路径不受支持。');
   return url.href;
 }
 ipcMain.on('ai:start', async (event, payload) => {
@@ -110,7 +110,7 @@ ipcMain.on('ai:start', async (event, payload) => {
         ...(payload.key ? { Authorization: `Bearer ${payload.key}` } : {}),
       },
       body: payload.body,
-      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(900_000)]),
+      signal: controller.signal,
     });
     emit({ kind: 'headers', status: response.status, contentType: response.headers.get('content-type') });
     const decoder = new TextDecoder();
@@ -120,7 +120,7 @@ ipcMain.on('ai:start', async (event, payload) => {
     if (final) emit({ kind: 'data', data: final });
     emit({ kind: 'done' });
   } catch (error) {
-    emit({ kind: 'error', message: controller?.signal.aborted ? 'Request cancelled.' : error.message });
+    emit({ kind: 'error', message: controller?.signal.aborted ? '请求已取消。' : error.message });
   } finally {
     if (payload?.id) requests.delete(payload.id);
   }
@@ -165,7 +165,7 @@ ipcMain.handle('workspace:open-file', async (event) => {
       if (!bytesRead) break;
       length += bytesRead;
     }
-    if (length !== stat.size) throw new Error('The workspace file changed while it was being opened.');
+    if (length !== stat.size) throw new Error('读取过程中工作区文件已被修改，请重试。');
     const token = randomUUID();
     openedWorkspaceFile = { filename, token };
     return { token, name: path.basename(filename), bytes: new Uint8Array(data.subarray(0, length)) };

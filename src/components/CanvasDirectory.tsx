@@ -21,7 +21,7 @@ export function CanvasDirectory({
   const openIds = new Set(workspace.openCanvasIds);
   const closedIds = Object.keys(canvases).filter((id) => !openIds.has(id));
   const group = (ids: readonly string[], closed: boolean) => (
-    <div role="group" aria-label={closed ? 'Closed canvases' : 'Open canvases'} data-closed={closed}>
+    <div role="group" aria-label={closed ? '已关闭画布' : '已打开画布'} data-closed={closed}>
       {ids.map((id) => (
         <div className="canvas-directory-row" key={id}>
           <button
@@ -57,8 +57,8 @@ export function CanvasDirectory({
       <button
         ref={anchor}
         className="new-tab"
-        aria-label="Canvas directory"
-        title="画布"
+        aria-label="画布目录"
+        title="画布目录"
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen(!open)}

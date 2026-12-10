@@ -56,7 +56,7 @@ test('undo during streaming and after completion preserves the answer and its no
   await expect(dialog).toHaveAttribute('data-status', 'streaming');
   respond();
   await expect(dialog).toContainText('The complete answer survives undo.');
-  await page.getByRole('button', { name: 'Redo', exact: true }).click();
+  await page.getByRole('button', { name: '重做', exact: true }).click();
   await undo.click();
   await expect(dialog).toHaveAttribute('data-status', 'answered');
   await expect(dialog).toContainText('The complete answer survives undo.');
@@ -70,7 +70,7 @@ test('title clicks keep redo and toolbar redo clears pending placement safely', 
   const errors: Error[] = [];
   page.on('pageerror', (error) => errors.push(error));
   const source = page.locator('[data-node-id=reading-notes]');
-  const redo = page.getByRole('button', { name: 'Redo', exact: true });
+  const redo = page.getByRole('button', { name: '重做', exact: true });
   await drag(page, source.locator('.node-header'));
   await page.getByRole('button', { name: '撤销', exact: true }).click();
   await expect(redo).toBeEnabled();
@@ -205,12 +205,12 @@ test('a second tab browses without writing over the first tab', async ({ page, c
   const other = await context.newPage();
   await other.goto('/');
   await expect(other.getByText('已在其他窗口打开', { exact: true })).toBeVisible();
-  await expect(other.getByRole('button', { name: 'New canvas', exact: true })).toBeDisabled();
+  await expect(other.getByRole('button', { name: '新建画布', exact: true })).toBeDisabled();
   await expect(other.getByRole('button', { name: '发送', exact: true })).toBeDisabled();
   const readonlyInput = other.locator('[data-kind=dialog] textarea');
   await expect(readonlyInput).toHaveJSProperty('readOnly', true);
   const viewBefore = (await readingState(page)).canvases[0].view;
-  await other.getByRole('button', { name: 'Zoom in', exact: true }).click();
+  await other.getByRole('button', { name: '放大', exact: true }).click();
   await expect(other.locator('.zoom-controls')).toContainText('120%');
   await other.keyboard.press('Control+t');
   await expect(other.locator('[data-canvas-tab]')).toHaveCount(1);

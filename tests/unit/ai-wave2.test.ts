@@ -375,10 +375,10 @@ it('arms the 90-second watchdog only after the first SSE chunk and resets it on 
   await vi.advanceTimersByTimeAsync(89_999);
   expect(stream.aborted()).toBe(false);
   await vi.advanceTimersByTimeAsync(1);
-  expect(await error).toMatchObject({ name: 'TimeoutError', message: expect.stringContaining('idle') });
+  expect(await error).toMatchObject({ name: 'TimeoutError', message: expect.stringContaining('90 秒') });
 });
 
-it('limits the total request to 900 seconds even when the first chunk never arrives', async () => {
+it('limits pre-first-chunk waiting to 900 seconds when the first chunk never arrives', async () => {
   vi.useFakeTimers();
   const stream = pendingStream();
   const error = generate(settings('responses'), 'key', context, signal(), vi.fn()).catch(
@@ -387,5 +387,72 @@ it('limits the total request to 900 seconds even when the first chunk never arri
   await vi.advanceTimersByTimeAsync(899_999);
   expect(stream.aborted()).toBe(false);
   await vi.advanceTimersByTimeAsync(1);
-  expect(await error).toMatchObject({ name: 'TimeoutError', message: expect.stringContaining('timed out') });
+  expect(await error).toMatchObject({ name: 'TimeoutError', message: expect.stringContaining('900 秒') });
+});
+
+it('keeps an active stream alive past 900 seconds once chunks arrive regularly', async () => {
+  vi.useFakeTimers();
+  const stream = pendingStream();
+  let answer = '';
+  const done = generate(settings('responses'), 'key', context, signal(), (delta) => {
+    answer += delta;
+  });
+  await vi.advanceTimersByTimeAsync(500);
+  for (let i = 0; i < 16; i++) {
+    stream.write(': keepalive\n');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(stream.aborted()).toBe(false);
+  }
+  stream.write(
+    'data: ' +
+      JSON.stringify({ type: 'response.output_text.delta', delta: 'Long active answer' }) +
+      '\n\n' +
+      'data: ' +
+      JSON.stringify({ type: 'response.completed', response: { output: [] } }) +
+      '\n\n',
+  );
+  await done;
+  expect(answer).toBe('Long active answer');
+});
+
+it('discards preamble text from intermediate tool-call rounds and keeps only the final answer', async () => {
+  let call = 0;
+  fetchMock.mockImplementation(async () => {
+    call++;
+    if (call === 1) {
+      return events(
+        chatDelta({ content: '我先查一下文档…' }),
+        chatDelta(
+          {
+            tool_calls: [
+              {
+                index: 0,
+                id: 'call_1',
+                function: { name: 'search_source', arguments: '{"source_id":"doc","query":"x"}' },
+              },
+            ],
+          },
+          'tool_calls',
+        ),
+        '[DONE]',
+      );
+    }
+    return events(chatDelta({ content: '最终正文回答。' }, 'stop'), '[DONE]');
+  });
+  let answer = '';
+  const reset = vi.fn(() => {
+    answer = '';
+  });
+  await generate(
+    settings('chat'),
+    'key',
+    { ...context, runTool: async () => ({ text: 'hit' }) },
+    signal(),
+    (delta) => {
+      answer += delta;
+    },
+    { onResetAnswer: reset },
+  );
+  expect(reset).toHaveBeenCalledTimes(1);
+  expect(answer).toBe('最终正文回答。');
 });

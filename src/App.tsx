@@ -461,6 +461,7 @@ export function App({
         (delta) => store.appendDelta(id, run.runId, delta),
         {
           onToolStatus: (status) => store.setToolStatus(id, run.runId, status),
+          onResetAnswer: () => store.resetStreamingAnswer(id, run.runId),
           onStats: (stats) => {
             if (!controller.signal.aborted) setRequestStats((current) => ({ ...current, [id]: stats }));
           },
@@ -938,8 +939,8 @@ export function App({
                     </button>
                     <button
                       className="tab-close"
-                      aria-label={`Close canvas: ${c.title}`}
-                      title="Close canvas (⌘W / Ctrl+W)"
+                      aria-label={`关闭画布：${c.title}`}
+                      title="关闭画布"
                       disabled={readOnly}
                       onClick={() => closeCanvas(c.id)}
                     >
@@ -951,8 +952,8 @@ export function App({
           </div>
           <button
             className="new-tab"
-            title="New canvas"
-            aria-label="New canvas"
+            title="新建画布"
+            aria-label="新建画布"
             disabled={readOnly}
             onClick={addCanvas}
           >
@@ -967,7 +968,7 @@ export function App({
           />
         </nav>
         <div className="header-right">
-          {busy && <LoaderCircle className="spin" size={16} role="status" aria-label="Working" />}
+          {busy && <LoaderCircle className="spin" size={16} role="status" aria-label="处理中" />}
           <button
             className="header-search secondary-button"
             aria-label="搜索"

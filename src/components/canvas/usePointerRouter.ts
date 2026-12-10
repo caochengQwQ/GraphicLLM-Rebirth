@@ -160,7 +160,16 @@ export function usePointerRouter({
     arrowPress.current = client;
     placement.cancel();
     const to = view.toWorld(client);
-    placement.setArrow({ kind: 'dragging', sources, from: sourceAnchor(view, sources[0]) ?? to, to });
+    const port = (event.target as Element).closest<HTMLElement>('.output-port');
+    if (port) {
+      const box = port.getBoundingClientRect();
+      const from = view.toWorld({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
+      const fromDir = port.closest('.docked-right') ? -1 : 1;
+      placement.setArrow({ kind: 'dragging', sources, from, fromDir, to });
+      return;
+    }
+    const anchor = sourceAnchor(view, sources[0]);
+    placement.setArrow({ kind: 'dragging', sources, from: anchor ?? to, to });
   };
 
   const startResize = (event: ReactPointerEvent, node: GraphNode) => {

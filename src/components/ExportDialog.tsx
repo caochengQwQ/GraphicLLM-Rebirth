@@ -79,7 +79,7 @@ export function ExportDialog({
           </button>
         ))}
       </div>
-      <div className="export-formats" role="group" aria-label="File format">
+      <div className="export-formats" role="group" aria-label="格式">
         {formats.map(({ id, label, Icon }) => (
           <button
             key={id}
@@ -96,16 +96,18 @@ export function ExportDialog({
         ))}
       </div>
       {format === 'png' && (
-        <div className="export-background" role="group" aria-label="Background">
+        <div className="export-background" role="group" aria-label="背景">
           <button
-            title="Warm paper"
+            title="暖纸"
+            aria-label="暖纸"
             data-background="paper"
             aria-pressed={background === 'paper'}
             disabled={busy}
             onClick={() => setBackground('paper')}
           />
           <button
-            title="White"
+            title="纯白"
+            aria-label="纯白"
             data-background="white"
             aria-pressed={background === 'white'}
             disabled={busy}

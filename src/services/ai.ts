@@ -329,12 +329,11 @@ async function readRound(
         args: item.arguments ?? '',
       })),
   ];
-  if (calls.some(({ id, name }) => !id || !name))
-    throw new Error('The model returned an invalid function call.');
+  if (calls.some(({ id, name }) => !id || !name)) throw new Error('模型返回了无效的工具调用。');
   return { text, reasoning, output, calls, promptTokens, cachedTokens };
 }
 
-const TOTAL_TIMEOUT = 900_000;
+const FIRST_CHUNK_TIMEOUT = 900_000;
 const IDLE_TIMEOUT = 90_000;
 const MAX_TOOL_ROUNDS = 20;
 const MAX_PARALLEL_CALLS = 4;
@@ -345,19 +344,6 @@ const unsupportedInclude = (detail: string) =>
   /unknown|unsupported|not supported|does not support|invalid|unexpected|unrecogni[sz]ed|extra|not (allowed|permitted)/i.test(
     detail,
   );
-
-async function withModelDeadline<T>(signal: AbortSignal, run: (signal: AbortSignal) => Promise<T>) {
-  const deadline = new AbortController();
-  const timer = setTimeout(
-    () => deadline.abort(new DOMException('The model request timed out.', 'TimeoutError')),
-    TOTAL_TIMEOUT,
-  );
-  try {
-    return await run(AbortSignal.any([signal, deadline.signal]));
-  } finally {
-    clearTimeout(timer);
-  }
-}
 
 async function requestRound(
   address: string,
@@ -370,20 +356,27 @@ async function requestRound(
   const body = JSON.stringify(request);
   if (new TextEncoder().encode(body).byteLength > 24 * 1024 * 1024)
     throw new Error('当前上下文超过 24 MB，请缩小来源范围后重试。');
-  const idle = new AbortController();
+  const roundAbort = new AbortController();
+  let firstChunkTimer: ReturnType<typeof setTimeout> | undefined = setTimeout(
+    () => roundAbort.abort(new DOMException('等待模型响应超时（900 秒）。', 'TimeoutError')),
+    FIRST_CHUNK_TIMEOUT,
+  );
   let watchdog: ReturnType<typeof setTimeout> | undefined;
   try {
-    const response = await modelFetch(address, body, apiKey, AbortSignal.any([signal, idle.signal]));
+    const response = await modelFetch(address, body, apiKey, AbortSignal.any([signal, roundAbort.signal]));
     if (!response.ok) throw new ModelHttpError(response.status, await response.text());
     if (!response.body) throw new Error('服务没有返回响应流。');
     return await readRound(response.body, onDelta, () => {
+      clearTimeout(firstChunkTimer);
+      firstChunkTimer = undefined;
       clearTimeout(watchdog);
       watchdog = setTimeout(
-        () => idle.abort(new DOMException('The model stream was idle for 90 seconds.', 'TimeoutError')),
+        () => roundAbort.abort(new DOMException('模型输出已空闲超过 90 秒，连接已中断。', 'TimeoutError')),
         IDLE_TIMEOUT,
       );
     });
   } finally {
+    clearTimeout(firstChunkTimer);
     clearTimeout(watchdog);
   }
 }
@@ -454,6 +447,7 @@ function appendToolRound(
 interface GenerationOptions {
   onToolStatus?: (status?: string) => void;
   onStats?: (stats: RequestStats) => void;
+  onResetAnswer?: () => void;
 }
 
 export function generate(
@@ -476,6 +470,7 @@ async function complete(
   {
     onToolStatus,
     onStats,
+    onResetAnswer,
     tools = true,
     temperature,
   }: GenerationOptions & { tools?: boolean; temperature?: 0 },
@@ -487,66 +482,65 @@ async function complete(
     settings.model.trim(),
   ]);
   const includeKey = JSON.stringify([address, settings.model.trim()]);
-  return withModelDeadline(signal, async (deadline) => {
-    let activeContext = context;
-    let allowTools = tools && !noTools.has(providerModel);
-    const build = async () =>
-      requestBody(settings, activeContext, {
-        tools: allowTools,
-        include: !noInclude.has(includeKey),
-        cacheKey: await promptCacheKey(settings, activeContext),
-        temperature,
-      });
-    if (tools && !allowTools && context.withoutTools) activeContext = await context.withoutTools();
-    let body = await build();
-    let rounds = 0;
-    while (true) {
-      let round;
-      try {
-        round = await requestRound(address, body, apiKey.trim(), deadline, onDelta);
-      } catch (error) {
-        if (!(error instanceof ModelHttpError)) throw error;
-        if (body.include && error.status === 400 && unsupportedInclude(error.detail)) {
-          console.warn('The model endpoint rejected the Responses include parameter. Retrying without it.');
-          noInclude.add(includeKey);
-          delete body.include;
-          continue;
-        }
-        if (
-          allowTools &&
-          [400, 422].includes(error.status) &&
-          /tool|function|unsupported/i.test(error.detail)
-        ) {
-          noTools.add(providerModel);
-          allowTools = false;
-          if (context.withoutTools) activeContext = await context.withoutTools();
-          body = await build();
-          continue;
-        }
-        throw error;
+  let activeContext = context;
+  let allowTools = tools && !noTools.has(providerModel);
+  const build = async () =>
+    requestBody(settings, activeContext, {
+      tools: allowTools,
+      include: !noInclude.has(includeKey),
+      cacheKey: await promptCacheKey(settings, activeContext),
+      temperature,
+    });
+  if (tools && !allowTools && context.withoutTools) activeContext = await context.withoutTools();
+  let body = await build();
+  let rounds = 0;
+  while (true) {
+    let round;
+    try {
+      round = await requestRound(address, body, apiKey.trim(), signal, onDelta);
+    } catch (error) {
+      if (!(error instanceof ModelHttpError)) throw error;
+      if (body.include && error.status === 400 && unsupportedInclude(error.detail)) {
+        console.warn('The model endpoint rejected the Responses include parameter. Retrying without it.');
+        noInclude.add(includeKey);
+        delete body.include;
+        continue;
       }
-      if (onStats) {
-        const { promptTokens, cachedTokens } = round;
-        const text = JSON.stringify(body, (key, value) =>
-          ['image_url', 'encrypted_content'].includes(key) ? undefined : value,
-        );
-        onStats({
-          estimatedTokens: Math.ceil(estimateTokens(text, body.input?.length ?? body.messages?.length)),
-          promptTokens,
-          cachedTokens,
-        });
+      if (
+        allowTools &&
+        [400, 422].includes(error.status) &&
+        /tool|function|unsupported/i.test(error.detail)
+      ) {
+        noTools.add(providerModel);
+        allowTools = false;
+        if (context.withoutTools) activeContext = await context.withoutTools();
+        body = await build();
+        continue;
       }
-      if (!round.calls.length || !allowTools || body.tool_choice === 'none') {
-        if (!round.text) throw new Error('服务没有返回文本，请检查模型与接口类型。');
-        return;
-      }
-      const results = await executeCalls(round.calls, activeContext.runTool, onToolStatus);
-      deadline.throwIfAborted();
-      appendToolRound(body, round, results);
-      rounds++;
-      if (rounds === MAX_TOOL_ROUNDS) body.tool_choice = 'none';
+      throw error;
     }
-  });
+    if (onStats) {
+      const { promptTokens, cachedTokens } = round;
+      const text = JSON.stringify(body, (key, value) =>
+        ['image_url', 'encrypted_content'].includes(key) ? undefined : value,
+      );
+      onStats({
+        estimatedTokens: Math.ceil(estimateTokens(text, body.input?.length ?? body.messages?.length)),
+        promptTokens,
+        cachedTokens,
+      });
+    }
+    if (!round.calls.length || !allowTools || body.tool_choice === 'none') {
+      if (!round.text) throw new Error('服务没有返回文本，请检查模型与接口类型。');
+      return;
+    }
+    if (round.text) onResetAnswer?.();
+    const results = await executeCalls(round.calls, activeContext.runTool, onToolStatus);
+    signal.throwIfAborted();
+    appendToolRound(body, round, results);
+    rounds++;
+    if (rounds === MAX_TOOL_ROUNDS) body.tool_choice = 'none';
+  }
 }
 
 export async function testModelConnection(settings: ProviderSettings, apiKey: string, signal: AbortSignal) {

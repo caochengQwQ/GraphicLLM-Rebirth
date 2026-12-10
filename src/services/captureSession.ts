@@ -45,6 +45,11 @@ export async function processDetachedCapture(
         (delta) => {
           result.answer += delta;
         },
+        {
+          onResetAnswer: () => {
+            result.answer = '';
+          },
+        },
       );
       result.status = 'answered';
     } catch (error) {

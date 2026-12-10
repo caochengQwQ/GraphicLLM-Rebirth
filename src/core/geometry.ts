@@ -84,11 +84,80 @@ export function rotateRect(rect: Rect, rotation: number): Rect {
     ].map((p) => rotatePoint(p, rotation)),
   );
 }
-export function curve(from: Point, to: Point, route?: Point): string {
+export type EdgeDir = -1 | 1;
+
+export function chooseEdgeSides(
+  from: Rect,
+  to: Rect,
+  fromDock?: 'left' | 'right',
+  toDock?: 'left' | 'right',
+): { fromRight: boolean; toRight: boolean } {
+  const overlap = from.x < to.x + to.width && to.x < from.x + from.width;
+  if (fromDock) {
+    const fromRight = fromDock === 'left';
+    const toRight = toDock
+      ? toDock === 'left'
+      : overlap
+        ? fromRight
+        : to.x + to.width / 2 < from.x + from.width / 2;
+    return { fromRight, toRight };
+  }
+  if (toDock) {
+    const toRight = toDock === 'left';
+    const fromRight = overlap ? toRight : from.x + from.width / 2 < to.x + to.width / 2;
+    return { fromRight, toRight };
+  }
+  if (overlap) {
+    const right = to.x + to.width / 2 >= from.x + from.width / 2;
+    return { fromRight: right, toRight: right };
+  }
+  const fromRight = from.x + from.width <= to.x;
+  return { fromRight, toRight: !fromRight };
+}
+
+export function curveControls(from: Point, to: Point, fromDir?: EdgeDir, toDir?: EdgeDir): [Point, Point] {
+  const d1: EdgeDir = fromDir ?? (from.x <= to.x ? 1 : -1);
+  const d2: EdgeDir = toDir ?? (d1 === 1 ? -1 : 1);
+  if (d1 === d2) {
+    const outerX = d1 > 0 ? Math.max(from.x, to.x) : Math.min(from.x, to.x);
+    const reach = Math.max(56, Math.min(120, Math.abs(to.y - from.y) * 0.25 + 48));
+    const cx = outerX + reach * d1;
+    return [
+      { x: cx, y: from.y },
+      { x: cx, y: to.y },
+    ];
+  }
+  const dx = (to.x - from.x) * d1;
+  const bend =
+    dx > 0
+      ? Math.min(180, Math.max(8, Math.min(dx * 0.5, Math.max(65, dx * 0.45))))
+      : dx === 0
+        ? 12
+        : Math.max(48, Math.min(120, Math.abs(to.y - from.y) * 0.25 + Math.abs(dx) * 0.25 + 40));
+  return [
+    { x: from.x + bend * d1, y: from.y },
+    { x: to.x + bend * d2, y: to.y },
+  ];
+}
+
+export function curveMidpoint(from: Point, to: Point, fromDir?: EdgeDir, toDir?: EdgeDir): Point {
+  const [c1, c2] = curveControls(from, to, fromDir, toDir);
+  return {
+    x: (from.x + 3 * c1.x + 3 * c2.x + to.x) / 8,
+    y: (from.y + 3 * c1.y + 3 * c2.y + to.y) / 8,
+  };
+}
+
+export function curve(
+  from: Point,
+  to: Point,
+  route?: Point,
+  fromDir?: EdgeDir,
+  toDir?: EdgeDir,
+): string {
   if (route) return `M ${from.x} ${from.y} Q ${route.x} ${route.y} ${to.x} ${to.y}`;
-  const bend = Math.max(65, Math.abs(to.x - from.x) * 0.45);
-  const direction = from.x <= to.x ? 1 : -1;
-  return `M ${from.x} ${from.y} C ${from.x + bend * direction} ${from.y}, ${to.x - bend * direction} ${to.y}, ${to.x} ${to.y}`;
+  const [c1, c2] = curveControls(from, to, fromDir, toDir);
+  return `M ${from.x} ${from.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${to.x} ${to.y}`;
 }
 export const pathD = (points: Point[]) => points.map((p, i) => `${i ? 'L' : 'M'} ${p.x} ${p.y}`).join(' ');
 

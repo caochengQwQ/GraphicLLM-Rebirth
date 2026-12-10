@@ -1,5 +1,5 @@
 import { displayRect, scrollBindings } from '../core/docking';
-import { bounds, curve } from '../core/geometry';
+import { bounds, chooseEdgeSides, curve, type EdgeDir } from '../core/geometry';
 import { visibleEdges } from '../core/graph';
 import { drawInk, inkGeometry, segments } from '../core/ink';
 import { REFERENCE_COLOR_COUNT } from '../core/references';
@@ -49,17 +49,21 @@ export function encodeCanvasImage(
     const source = rects.get(from.id);
     const target = rects.get(to.id);
     if (!source || !target) return [];
-    const right = source.x + source.width / 2 <= target.x + target.width / 2;
+    const { fromRight, toRight } = chooseEdgeSides(source, target);
     const start = {
-      x: right ? source.x + source.width + 2 : source.x - 2,
+      x: fromRight ? source.x + source.width + 2 : source.x - 2,
       y: source.y + Math.max(44, source.height / 2),
     };
     const end = {
-      x: right ? target.x - 2 : target.x + target.width + 2,
+      x: toRight ? target.x + target.width + 2 : target.x - 2,
       y: target.y + 56 + (referenceIndex % 3) * 16,
     };
     const route = reference.route && { ...reference.route, y: reference.route.y + target.y - to.y };
-    return [{ start, end, route, color: `--ref-${(referenceIndex % REFERENCE_COLOR_COUNT) + 1}` }];
+    const fromDir: EdgeDir = fromRight ? 1 : -1;
+    const toDir: EdgeDir = toRight ? 1 : -1;
+    return [
+      { start, end, route, fromDir, toDir, color: `--ref-${(referenceIndex % REFERENCE_COLOR_COUNT) + 1}` },
+    ];
   });
   const geometry = inkGeometry(stage, canvas);
   const frame = stage.getBoundingClientRect();
@@ -99,19 +103,19 @@ export function encodeCanvasImage(
   output.width = Math.ceil((box.width + padding * 2) * scale);
   output.height = Math.ceil((box.height + padding * 2) * scale);
   const context = output.getContext('2d');
-  if (!context) throw new Error('Unable to draw the canvas image.');
+  if (!context) throw new Error('无法绘制画布图片。');
   const style = getComputedStyle(document.documentElement);
   const token = (name: string) => style.getPropertyValue(name).trim();
   context.fillStyle = token(background === 'paper' ? '--bg-canvas' : '--bg-surface');
   context.fillRect(0, 0, output.width, output.height);
   context.setTransform(scale, 0, 0, scale, (padding - box.x) * scale, (padding - box.y) * scale);
   context.lineWidth = 1.75;
-  for (const { start, end, route, color } of edges) {
+  for (const { start, end, route, fromDir, toDir, color } of edges) {
     context.strokeStyle = context.fillStyle = token(color);
-    context.stroke(new Path2D(curve(start, end, route)));
+    context.stroke(new Path2D(curve(start, end, route, fromDir, toDir)));
     context.save();
     context.translate(end.x, end.y);
-    context.rotate(route ? Math.atan2(end.y - route.y, end.x - route.x) : start.x <= end.x ? 0 : Math.PI);
+    context.rotate(route ? Math.atan2(end.y - route.y, end.x - route.x) : toDir === -1 ? 0 : Math.PI);
     context.translate(-9, -4.5);
     context.fill(new Path2D(arrowhead));
     context.restore();
@@ -154,7 +158,7 @@ export function encodeCanvasImage(
   return new Promise<Blob>((resolve, reject) =>
     output.toBlob((blob) => {
       if (blob) resolve(blob);
-      else reject(new Error('Unable to encode the canvas image.'));
+      else reject(new Error('无法编码画布图片。'));
     }, 'image/png'),
   );
 }

@@ -1269,6 +1269,10 @@ a {
   background: var(--bg-subtle);
 }
 
+.compact-dialog .chat-composer textarea {
+  height: 44px;
+}
+
 .node-footer {
   display: flex;
   flex: none;
@@ -1667,7 +1671,7 @@ a {
 .toast {
   position: fixed;
   right: max(24px, env(safe-area-inset-right));
-  bottom: max(24px, env(safe-area-inset-bottom));
+  bottom: max(64px, calc(env(safe-area-inset-bottom) + 56px));
   z-index: 110;
   max-width: min(420px, calc(100vw - 48px));
   padding: 8px 16px;
@@ -2267,6 +2271,10 @@ kbd {
 
   .node-footer {
     padding-inline-end: calc(var(--resize-size) + var(--node-control-gap));
+  }
+
+  .toast {
+    bottom: max(76px, calc(env(safe-area-inset-bottom) + 64px));
   }
 
   .turn-actions {

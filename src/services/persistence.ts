@@ -59,6 +59,10 @@ const db = () =>
   }));
 
 async function legacyDatabase() {
+  if (typeof indexedDB.databases === 'function') {
+    const existing = await indexedDB.databases();
+    if (!existing.some((entry) => entry.name === 'graphicllm')) return undefined;
+  }
   let missing = false;
   try {
     return await openDB('graphicllm', undefined, {

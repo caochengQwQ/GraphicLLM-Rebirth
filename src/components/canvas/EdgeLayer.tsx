@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useState, type CSSProperties, type PointerEvent } from 'react';
 import { displayOffset, dockSide } from '../../core/docking';
-import { curve, edgeAnchor } from '../../core/geometry';
+import { chooseEdgeSides, curve, curveMidpoint, edgeAnchor, type EdgeDir } from '../../core/geometry';
 import type { VisibleEdge } from '../../core/graph';
 import { referenceColor, referenceColorSlot, REFERENCE_COLOR_COUNT } from '../../core/references';
 import { store } from '../../core/store';
@@ -8,7 +8,7 @@ import { NODE_SIZES, type ArrowState, type InputSource, type Point, type Rect } 
 import { findSurface, selectionRect } from '../../services/selection';
 import type { DockingView } from './useDockingView';
 
-type Anchor = Point & { clipped: boolean };
+type Anchor = Point & { clipped: boolean; dir: EdgeDir };
 const arrowhead = 'M 0 0 L 9 4.5 L 0 9 L 2.2 4.5 Z';
 
 const nodeElement = (view: DockingView, id: string) =>
@@ -19,56 +19,71 @@ export function sourceAnchor(
   source: InputSource,
   toward?: Point,
   referenceId?: string,
+  forcedRight?: boolean,
 ): Anchor | undefined {
   const element = nodeElement(view, source.sourceId);
   const rect = element?.getBoundingClientRect();
   if (!element || !rect) return;
   const body = element.querySelector('.node-scroll,.pdf-scroll')?.getBoundingClientRect() ?? rect;
   const side = dockSide(view.canvas.view, source.sourceId);
-  const right = side ? side === 'left' : !toward || view.toClient(toward).x >= rect.x + rect.width / 2;
+  const right =
+    forcedRight ?? (side ? side === 'left' : !toward || view.toClient(toward).x >= rect.x + rect.width / 2);
   const { selection } = source;
+  const isPdf = Boolean(element.querySelector('.pdf-scroll'));
   const pageIndex = selection.pageIndex ?? view.canvas.view.nodes[source.sourceId]?.pageIndex ?? 0;
-  const surface = findSurface(
-    source.sourceId,
-    element.querySelector('.pdf-scroll') ? pageIndex : undefined,
-    selection.turnId,
-    element,
-  );
+  const surface = findSurface(source.sourceId, isPdf ? pageIndex : undefined, selection.turnId, element);
   const highlight = referenceId && surface?.querySelector(`[data-reference-id="${CSS.escape(referenceId)}"]`);
   const highlightRect = highlight ? highlight.getBoundingClientRect() : undefined;
   const selectionBox =
     selection.kind === 'whole'
-      ? (surface?.closest('.pdf-page-frame') ?? (selection.turnId ? surface : null))?.getBoundingClientRect()
+      ? isPdf
+        ? surface?.closest('.pdf-page-frame')?.getBoundingClientRect()
+        : selection.turnId
+          ? surface?.getBoundingClientRect()
+          : rect
       : highlightRect?.width && highlightRect.height
         ? highlightRect
         : surface && selectionRect(surface, selection);
   const anchor = edgeAnchor(rect, body, selectionBox || body, right);
-  return { ...view.toWorld(anchor), clipped: anchor.clipped };
+  return { ...view.toWorld(anchor), clipped: anchor.clipped, dir: right ? 1 : -1 };
 }
 
 function measureEdge(view: DockingView, edge: VisibleEdge) {
+  const fromElement = nodeElement(view, edge.from.id);
   const element = nodeElement(view, edge.to.id);
   const target = view.display.get(edge.to.id);
-  if (!element || !target) return;
+  if (!fromElement || !element || !target) return;
+  const fromRect = fromElement.getBoundingClientRect();
   const rect = element.getBoundingClientRect();
   const body = element.querySelector('.node-scroll,.pdf-scroll')?.getBoundingClientRect() ?? rect;
+  const fromDock = dockSide(view.canvas.view, edge.from.id);
+  const toDock = dockSide(view.canvas.view, edge.to.id);
+  const { fromRight, toRight } = chooseEdgeSides(fromRect, rect, fromDock, toDock);
   const from = sourceAnchor(
     view,
     { sourceId: edge.from.id, selection: edge.reference.selection },
     { x: target.x + target.width / 2, y: target.y + target.height / 2 },
     edge.reference.id,
+    fromRight,
   );
   if (!from) return;
-  const inlet = { ...body, y: body.y + 22 + Math.min(2, edge.referenceIndex) * 42, height: 0 };
-  const to = view.toWorld(edgeAnchor(rect, body, inlet, from.x > target.x + target.width / 2));
+  const targetScale = toDock ? 1 : view.canvas.view.viewport.zoom;
+  const inlet = {
+    ...body,
+    y: body.y + (22 + Math.min(2, edge.referenceIndex) * 42) * targetScale,
+    height: 0,
+  };
+  const to = view.toWorld(edgeAnchor(rect, body, inlet, toRight));
+  const toDir: EdgeDir = toRight ? 1 : -1;
   const offset = displayOffset(view.canvas.view, view.bindings, edge.to.id);
   const route = edge.reference.route && { ...edge.reference.route, y: edge.reference.route.y + offset };
   return {
     edge,
     from,
     to,
+    toDir,
     route,
-    mid: route ?? { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 },
+    mid: route ?? curveMidpoint(from, to, from.dir, toDir),
   };
 }
 
@@ -121,7 +136,7 @@ export function EdgeLayer({
           })}
           <EdgeMarker id="arrowhead" color="var(--accent-primary)" />
         </defs>
-        {measured.map(({ edge, from, to, route, mid }) => {
+        {measured.map(({ edge, from, to, toDir, route, mid }) => {
           const slot = referenceColorSlot(edge.referenceIndex);
           const label = `已折叠 ${edge.collapsedIds.length} 个节点`;
           const onRoute = (event: PointerEvent) => startRoute(event, edge.to.id, edge.reference.id);
@@ -139,11 +154,11 @@ export function EdgeLayer({
               }
             >
               <path
-                d={curve(from, to, route)}
+                d={curve(from, to, route, from.dir, toDir)}
                 className={from.clipped ? 'edge-clipped' : undefined}
                 vectorEffect="non-scaling-stroke"
                 strokeDasharray={from.clipped ? '5 5' : undefined}
-                markerEnd={from.clipped ? undefined : `url(#reference-arrow-${slot})`}
+                markerEnd={`url(#reference-arrow-${slot})`}
               />
               {!readOnly && (
                 <>
@@ -155,9 +170,14 @@ export function EdgeLayer({
                     r="0"
                     onPointerDown={onRoute}
                   />
-                  <circle className="route-handle" cx={mid.x} cy={mid.y} r="5" onPointerDown={onRoute}>
-                    <title>Adjust route</title>
-                  </circle>
+                  <circle
+                    className="route-handle"
+                    aria-label="调整连线"
+                    cx={mid.x}
+                    cy={mid.y}
+                    r="5"
+                    onPointerDown={onRoute}
+                  />
                 </>
               )}
               {!readOnly && edge.collapsedIds.length > 0 && (
@@ -228,8 +248,42 @@ function EdgeMarker({ id, color }: { id: string; color: string }) {
 export function ArrowPreview({ view, arrow }: { view: DockingView; arrow: ArrowState }) {
   if (arrow.kind === 'idle') return null;
   const v = view.canvas.view.viewport;
-  const starts = arrow.sources.flatMap((source) => sourceAnchor(view, source, arrow.to) ?? []);
   const size: Rect = { ...arrow.to, ...NODE_SIZES.M };
+  const ghostCenter = { x: size.x + size.width / 2, y: size.y + size.height / 2 };
+  const segments =
+    arrow.kind === 'dragging' && arrow.sources.length === 1 && arrow.fromDir !== undefined
+      ? [
+          {
+            start: arrow.from,
+            end: arrow.to,
+            fromDir: arrow.fromDir,
+            toDir: (arrow.to.x >= arrow.from.x ? -1 : 1) as EdgeDir,
+          },
+        ]
+      : arrow.sources.flatMap((source) => {
+          const aim = arrow.kind === 'placing' ? ghostCenter : arrow.to;
+          const start = sourceAnchor(view, source, aim);
+          if (!start) return [];
+          if (arrow.kind === 'placing') {
+            const toRight = start.x > ghostCenter.x;
+            return [
+              {
+                start,
+                end: { x: toRight ? size.x + size.width : size.x, y: ghostCenter.y },
+                fromDir: start.dir,
+                toDir: (toRight ? 1 : -1) as EdgeDir,
+              },
+            ];
+          }
+          return [
+            {
+              start,
+              end: arrow.to,
+              fromDir: start.dir,
+              toDir: (arrow.to.x >= start.x ? -1 : 1) as EdgeDir,
+            },
+          ];
+        });
   return (
     <svg
       className="gesture-layer"
@@ -238,13 +292,16 @@ export function ArrowPreview({ view, arrow }: { view: DockingView; arrow: ArrowS
       width="1"
       height="1"
     >
-      {starts.map((start, index) => (
-        <path key={index} className="arrow-preview" d={curve(start, arrow.to)} markerEnd="url(#arrowhead)" />
+      {segments.map(({ start, end, fromDir, toDir }, index) => (
+        <path
+          key={index}
+          className="arrow-preview"
+          d={curve(start, end, undefined, fromDir, toDir)}
+          markerEnd="url(#arrowhead)"
+        />
       ))}
-      {arrow.kind === 'placing' ? (
+      {arrow.kind === 'placing' && (
         <rect className="placement-ghost" {...size} rx="12" vectorEffect="non-scaling-stroke" />
-      ) : (
-        <circle cx={arrow.to.x} cy={arrow.to.y} r="5" fill="var(--accent-primary)" />
       )}
     </svg>
   );

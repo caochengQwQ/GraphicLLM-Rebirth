@@ -71,8 +71,8 @@ export function CanvasActions({
             <Copy size={14} />
           </button>
           <button
-            title="Cut (⌘X / Ctrl+X)"
-            aria-label="Cut"
+            title="剪切"
+            aria-label="剪切"
             onClick={() => {
               view.root.current?.focus();
               document.execCommand('cut');
@@ -112,12 +112,12 @@ export function CanvasActions({
       )}
       {selectedInkIds.length > 0 && (
         <>
-          <button title="复制" aria-label={nodes.length ? 'Copy ink' : '复制'} onClick={ink.copy}>
+          <button title="复制" aria-label={nodes.length ? '复制笔迹' : '复制'} onClick={ink.copy}>
             <Copy size={16} />
           </button>
           <button
             title="引出提问"
-            aria-label={nodes.length ? 'Ask about ink' : '引出提问'}
+            aria-label={nodes.length ? '围绕笔迹提问' : '引出提问'}
             onClick={ink.question}
           >
             <ArrowUpRight size={15} />
@@ -175,15 +175,15 @@ export function ZoomControls({ view }: { view: DockingView }) {
       data-controls
       style={{ right: view.dock.insets.right + 24, bottom: view.dock.insets.bottom + 16 }}
     >
-      <button title="Zoom out" aria-label="Zoom out" onClick={() => zoom(v.zoom / 1.2)}>
+      <button title="缩小" aria-label="缩小" onClick={() => zoom(v.zoom / 1.2)}>
         <Minus size={16} />
       </button>
       <span>{Math.round(v.zoom * 100)}%</span>
-      <button title="Zoom in" aria-label="Zoom in" onClick={() => zoom(v.zoom * 1.2)}>
+      <button title="放大" aria-label="放大" onClick={() => zoom(v.zoom * 1.2)}>
         <Plus size={16} />
       </button>
       <i />
-      <button title="Fit canvas (F)" aria-label="Fit canvas" onClick={view.fit}>
+      <button title="适应画布 (F)" aria-label="适应画布" onClick={view.fit}>
         <Maximize size={16} />
       </button>
     </div>

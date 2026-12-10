@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  chooseEdgeSides,
+  curveControls,
+  curveMidpoint,
   edgeAnchor,
   inPolygon,
   recognizeGesture,
@@ -102,4 +105,34 @@ it('positions the selection toolbar eight CSS pixels from the first or last sele
   const last = { ...first, y: 160 };
   expect(selectionToolbarPosition(first, last, toolbar, stage)).toEqual({ x: 75, y: 90 });
   expect(selectionToolbarPosition({ ...first, y: 80 }, last, toolbar, stage)).toEqual({ x: 75, y: 186 });
+});
+
+it('chooses outer-normal sides and non-reversing curve controls for facing, narrow, and overlapping cards', () => {
+  const left = { x: 100, y: 100, width: 300, height: 200 };
+  const right = { x: 460, y: 120, width: 300, height: 200 };
+  expect(chooseEdgeSides(left, right)).toEqual({ fromRight: true, toRight: false });
+  expect(chooseEdgeSides(right, left)).toEqual({ fromRight: false, toRight: true });
+
+  // Narrow 16px facing gap must not overshoot past the opposite card.
+  const [n1, n2] = curveControls({ x: 402, y: 200 }, { x: 418, y: 240 }, 1, -1);
+  expect(n1.x).toBeGreaterThan(402);
+  expect(n1.x).toBeLessThanOrEqual(410);
+  expect(n2.x).toBeLessThan(418);
+  expect(n2.x).toBeGreaterThanOrEqual(410);
+
+  // Horizontally overlapping / vertically stacked cards route out on the same outer side (C-curve).
+  const lower = { x: 140, y: 420, width: 300, height: 200 };
+  expect(chooseEdgeSides(left, lower)).toEqual({ fromRight: true, toRight: true });
+  const from = { x: 402, y: 200 };
+  const to = { x: 442, y: 480 };
+  const [c1, c2] = curveControls(from, to, 1, 1);
+  expect(c1.x).toBeGreaterThan(442);
+  expect(c2.x).toBeGreaterThan(442);
+  const mid = curveMidpoint(from, to, 1, 1);
+  expect(mid.x).toBeGreaterThan(442);
+  expect(mid.y).toBeCloseTo(340, 0);
+
+  // Docked sources always exit toward the canvas.
+  expect(chooseEdgeSides(left, lower, 'left')).toEqual({ fromRight: true, toRight: true });
+  expect(chooseEdgeSides(right, left, 'right')).toEqual({ fromRight: false, toRight: true });
 });

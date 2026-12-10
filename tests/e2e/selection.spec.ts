@@ -13,9 +13,9 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('the selection menu exposes only the free lasso switch', async ({ page }) => {
-  await page.getByRole('button', { name: 'Selection shape', exact: true }).click();
-  const menu = page.getByRole('menu', { name: 'Selection shape', exact: true });
-  const toggle = menu.getByRole('switch', { name: 'Lasso', exact: true });
+  await page.getByRole('button', { name: '选区方式', exact: true }).click();
+  const menu = page.getByRole('menu', { name: '选区方式', exact: true });
+  const toggle = menu.getByRole('switch', { name: '自由套索', exact: true });
   await expect(menu.getByRole('switch')).toHaveCount(1);
   await expect(menu.getByRole('radio')).toHaveCount(0);
   await expect(toggle).not.toBeChecked();
@@ -77,7 +77,7 @@ test('the title bar and six-pixel border select nodes with Shift', async ({ page
 });
 
 test('one marquee selects a complete window and ink for movement, deletion and undo', async ({ page }) => {
-  await page.getByRole('button', { name: 'New canvas', exact: true }).click();
+  await page.getByRole('button', { name: '新建画布', exact: true }).click();
   await page.getByRole('button', { name: '导入文档', exact: true }).click();
   await page.locator('dialog input[type=file]').setInputFiles({
     name: 'selection.md',
@@ -86,14 +86,14 @@ test('one marquee selects a complete window and ink for movement, deletion and u
   });
   const source = page.locator('[data-kind=document]');
   const box = (await source.boundingBox())!;
-  await page.getByRole('button', { name: 'Pen', exact: true }).click();
+  await page.getByRole('button', { name: '画笔', exact: true }).click();
   await drag(page, { x: box.x + 80, y: box.y + 105 }, { x: box.x + 180, y: box.y + 110 });
   const inkStart = { x: box.x + box.width + 45, y: box.y + 230 };
   await drag(page, inkStart, { x: inkStart.x + 90, y: inkStart.y + 30 });
   await expect(page.locator('.ink-layer')).toHaveAttribute('data-ink-count', '2');
   const from = { x: box.x - 20, y: box.y - 15 },
     to = { x: inkStart.x + 125, y: box.y + box.height + 20 };
-  await page.getByRole('button', { name: 'Select', exact: true }).click();
+  await page.getByRole('button', { name: '选择', exact: true }).click();
   await drag(page, from, { x: box.x + 75, y: box.y + 160 });
   await expect(source).not.toHaveClass(/node-selected/);
   await page.keyboard.press('Escape');

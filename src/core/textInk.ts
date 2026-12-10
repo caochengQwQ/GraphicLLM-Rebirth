@@ -132,9 +132,6 @@ export function textInkAnchor(
 }
 
 export function textInkOrigin(surface: HTMLElement, anchor: TextInkAnchor): Point | undefined {
-  // Earlier v2 ink uses an empty character span for a material-relative offset.
-  if (anchor.charStart === anchor.charEnd)
-    return (surface.querySelector('.node-content') ?? surface).getBoundingClientRect();
   const block = blocksFor(surface)[anchor.blockIndex];
   if (!block) return;
   let offset = 0;

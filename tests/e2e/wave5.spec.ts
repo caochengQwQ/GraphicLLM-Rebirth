@@ -11,7 +11,7 @@ import { confirmImport, loadReadingWorkspace, readingState } from '../helpers/re
 const drawer = (page: Page) => page.getByRole('complementary', { name: '工作区' });
 const activeRow = (page: Page) => drawer(page).locator('.workspace-row[data-current="true"]');
 const articles = (page: Page) => page.locator('.node-window');
-const directory = (page: Page) => page.getByRole('button', { name: 'Canvas directory' });
+const directory = (page: Page) => page.getByRole('button', { name: '画布目录' });
 const searchDialog = (page: Page) => page.getByRole('dialog', { name: '搜索', exact: true });
 const searchBox = (page: Page) => searchDialog(page).getByRole('combobox', { name: '搜索', exact: true });
 
@@ -61,7 +61,7 @@ test('new, renamed, copied, and deleted workspaces keep their own canvases and w
   await page.goto('/');
   await openDrawer(page);
   await renameActive(page, 'Atlas workspace');
-  await drawer(page).getByRole('button', { name: 'Close', exact: true }).click();
+  await drawer(page).getByRole('button', { name: '关闭', exact: true }).click();
   await importMaterial(page, 'atlas.txt', Buffer.from('Atlas material'));
   await expect(articles(page)).toContainText('Atlas material');
   const atlas = (await readingState(page)).id;
@@ -72,7 +72,7 @@ test('new, renamed, copied, and deleted workspaces keep their own canvases and w
   await expect(articles(page)).toHaveCount(0);
   await openDrawer(page);
   await renameActive(page, 'Bridge workspace');
-  await drawer(page).getByRole('button', { name: 'Close', exact: true }).click();
+  await drawer(page).getByRole('button', { name: '关闭', exact: true }).click();
   await importMaterial(page, 'bridge.txt', Buffer.from('Bridge material'));
   await expect(articles(page)).toContainText('Bridge material');
 
@@ -173,11 +173,11 @@ test('global search reopens closed canvases, restores archived nodes and reveals
   records.nodes.push(hidden, archived);
   await loadReadingWorkspace(page, records);
 
-  await page.getByRole('button', { name: 'New canvas', exact: true }).click();
+  await page.getByRole('button', { name: '新建画布', exact: true }).click();
   await importMaterial(page, 'Field report.pdf', samplePdf(), 'application/pdf');
   const pdfTitle = '新画布 1';
   await expect(page.locator('.pdf-text-layer').first()).toContainText('Independent branches');
-  await page.getByRole('button', { name: `Close canvas: ${pdfTitle}`, exact: true }).click();
+  await page.getByRole('button', { name: `关闭画布：${pdfTitle}`, exact: true }).click();
 
   await page.keyboard.press('ControlOrMeta+k');
   await expect(searchBox(page)).toBeFocused();
@@ -219,7 +219,7 @@ test('global search reopens closed canvases, restores archived nodes and reveals
   const pdf = articles(page).filter({ hasText: 'Field report' });
   await expect(page.locator('.canvas-tab.active')).toContainText(pdfTitle);
   await expect(pdf.locator('.node-search-highlights [data-pulse=true]')).toBeVisible();
-  await expect(pdf.getByLabel('Page', { exact: true })).toHaveText('2 / 2');
+  await expect(pdf.getByLabel('页码', { exact: true })).toHaveText('2 / 2');
   await expect(pdf.locator('.node-search-highlights [data-pulse=true]')).toHaveCount(0);
 
   await pdf.locator('.node-heading strong').click();
@@ -227,19 +227,19 @@ test('global search reopens closed canvases, restores archived nodes and reveals
   const find = pdf.getByRole('search', { name: '搜索' });
   await find.getByRole('searchbox').fill('Independent branches');
   await expect(find.locator('output')).toHaveText('1/1');
-  await expect(pdf.getByLabel('Page', { exact: true })).toHaveText('1 / 2');
+  await expect(pdf.getByLabel('页码', { exact: true })).toHaveText('1 / 2');
 });
 
 test('canvas directory distinguishes open and closed tabs and confirms permanent deletion', async ({
   page,
 }) => {
   await loadReadingWorkspace(page, workspaceFixture());
-  await page.getByRole('button', { name: 'New canvas', exact: true }).click();
-  await page.getByRole('button', { name: 'Close canvas: 阅读与探索', exact: true }).click();
+  await page.getByRole('button', { name: '新建画布', exact: true }).click();
+  await page.getByRole('button', { name: '关闭画布：阅读与探索', exact: true }).click();
   await directory(page).click();
   const menu = page.getByRole('menu', { name: '画布' });
-  const closed = menu.getByRole('group', { name: 'Closed canvases' });
-  await expect(menu.getByRole('group', { name: 'Open canvases' })).toContainText('新画布 1');
+  const closed = menu.getByRole('group', { name: '已关闭画布' });
+  await expect(menu.getByRole('group', { name: '已打开画布' })).toContainText('新画布 1');
   await closed.getByRole('menuitem', { name: '阅读与探索' }).click();
   await expect(articles(page)).toHaveCount(3);
   await directory(page).click();
@@ -265,13 +265,13 @@ test('Cmd+F navigates node occurrences and searches the current canvas from blan
   await expect(find).toHaveCSS('width', '320px');
   await find.getByRole('searchbox').fill('Extended reading');
   await expect(find.locator('output')).toHaveText('1/12');
-  await find.getByRole('button', { name: 'Previous match' }).click();
+  await find.getByRole('button', { name: '上一个' }).click();
   await expect(find.locator('output')).toHaveText('12/12');
   await expect
     .poll(() => node.locator('.node-scroll').evaluate((element) => element.scrollTop))
     .toBeGreaterThan(140);
   await expect(node.locator('.node-search-highlights [data-active=true]')).toBeVisible();
-  await find.getByRole('button', { name: 'Next match' }).click();
+  await find.getByRole('button', { name: '下一个' }).click();
   await expect(find.locator('output')).toHaveText('1/12');
   await find.getByRole('searchbox').press('Escape');
   await expect(find).toHaveCount(0);
@@ -346,7 +346,7 @@ test('unified export emits a workspace, referenced Markdown, selectable print co
 
   dialog = await openExport(page);
   await dialog.getByRole('button', { name: '画布图像 (.png)', exact: true }).click();
-  await dialog.getByRole('button', { name: 'White', exact: true }).click();
+  await dialog.getByRole('button', { name: '纯白', exact: true }).click();
   const png = await exportedFile(page, dialog);
   expect(png.filename).toMatch(/\.png$/);
   expect(png.bytes.subarray(1, 4).toString()).toBe('PNG');

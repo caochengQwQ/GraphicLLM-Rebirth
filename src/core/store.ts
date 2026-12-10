@@ -574,7 +574,7 @@ export class WorkspaceStore {
       writes.push({ table: 'drafts', id: nodeId });
     }
     writes.push({ table: 'workspaces', id: workspace.id, value: nextWorkspace });
-    if (!node.turns.length) this.history.protectFirstTurn(canvasId, nodeId);
+    this.history.protectFirstTurn(canvasId, nodeId);
     this.canvasRows.clear();
     this.state = {
       ...this.state,
@@ -612,6 +612,27 @@ export class WorkspaceStore {
       );
     }
     this.emitStream();
+  }
+
+  resetStreamingAnswer(nodeId: string, runId: string) {
+    const run = this.state.runtime.runsByNodeId[nodeId];
+    if (run?.runId !== runId) return;
+    clearTimeout(this.runCheckpoints.get(nodeId));
+    this.runCheckpoints.delete(nodeId);
+    const node = this.state.document.nodesById[nodeId];
+    const hasCheckpointed = node?.turns.some((turn) => turn.id === run.turnId && turn.answer);
+    if (!run.streamingAnswer && !hasCheckpointed) return;
+    this.state = {
+      ...this.state,
+      runtime: {
+        runsByNodeId: {
+          ...this.state.runtime.runsByNodeId,
+          [nodeId]: { ...run, streamingAnswer: '' },
+        },
+      },
+    };
+    if (hasCheckpointed) this.persistRun(nodeId, runId, 'streaming');
+    else this.emitStream();
   }
 
   setToolStatus(nodeId: string, runId: string, toolStatus?: string) {

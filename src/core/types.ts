@@ -171,7 +171,7 @@ export interface CaptureResult {
 
 export type ArrowState =
   | { kind: 'idle' }
-  | { kind: 'dragging'; sources: InputSource[]; from: Point; to: Point }
+  | { kind: 'dragging'; sources: InputSource[]; from: Point; fromDir?: -1 | 1; to: Point }
   | { kind: 'placing'; sources: InputSource[]; viaIds: string[]; to: Point };
 
 export type PatchTable = 'nodes' | 'ink';

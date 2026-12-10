@@ -196,7 +196,7 @@ export function CaptureWindow() {
           <input
             type="checkbox"
             role="switch"
-            aria-label="Sync to canvas"
+            aria-label="同步到画布"
             checked={syncToCanvas}
             onChange={(event) => setSyncToCanvas(event.target.checked)}
           />
@@ -208,7 +208,7 @@ export function CaptureWindow() {
           {!isNativeApp() && (
             <TooltipButton
               className="icon-button"
-              tooltip="Capture screen"
+              tooltip="截取屏幕"
               placement="bottom"
               onClick={async () => {
                 try {
@@ -235,7 +235,7 @@ export function CaptureWindow() {
           </TooltipButton>
           <TooltipButton
             className="icon-button"
-            tooltip="Open image"
+            tooltip="选择图片"
             placement="bottom"
             onClick={() => picker.current?.click()}
           >
@@ -274,7 +274,7 @@ export function CaptureWindow() {
               setRegion(undefined);
             }}
           >
-            <img ref={preview} src={image} alt="Capture preview" draggable={false} />
+            <img ref={preview} src={image} alt="摘录预览" draggable={false} />
             {region && (
               <div
                 className="capture-region"
@@ -346,7 +346,7 @@ export function CaptureWindow() {
       {receipt && (
         <section className="capture-receipt prose" aria-label="摘录窗口">
           {receipt.question && <strong>{receipt.question}</strong>}
-          {receiptImage && <img className="markdown-image" src={receiptImage} alt="Capture" />}
+          {receiptImage && <img className="markdown-image" src={receiptImage} alt="摘录图片" />}
           {receipt.answer && <Markdown>{receipt.answer}</Markdown>}
           {receipt.error && (
             <p className="inline-error" role="alert">
@@ -355,7 +355,7 @@ export function CaptureWindow() {
           )}
           <TooltipButton
             className="icon-button"
-            tooltip="Edit capture"
+            tooltip="重新编辑"
             disabled={receipt.status === 'streaming'}
             onClick={() => {
               setImage(receiptImage);

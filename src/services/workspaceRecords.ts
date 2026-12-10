@@ -410,7 +410,7 @@ export function validateRecords(value: unknown): WorkspaceRecords {
             integer(anchor.blockIndex) &&
             integer(anchor.charStart) &&
             integer(anchor.charEnd) &&
-            anchor.charStart <= anchor.charEnd &&
+            anchor.charStart < anchor.charEnd &&
             point(anchor.offsetPx),
         );
     }

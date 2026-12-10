@@ -12,6 +12,7 @@ export const SYSTEM_INSTRUCTIONS =
   'The parents field expresses DAG dependencies. Distinguish shared background from branch contributions. ' +
   'Selections indicate the current focus without restricting the inherited context. ' +
   'Use inherited file block IDs as source_id for PDF tools. Tool page numbers start at 1. ' +
+  'When calling tools, invoke them directly without preamble text. ' +
   'Cite source titles and page numbers when available. Do not invent content from unread pages.';
 
 export interface ContextBlock extends FrozenContextBlock {

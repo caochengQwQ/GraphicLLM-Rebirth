@@ -84,7 +84,7 @@ export function WorkspaceDrawer({
     >
       <div className="workspace-drawer-heading">
         <h2>工作区</h2>
-        <button className="icon-button" aria-label="Close" onClick={onClose}>
+        <button className="icon-button" aria-label="关闭" onClick={onClose}>
           <X size={18} />
         </button>
       </div>

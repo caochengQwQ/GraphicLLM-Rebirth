@@ -58,6 +58,15 @@ test('follow-ups stay in one dialog and streaming respects the chosen fixed size
   }
   await expect(card).toHaveAttribute('data-status', 'answered');
   await expect(card).toHaveCSS('height', '260px');
+  await expect(card.locator('.chat-composer')).toHaveCount(0);
+  const reopen = card.getByRole('button', { name: '继续追问', exact: true });
+  await expect(reopen).toBeVisible();
+  await reopen.click();
+  const compactInput = card.getByRole('textbox', { name: '继续追问…' });
+  await expect(compactInput).toBeFocused();
+  await compactInput.press('Escape');
+  await expect(card.locator('.chat-composer')).toHaveCount(0);
+  await expect(reopen).toBeFocused();
   await expect
     .poll(
       async () =>
@@ -119,7 +128,7 @@ test('the turn menu branches from the chosen turn and editing preserves the orig
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: '撤销', exact: true }).click();
   await expect(page.locator('[data-kind=dialog][data-status=draft]')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Fit canvas', exact: true }).click();
+  await page.getByRole('button', { name: '适应画布', exact: true }).click();
 
   await turn.hover();
   await turn.getByRole('button', { name: '修改并另起分支', exact: true }).click();
@@ -181,7 +190,7 @@ test('an answered ancestor joins the ghost preview and another answer can join a
 
 test('an archived upstream source links to the archive entry', async ({ page }) => {
   await loadReadingWorkspace(page, workspaceFixture());
-  await page.getByRole('button', { name: 'Node menu: Reading notes', exact: true }).click();
+  await page.getByRole('button', { name: '节点菜单：Reading notes', exact: true }).click();
   await page.locator('.node-menu').getByRole('button', { name: '归档', exact: true }).click();
   const pill = page.getByRole('button', { name: '已归档来源', exact: true });
   await expect(pill).toBeVisible();
@@ -238,7 +247,7 @@ test('text ink stays within four CSS pixels of its character after reflow and an
   const layer = page.locator('.ink-layer canvas').first();
   const glyph = await glyphAt(paragraph, answer.indexOf('with', 100) + 2);
   const point = { x: glyph.x + glyph.width * 0.35, y: glyph.y + glyph.height / 2 };
-  await page.getByRole('button', { name: 'Pen', exact: true }).click();
+  await page.getByRole('button', { name: '画笔', exact: true }).click();
   await draw(page, [point, { x: point.x + 13, y: point.y + 2 }]);
   await expect.poll(async () => (await readingState(page)).canvases[0].ink[0]?.anchor?.kind).toBe('text');
   const anchor = (await readingState(page)).canvases[0].ink[0].anchor;
@@ -265,7 +274,7 @@ test('text ink stays within four CSS pixels of its character after reflow and an
       .toBeLessThanOrEqual(4);
   };
   await expectAttached();
-  await page.getByRole('button', { name: 'Select', exact: true }).click();
+  await page.getByRole('button', { name: '选择', exact: true }).click();
   const followUp = card.getByRole('textbox', { name: '继续追问…' });
   await followUp.fill('Keep the ink on this passage');
   await followUp.press('Control+Enter');
@@ -334,8 +343,8 @@ test('docked edge endpoints track actual highlights and clamp below the title ba
 
 test('a two-stroke arrow first undoes to its original ink then removes both strokes', async ({ page }) => {
   await loadReadingWorkspace(page, workspaceFixture());
-  await page.getByRole('button', { name: 'Pen', exact: true }).click();
-  await page.getByRole('button', { name: 'Recognize gestures', exact: true }).click();
+  await page.getByRole('button', { name: '画笔', exact: true }).click();
+  await page.getByRole('button', { name: '手势识别', exact: true }).click();
   const source = (await page.locator('[data-node-id="reading-notes"]').boundingBox())!;
   const start = { x: source.x + source.width - 90, y: source.y + source.height - 80 };
   const tip = { x: source.x + source.width + 85, y: start.y };
@@ -353,8 +362,8 @@ test('a two-stroke arrow first undoes to its original ink then removes both stro
 
 test('a paused closed stroke becomes a selection and the correction keeps the ink', async ({ page }) => {
   await loadReadingWorkspace(page, workspaceFixture());
-  await page.getByRole('button', { name: 'Pen', exact: true }).click();
-  await page.getByRole('button', { name: 'Recognize gestures', exact: true }).click();
+  await page.getByRole('button', { name: '画笔', exact: true }).click();
+  await page.getByRole('button', { name: '手势识别', exact: true }).click();
   const surface = (await page.locator('[data-node-id="reading-notes"] .node-content').boundingBox())!;
   const points = Array.from({ length: 27 }, (_, i) => ({
     x: surface.x + 150 + 80 * Math.cos((i / 26) * Math.PI * 2),

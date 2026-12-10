@@ -16,7 +16,7 @@ async function drag(page: Page, from: Locator, to: { x: number; y: number }) {
   await page.mouse.up();
 }
 async function blank(page: Page) {
-  await drag(page, page.getByRole('button', { name: 'Reference: Reading notes', exact: true }), {
+  await drag(page, page.getByRole('button', { name: '引用：Reading notes', exact: true }), {
     x: 685,
     y: 705,
   });
@@ -25,15 +25,15 @@ async function blank(page: Page) {
   return page.locator(`[data-node-id="${await draft.getAttribute('data-node-id')}"]`);
 }
 async function clearCanvas(page: Page) {
-  await page.getByRole('button', { name: 'New canvas', exact: true }).click();
+  await page.getByRole('button', { name: '新建画布', exact: true }).click();
   await expect(nodes(page)).toHaveCount(0);
 }
 async function pasteSource(page: Page, title: string, content: string) {
-  await page.getByRole('button', { name: 'Canvas menu', exact: true }).click();
+  await page.getByRole('button', { name: '画布菜单', exact: true }).click();
   await page.getByRole('menuitem', { name: '导入文档', exact: true }).click();
   await page.getByRole('button', { name: '粘贴内容', exact: true }).click();
-  await page.getByLabel('Title', { exact: true }).fill(title);
-  await page.getByLabel('Content', { exact: true }).fill(content);
+  await page.getByLabel('标题', { exact: true }).fill(title);
+  await page.getByLabel('内容', { exact: true }).fill(content);
   await page.getByRole('button', { name: '保存', exact: false }).click();
 }
 
@@ -46,7 +46,7 @@ test('creates focused blank questions and adds a second source without submittin
   await expect(draft.getByRole('textbox', { name: '输入问题…' })).toBeFocused();
   await draft.getByRole('textbox').fill('Compare both sources');
   const box = (await draft.boundingBox())!;
-  await drag(page, page.getByRole('button', { name: 'Reference: Related material', exact: true }), {
+  await drag(page, page.getByRole('button', { name: '引用：Related material', exact: true }), {
     x: box.x + 30,
     y: box.y + 50,
   });
@@ -64,7 +64,7 @@ test('answered targets enter pending placement until a subsequent press, and Esc
   const answer = questions(page).first(),
     original = await answer.locator('.node-content').innerText();
   const box = (await answer.boundingBox())!;
-  await drag(page, page.getByRole('button', { name: 'Reference: Related material', exact: true }), {
+  await drag(page, page.getByRole('button', { name: '引用：Related material', exact: true }), {
     x: box.x + 60,
     y: box.y + 130,
   });
@@ -82,14 +82,14 @@ test('answered targets enter pending placement until a subsequent press, and Esc
   await expect(draft.locator('.reference-chip')).toHaveCount(2);
   await expect(draft.getByRole('textbox')).toBeFocused();
   expect(await answer.locator('.node-content').innerText()).toBe(original);
-  await drag(page, page.getByRole('button', { name: 'Reference: Related material', exact: true }), {
+  await drag(page, page.getByRole('button', { name: '引用：Related material', exact: true }), {
     x: box.x + 60,
     y: box.y + 130,
   });
   await page.keyboard.press('Escape');
   await expect(page.locator('.placement-banner')).toHaveCount(0);
   await expect(questions(page)).toHaveCount(2);
-  await drag(page, page.getByRole('button', { name: 'Reference: Related material', exact: true }), {
+  await drag(page, page.getByRole('button', { name: '引用：Related material', exact: true }), {
     x: box.x + 60,
     y: box.y + 130,
   });
@@ -138,14 +138,14 @@ test('streams an answer in the node and persists it across reloads', async ({ pa
 test('archives and restores a source on a separate page without removing downstream context', async ({
   page,
 }) => {
-  await page.getByRole('button', { name: 'Node menu: Reading notes', exact: true }).click();
+  await page.getByRole('button', { name: '节点菜单：Reading notes', exact: true }).click();
   await page.locator('.node-menu').getByRole('button', { name: '归档', exact: true }).click();
   await expect(nodes(page)).toHaveCount(2);
   await questions(page)
     .getByRole('button', { name: /处引用/ })
     .click();
   await expect(page.getByRole('dialog')).toContainText('Reading notes');
-  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.getByRole('button', { name: '关闭', exact: true }).click();
   await page.locator('.sidebar').getByRole('button', { name: '归档', exact: true }).click();
   await expect(page.locator('.archive-page')).toBeVisible();
   await expect(page.getByTestId('canvas')).toHaveCount(0);
@@ -156,8 +156,8 @@ test('archives and restores a source on a separate page without removing downstr
 });
 
 test('collapses an intermediate answer onto an expandable connecting marker', async ({ page }) => {
-  await drag(page, questions(page).getByRole('button', { name: /^Reference:/ }), { x: 880, y: 680 });
-  await page.getByRole('button', { name: 'Node menu: Branch reasoning', exact: true }).click();
+  await drag(page, questions(page).getByRole('button', { name: /^引用：/ }), { x: 880, y: 680 });
+  await page.getByRole('button', { name: '节点菜单：Branch reasoning', exact: true }).click();
   await page.locator('.node-menu').getByRole('button', { name: '折叠', exact: true }).click();
   await expect(questions(page)).toHaveCount(1);
   const marker = page.getByRole('button', { name: '已折叠 1 个节点' }).and(page.locator('.collapsed-marker'));
@@ -204,14 +204,14 @@ test('supports rectangle content selection, native text selection, and whole-nod
 });
 
 test('drawn arrows trigger the same destination semantics and ordinary ink stays ink', async ({ page }) => {
-  await page.getByRole('button', { name: 'Pen', exact: true }).click();
+  await page.getByRole('button', { name: '画笔', exact: true }).click();
   await page.mouse.move(600, 810);
   await page.mouse.down();
   await page.mouse.move(720, 810, { steps: 8 });
   await page.mouse.up();
   await expect.poll(async () => (await state(page)).canvases[0].ink.length).toBe(1);
   await expect(questions(page)).toHaveCount(1);
-  await page.getByRole('button', { name: 'Recognize gestures', exact: true }).click();
+  await page.getByRole('button', { name: '手势识别', exact: true }).click();
   await page.mouse.move(450, 430);
   await page.mouse.down();
   await page.mouse.move(645, 465, { steps: 12 });
@@ -227,7 +227,7 @@ test('PDFium renders local PDFs, anchors region snapshots, rotates pages and per
   page,
 }) => {
   await clearCanvas(page);
-  await page.getByRole('button', { name: 'Canvas menu', exact: true }).click();
+  await page.getByRole('button', { name: '画布菜单', exact: true }).click();
   await page.getByRole('menuitem', { name: '导入文档', exact: true }).click();
   await page
     .locator('dialog input[type="file"]')
@@ -263,12 +263,12 @@ test('PDFium renders local PDFs, anchors region snapshots, rotates pages and per
     .click();
   await expect(page.locator('.context-image')).toBeVisible();
   await page.screenshot({ path: 'test-results/pdf-selection-context.png' });
-  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.getByRole('button', { name: '关闭', exact: true }).click();
   await expect.poll(async () => (await state(page)).canvases[1]?.nodes.length).toBe(2);
   const originalRef = (await state(page)).canvases[1].nodes[1].references[0];
   expect(originalRef.selection.pageIndex).toBe(0);
   expect(originalRef.selection.imageAssetId).toMatch(/^[a-f0-9]{64}$/);
-  await pdf.getByTitle('Rotate page', { exact: true }).click();
+  await pdf.getByTitle('旋转页面', { exact: true }).click();
   await expect(pdf.locator('[data-source-surface]').first()).toHaveAttribute('data-rotation', '90');
   await pdf.locator('.pdf-scroll').evaluate((element) => {
     element.scrollTop = (element.querySelector('[data-page-frame="1"]') as HTMLElement).offsetTop;
@@ -321,8 +321,8 @@ test('streams a configured model, shows failures, retries, and excludes API keys
     });
   });
   await page.getByRole('button', { name: '配置模型', exact: true }).click();
-  await page.getByLabel('Base URL', { exact: true }).fill('https://model.test/v1');
-  await page.getByLabel('Model ID', { exact: true }).fill('test-model');
+  await page.getByLabel('服务地址', { exact: true }).fill('https://model.test/v1');
+  await page.getByLabel('模型', { exact: true }).fill('test-model');
   await page.getByLabel('API Key', { exact: true }).fill('test-secret');
   await page.getByRole('button', { name: '保存' }).click();
   const draft = await blank(page);
@@ -362,7 +362,7 @@ test('exports and restores a complete workspace bundle', async ({ page }) => {
 test('initial workspace has no runtime exceptions and produces a review screenshot', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  await page.getByRole('button', { name: 'Fit canvas', exact: true }).click();
+  await page.getByRole('button', { name: '适应画布', exact: true }).click();
   await page.screenshot({ path: 'test-results/workspace.png', fullPage: true });
   expect(errors).toEqual([]);
 });
@@ -370,7 +370,7 @@ test('initial workspace has no runtime exceptions and produces a review screensh
 test('pen dragging uses both empty-space and answered-node placement rules', async ({ page }) => {
   const cdp = await page.context().newCDPSession(page);
   const port = (await page
-    .getByRole('button', { name: 'Reference: Reading notes', exact: true })
+    .getByRole('button', { name: '引用：Reading notes', exact: true })
     .boundingBox())!;
   const pen = async (type: 'mousePressed' | 'mouseMoved' | 'mouseReleased', x: number, y: number) =>
     cdp.send('Input.dispatchMouseEvent', {
@@ -423,7 +423,7 @@ test('source moves, resizes and arrow routing preserve context and quotes', asyn
     turns: n.turns,
   }));
   expect(after).toEqual(before);
-  await page.getByRole('button', { name: 'Canvas menu', exact: true }).click();
+  await page.getByRole('button', { name: '画布菜单', exact: true }).click();
   await page.getByRole('menuitem', { name: '自动布局', exact: true }).click();
   const laidOut = (await state(page)).canvases[0].nodes[2].references[0];
   expect(laidOut.sourceId).toBe(before[0].id);
@@ -431,7 +431,7 @@ test('source moves, resizes and arrow routing preserve context and quotes', asyn
 
 test('continuous PDF windows retain independent scroll positions', async ({ page }) => {
   await clearCanvas(page);
-  await page.getByRole('button', { name: 'Canvas menu', exact: true }).click();
+  await page.getByRole('button', { name: '画布菜单', exact: true }).click();
   await page.getByRole('menuitem', { name: '导入文档', exact: true }).click();
   await page.locator('dialog input[type="file"]').setInputFiles([
     { name: 'first.pdf', mimeType: 'application/pdf', buffer: samplePdf() },

@@ -100,7 +100,7 @@ export function SearchDialog({
           }}
         />
         {loading && hasQuery && (
-          <LoaderCircle size={16} className="spin" role="status" aria-label="Working" />
+          <LoaderCircle size={16} className="spin" role="status" aria-label="处理中" />
         )}
       </label>
       <div className="search-scopes" role="group" aria-label="搜索">

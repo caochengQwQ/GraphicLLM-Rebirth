@@ -10,7 +10,7 @@ export function SelectionOptions({
   return (
     <button type="button" role="switch" aria-checked={lasso} onClick={() => onChange(!lasso)}>
       <Lasso size={16} />
-      Lasso
+      自由套索
     </button>
   );
 }

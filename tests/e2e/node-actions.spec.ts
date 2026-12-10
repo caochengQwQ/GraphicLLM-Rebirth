@@ -19,8 +19,8 @@ test('clicking selected text creates a focused question and sends full node cont
     });
   });
   await page.getByRole('button', { name: '配置模型', exact: true }).click();
-  await page.getByLabel('Base URL', { exact: true }).fill('https://focus.test/v1');
-  await page.getByLabel('Model ID', { exact: true }).fill('focus-test');
+  await page.getByLabel('服务地址', { exact: true }).fill('https://focus.test/v1');
+  await page.getByLabel('模型', { exact: true }).fill('focus-test');
   await page.getByLabel('API Key', { exact: true }).fill('test-secret');
   await page.getByRole('button', { name: '保存' }).click();
   const source = page.locator('[data-kind=document]');
@@ -59,7 +59,7 @@ test('deletes nodes with shortcut and menu, undo restores them, and exports cont
   await expect(page.locator('[data-node-id]')).toHaveCount(2);
   await page.keyboard.press('Control+z');
   await expect(node).toHaveCount(1);
-  await node.getByRole('button', { name: /^Node menu:/ }).click();
+  await node.getByRole('button', { name: /^节点菜单：/ }).click();
   await page.locator('.node-menu').getByRole('button', { name: '删除', exact: true }).click();
   await page.getByRole('dialog', { name: '确认删除' }).getByRole('button', { name: '确认删除' }).click();
   await expect(page.locator('[data-node-id]')).toHaveCount(2);
@@ -89,12 +89,12 @@ test('deletes nodes with shortcut and menu, undo restores them, and exports cont
 });
 
 test('reuses new-canvas numbers and shows sidebar tooltips promptly', async ({ page }) => {
-  await page.getByRole('button', { name: 'New canvas', exact: true }).click();
+  await page.getByRole('button', { name: '新建画布', exact: true }).click();
   await expect(page.getByRole('button', { name: '新画布 1', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'New canvas', exact: true }).click();
+  await page.getByRole('button', { name: '新建画布', exact: true }).click();
   await expect(page.getByRole('button', { name: '新画布 2', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Close canvas: 新画布 1', exact: true }).click();
-  await page.getByRole('button', { name: 'New canvas', exact: true }).click();
+  await page.getByRole('button', { name: '关闭画布：新画布 1', exact: true }).click();
+  await page.getByRole('button', { name: '新建画布', exact: true }).click();
   await expect(page.getByRole('button', { name: '新画布 1', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '设置', exact: true }).hover();
   await expect(page.getByRole('tooltip')).toHaveText('设置', { timeout: 600 });

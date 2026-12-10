@@ -150,7 +150,7 @@ export function renderPdfPage(
   region?: Rect,
 ) {
   const page = doc.pages[pageIndex];
-  if (!page) throw new Error('The PDF page is out of range.');
+  if (!page) throw new Error('PDF 页码超出范围。');
   const { width, height } = page.size;
   const size = region ? { width: width * region.width, height: height * region.height } : page.size;
   const options = {

@@ -139,7 +139,7 @@ const TurnView = memo(function TurnView({
         </div>
       )}
       {turn.imageAssetIds?.map((hash) => (
-        <AssetImage key={hash} hash={hash} className="node-attached-image" alt="Attachment" />
+        <AssetImage key={hash} hash={hash} className="node-attached-image" alt="附件" />
       ))}
       <NodeMaterial
         nodeId={turn.status === 'answered' ? nodeId : undefined}
@@ -173,10 +173,18 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
   const draft = useNodeDraft(nodeId);
   const run = useNodeRun(nodeId);
   const [menu, setMenu] = useState(false);
+  const [composerOpen, setComposerOpen] = useState(false);
+  const [composerFocused, setComposerFocused] = useState(false);
+  const [pastingImage, setPastingImage] = useState(false);
   const menuAnchor = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
+  const followUpRef = useRef<HTMLButtonElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const turnList = useRef<HTMLDivElement>(null);
+  const compact = node?.kind === 'dialog' && props.height < 340;
+  useEffect(() => {
+    if (!compact) setComposerOpen(false);
+  }, [compact]);
   const questionMatchesTitle = node?.turns[0]?.question === node?.title && !props.firstQuestionAnnotated;
   const updateView = useCallback(
     (patch: Partial<NodeViewState>) => store.nodeView(canvasId, nodeId, patch),
@@ -228,11 +236,21 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
   const status = run ? 'streaming' : error ? 'error' : node.turns.length ? 'answered' : 'draft';
   const canReference = !dialog || !!lastAnswered(node);
   const placeholder = node.turns.length ? '继续追问…' : '输入问题…';
+  const hasDraft = Boolean(draft?.text.trim() || draft?.imageAssetIds.length || pastingImage);
+  const canCompose = dialog && !error && !run;
+  const canCollapseComposer = canCompose && !readOnly && node.turns.length > 0 && compact;
+  const showComposer = canCompose && (!canCollapseComposer || composerOpen || hasDraft || composerFocused);
+  const sendNow = () => {
+    if (readOnly || !configured || !draft?.text.trim() || pastingImage) return;
+    setComposerOpen(false);
+    setComposerFocused(false);
+    actions.onSend(node.id);
+  };
   const update = (patch: Partial<GraphNode>) => store.node(canvasId, nodeId, patch);
   const canvas = menu ? store.getCanvas(canvasId) : undefined;
   return (
     <article
-      className={`node-window ${dialog ? 'question-node' : 'source-node'} ${selected ? 'node-selected' : ''} ${props.cut ? 'node-cut' : ''} ${dock ? `docked-node docked-${dock}` : ''}`}
+      className={`node-window ${dialog ? 'question-node' : 'source-node'} ${compact ? 'compact-dialog' : ''} ${selected ? 'node-selected' : ''} ${props.cut ? 'node-cut' : ''} ${dock ? `docked-node docked-${dock}` : ''}`}
       data-node-id={node.id}
       data-kind={node.kind}
       data-status={status}
@@ -280,7 +298,7 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
           ref={menuAnchor}
           aria-expanded={menu}
           className="icon-button node-menu-toggle"
-          aria-label={`Node menu: ${node.title}`}
+          aria-label={`节点菜单：${node.title}`}
           onClick={() => setMenu(!menu)}
         >
           <MoreHorizontal size={19} />
@@ -295,7 +313,7 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
             label={node.title}
           >
             {(!dialog || dock) && !readOnly && (
-              <div className="dock-options" role="group" aria-label="Dock">
+              <div className="dock-options" role="group" aria-label="停靠">
                 {(
                   [
                     [undefined, '浮动'],
@@ -427,7 +445,7 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
                   />
                 ))}
                 {draft?.imageAssetIds.map((hash) => (
-                  <AssetImage key={hash} hash={hash} className="node-attached-image" alt="Attachment" />
+                  <AssetImage key={hash} hash={hash} className="node-attached-image" alt="附件" />
                 ))}
               </div>
             ) : (
@@ -448,7 +466,7 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
           </div>
         </div>
       )}
-      {dialog && !error && !run && (
+      {showComposer && (
         <div className="chat-composer" data-controls>
           <textarea
             ref={input}
@@ -456,12 +474,15 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
             placeholder={placeholder}
             readOnly={readOnly}
             value={draft?.text ?? ''}
+            onFocus={() => setComposerFocused(true)}
+            onBlur={() => setComposerFocused(false)}
             onChange={(event) => store.draft(nodeId, event.target.value)}
             onPaste={(event) => {
               if (readOnly) return;
               const image = [...event.clipboardData.files].find((file) => file.type.startsWith('image/'));
               if (!image) return;
               event.preventDefault();
+              setPastingImage(true);
               void imageFromFile(image)
                 .then((url) => makeAsset(parseDataUrl(url), image.name))
                 .then(async (asset) => {
@@ -472,18 +493,22 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
                   ]);
                   actions.onError('已添加图片');
                 })
-                .catch((failure: Error) => actions.onError(failure.message));
+                .catch((failure: Error) => actions.onError(failure.message))
+                .finally(() => setPastingImage(false));
             }}
             onKeyDown={(event) => {
-              if (
-                (event.ctrlKey || event.metaKey) &&
-                event.key === 'Enter' &&
-                !event.nativeEvent.isComposing &&
-                configured &&
-                !readOnly
-              ) {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === 'Escape' && canCollapseComposer && !hasDraft) {
                 event.preventDefault();
-                actions.onSend(node.id);
+                event.stopPropagation();
+                setComposerOpen(false);
+                setComposerFocused(false);
+                requestAnimationFrame(() => followUpRef.current?.focus({ preventScroll: true }));
+                return;
+              }
+              if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+                event.preventDefault();
+                sendNow();
               }
             }}
           />
@@ -502,15 +527,29 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
               {run?.toolStatus ?? MODEL_REQUIRED}
             </span>
           )}
-          {!run && !error && (
+          {!run && !error && showComposer && (
             <button
               className="primary-button send-button"
-              disabled={readOnly || !configured || !draft?.text.trim()}
+              disabled={readOnly || !configured || !draft?.text.trim() || pastingImage}
               title={!configured ? MODEL_REQUIRED : undefined}
-              onClick={() => actions.onSend(node.id)}
+              onClick={sendNow}
             >
               <Send size={14} />
               发送
+            </button>
+          )}
+          {!run && !error && !showComposer && canCollapseComposer && (
+            <button
+              ref={followUpRef}
+              className="icon-button send-button"
+              title="继续追问"
+              aria-label="继续追问"
+              onClick={() => {
+                setComposerOpen(true);
+                requestAnimationFrame(() => input.current?.focus({ preventScroll: true }));
+              }}
+            >
+              <Send size={14} />
             </button>
           )}
           {run && (
@@ -525,7 +564,7 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
         <button
           className="output-port"
           title="引出提问"
-          aria-label={`Reference: ${node.title}`}
+          aria-label={`引用：${node.title}`}
           onPointerDown={(event) => actions.onArrow(event, [wholeSource(node)])}
           onClick={(event) => {
             if (event.detail === 0) actions.onReference([wholeSource(node)]);
@@ -537,7 +576,7 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
       {!readOnly && (
         <button
           className={dock ? `dock-resize-handle dock-resize-${dock}` : 'resize-handle'}
-          aria-label={`Resize: ${node.title}`}
+          aria-label={`调整大小：${node.title}`}
           onPointerDown={(event) => actions.onResize(event, node)}
         />
       )}

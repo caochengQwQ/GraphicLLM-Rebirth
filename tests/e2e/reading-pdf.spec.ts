@@ -6,7 +6,7 @@ test('continuous PDF pages render near the viewport and offscreen citations can 
   page,
 }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'New canvas', exact: true }).click();
+  await page.getByRole('button', { name: '新建画布', exact: true }).click();
   await page.getByRole('button', { name: '导入文档', exact: true }).click();
   await page
     .locator('dialog input[type=file]')
@@ -62,14 +62,14 @@ test('continuous PDF pages render near the viewport and offscreen citations can 
 
 test('handwriting remains attached to the correct page in a continuous document', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('button', { name: 'New canvas', exact: true }).click();
+  await page.getByRole('button', { name: '新建画布', exact: true }).click();
   await page.getByRole('button', { name: '导入文档', exact: true }).click();
   await page
     .locator('dialog input[type=file]')
     .setInputFiles({ name: 'ink-pages.pdf', mimeType: 'application/pdf', buffer: multipagePdf(6) });
   const pdf = page.locator('[data-kind=document]');
   await expect(pdf.locator('.pdf-text-layer').first()).toContainText('Continuous page 1', { timeout: 25000 });
-  await page.getByRole('button', { name: 'Pen', exact: true }).click();
+  await page.getByRole('button', { name: '画笔', exact: true }).click();
   const draw = async (index: number) => {
     const box = (await pdf.locator('.pdf-page').nth(index).boundingBox())!;
     await page.mouse.move(box.x + 80, box.y + 100);

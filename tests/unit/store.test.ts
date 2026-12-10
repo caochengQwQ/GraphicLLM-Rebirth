@@ -136,6 +136,33 @@ it('removes a pending redo that deletes a dialog once it starts its first turn',
   expect(store.get().document.nodesById[draft.id].turns[0].question).toBe('Keep this dialog');
 });
 
+it('prunes stale redo delete entries on follow-up runs and retries so new turns cannot be lost', () => {
+  const records = workspaceFixture();
+  const store = new WorkspaceStore(records);
+  const canvas = store.getCanvas(records.workspace.activeCanvasId)!;
+  const dialog = records.nodes[2];
+  store.canvas(canvas.id, (current) => deleteNodes(current, [dialog.id]));
+  store.executeHistoryCommand('undo');
+  expect(store.canRedo()).toBe(true);
+  const followUp = store.beginRun(canvas.id, dialog.id, 'Follow-up question', [])!;
+  store.appendDelta(dialog.id, followUp.runId, 'Follow-up answer');
+  store.finishRun(dialog.id, followUp.runId);
+  expect(store.canRedo()).toBe(false);
+  expect(store.get().document.nodesById[dialog.id].turns.at(-1)?.answer).toBe('Follow-up answer');
+
+  const failing = store.beginRun(canvas.id, dialog.id, 'Retryable question', [])!;
+  store.finishRun(dialog.id, failing.runId, 'network error');
+  store.canvas(canvas.id, (current) => deleteNodes(current, [dialog.id]));
+  store.executeHistoryCommand('undo');
+  expect(store.canRedo()).toBe(true);
+  const errorTurn = store.get().document.nodesById[dialog.id].turns.at(-1)!;
+  const retry = store.beginRun(canvas.id, dialog.id, errorTurn.question, [], errorTurn)!;
+  store.appendDelta(dialog.id, retry.runId, 'Recovered answer');
+  store.finishRun(dialog.id, retry.runId);
+  expect(store.canRedo()).toBe(false);
+  expect(store.get().document.nodesById[dialog.id].turns.at(-1)?.answer).toBe('Recovered answer');
+});
+
 it('emits streamed deltas once per frame and flushes all text on completion', () => {
   const request = vi.fn<(_: FrameRequestCallback) => number>().mockReturnValue(17);
   const cancel = vi.fn();

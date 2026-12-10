@@ -289,19 +289,20 @@ export function PdfView({
   return (
     <div className="pdf-view">
       <div className="pdf-toolbar" data-controls>
-        <span className="pdf-page-indicator" aria-label="Page">
+        <span className="pdf-page-indicator" aria-label="页码">
           {currentPage} / {doc?.pageCount ?? node.pageCount ?? '…'}
         </span>
         <i />
-        <button title="Zoom out" onClick={() => update({ pdfZoom: Math.max(0.5, view.pdfZoom - 0.25) })}>
+        <button title="缩小" aria-label="缩小" onClick={() => update({ pdfZoom: Math.max(0.5, view.pdfZoom - 0.25) })}>
           <Minus size={14} />
         </button>
         <span>{Math.round(view.pdfZoom * 100)}%</span>
-        <button title="Zoom in" onClick={() => update({ pdfZoom: Math.min(3, view.pdfZoom + 0.25) })}>
+        <button title="放大" aria-label="放大" onClick={() => update({ pdfZoom: Math.min(3, view.pdfZoom + 0.25) })}>
           <Plus size={14} />
         </button>
         <button
-          title="Rotate page"
+          title="旋转页面"
+          aria-label="旋转页面"
           onClick={() => update({ rotation: ((view.rotation + 90) % 360) as NodeViewState['rotation'] })}
         >
           <RotateCw size={14} />
@@ -332,7 +333,7 @@ export function PdfView({
           />
         ))}
         {!doc && !error && (
-          <div className="pdf-loading" role="status" aria-label="Loading PDF">
+          <div className="pdf-loading" role="status" aria-label="正在加载 PDF">
             <LoaderCircle className="spin" size={18} />
           </div>
         )}

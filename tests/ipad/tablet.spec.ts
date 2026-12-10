@@ -57,21 +57,21 @@ test('tablet taps create and close canvases, and a standalone dialog receives a 
     expect(target.height).toBeGreaterThanOrEqual(44);
     if (index > 0) expect(target.center - hitTargets[index - 1].center).toBeGreaterThanOrEqual(48);
   }
-  await page.getByRole('button', { name: 'New canvas', exact: true }).tap();
-  await page.getByRole('button', { name: 'Canvas menu', exact: true }).tap();
+  await page.getByRole('button', { name: '新建画布', exact: true }).tap();
+  await page.getByRole('button', { name: '画布菜单', exact: true }).tap();
   await page.getByRole('menuitem', { name: '新建对话', exact: true }).tap();
   const input = page.getByRole('textbox', { name: '输入问题…' });
   await expect(input).toHaveCSS('font-size', '16px');
   await input.fill('iPad question');
   await page.getByRole('button', { name: '发送', exact: true }).tap();
   await expect(page.locator('[data-kind=dialog]')).toHaveAttribute('data-status', 'answered');
-  await page.getByRole('button', { name: 'Close canvas: 新画布 1', exact: true }).tap();
+  await page.getByRole('button', { name: '关闭画布：新画布 1', exact: true }).tap();
   await expect(page.locator('[data-node-id]')).toHaveCount(3);
 });
 
 test('Pencil crosses a source boundary while palm events cannot interrupt or extend it', async ({ page }) => {
   await syntheticCapture(page);
-  await page.getByRole('button', { name: 'Pen', exact: true }).tap();
+  await page.getByRole('button', { name: '画笔', exact: true }).tap();
   const box = (await page.locator('[data-kind=document]').boundingBox())!;
   const x = box.x + 130,
     y = box.y + 150;
@@ -88,15 +88,15 @@ test('Pencil crosses a source boundary while palm events cannot interrupt or ext
 
 test('finger pans instead of drawing, and long press opens the canvas menu', async ({ page }) => {
   await syntheticCapture(page);
-  await page.getByRole('button', { name: 'New canvas', exact: true }).tap();
-  await page.getByRole('button', { name: 'Pen', exact: true }).tap();
+  await page.getByRole('button', { name: '新建画布', exact: true }).tap();
+  await page.getByRole('button', { name: '画笔', exact: true }).tap();
   const before = await page.locator('.canvas-world').getAttribute('style');
   await pointer(page, 'pointerdown', 700, 750);
   await pointer(page, 'pointermove', 620, 680);
   await pointer(page, 'pointerup', 620, 680);
   await expect(page.locator('.canvas-world')).not.toHaveAttribute('style', before!);
   await expect(page.locator('.ink-layer')).toHaveAttribute('data-ink-count', '0');
-  await page.getByRole('button', { name: 'Select', exact: true }).tap();
+  await page.getByRole('button', { name: '选择', exact: true }).tap();
   await pointer(page, 'pointerdown', 650, 750);
   await expect(page.getByRole('menuitem', { name: '新建对话', exact: true })).toBeVisible();
   await pointer(page, 'pointerup', 650, 750);
@@ -106,8 +106,8 @@ test('finger pans instead of drawing, and long press opens the canvas menu', asy
 
 test('Markdown renders on iPad and finger drags scroll wide tables inside a document', async ({ page }) => {
   await syntheticCapture(page);
-  await page.getByRole('button', { name: 'New canvas', exact: true }).tap();
-  await page.getByRole('button', { name: 'Canvas menu', exact: true }).tap();
+  await page.getByRole('button', { name: '新建画布', exact: true }).tap();
+  await page.getByRole('button', { name: '画布菜单', exact: true }).tap();
   await page.getByRole('menuitem', { name: '导入文档', exact: true }).tap();
   const wideTable =
     '| First | Second | Third | Fourth | Fifth | Sixth | Seventh | Eighth |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n| One | Two | Three | Four | Five | Six | Seven | Eight |\n\n';
@@ -119,7 +119,7 @@ test('Markdown renders on iPad and finger drags scroll wide tables inside a docu
   const node = page.locator('[data-kind=document]');
   await expect(node.locator('.katex-display')).toHaveCount(1);
   await expect(node.locator('.markdown-image')).toHaveJSProperty('naturalWidth', 1);
-  await page.getByRole('button', { name: 'Pen', exact: true }).tap();
+  await page.getByRole('button', { name: '画笔', exact: true }).tap();
   const table = node.locator('.markdown-table-scroll').first();
   const box = (await table.boundingBox())!;
   const before = await page.locator('.canvas-world').getAttribute('style');
@@ -140,7 +140,7 @@ test('Markdown renders on iPad and finger drags scroll wide tables inside a docu
 
 test('finger scrolling inside a source does not move the canvas in pen mode', async ({ page }) => {
   await syntheticCapture(page);
-  await page.getByRole('button', { name: 'Pen', exact: true }).tap();
+  await page.getByRole('button', { name: '画笔', exact: true }).tap();
   const source = page.locator('[data-kind=document] .node-scroll');
   const box = (await source.boundingBox())!;
   const before = await page.locator('.canvas-world').getAttribute('style');
@@ -154,7 +154,7 @@ test('finger scrolling inside a source does not move the canvas in pen mode', as
 
 test('two-finger pinch cancels the previous pan and scales the canvas', async ({ page }) => {
   await syntheticCapture(page);
-  await page.getByRole('button', { name: 'New canvas', exact: true }).tap();
+  await page.getByRole('button', { name: '新建画布', exact: true }).tap();
   await pointer(page, 'pointerdown', 550, 750, 'touch', 1);
   await pointer(page, 'pointerdown', 650, 750, 'touch', 2);
   await pointer(page, 'pointermove', 750, 750, 'touch', 2);
@@ -166,8 +166,8 @@ test('two-finger pinch cancels the previous pan and scales the canvas', async ({
 
 test('split view and keyboard resizing keep the focused editor inside the canvas', async ({ page }) => {
   await page.setViewportSize({ width: 600, height: 900 });
-  await page.getByRole('button', { name: 'New canvas', exact: true }).tap();
-  await page.getByRole('button', { name: 'Canvas menu', exact: true }).tap();
+  await page.getByRole('button', { name: '新建画布', exact: true }).tap();
+  await page.getByRole('button', { name: '画布菜单', exact: true }).tap();
   await page.getByRole('menuitem', { name: '新建对话', exact: true }).tap();
   const input = page.getByRole('textbox', { name: '输入问题…' });
   await input.tap();
@@ -205,7 +205,7 @@ test('touch navigation persists when free lasso is toggled', async ({ page }) =>
 
 test('Pencil selects ink while touching the same selected ink only pans', async ({ page }) => {
   await syntheticCapture(page);
-  await page.getByRole('button', { name: 'Pen', exact: true }).tap();
+  await page.getByRole('button', { name: '画笔', exact: true }).tap();
   await pointer(page, 'pointerdown', 650, 800, 'pen', 4);
   await pointer(page, 'pointermove', 750, 825, 'pen', 4);
   await pointer(page, 'pointerup', 750, 825, 'pen', 4);
@@ -320,7 +320,7 @@ test('finger scrolls a fixed source and its region branches without moving the o
 });
 
 test('continuous PDF pages restore their reading position in iPad WebKit', async ({ page }) => {
-  await page.getByRole('button', { name: 'New canvas', exact: true }).tap();
+  await page.getByRole('button', { name: '新建画布', exact: true }).tap();
   await page.getByRole('button', { name: '导入文档', exact: true }).tap();
   await page
     .locator('dialog input[type=file]')

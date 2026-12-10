@@ -63,10 +63,10 @@ export function CanvasToolbar({
     >
       <TooltipButton
         ref={menuAnchor}
-        tooltip="画布"
+        tooltip="画布菜单"
         placement="bottom"
         aria-expanded={!!contextMenu}
-        aria-label="Canvas menu"
+        aria-label="画布菜单"
         onClick={() => {
           const box = menuAnchor.current?.getBoundingClientRect();
           if (!box) return;
@@ -87,9 +87,9 @@ export function CanvasToolbar({
         <MoreHorizontal size={18} />
       </TooltipButton>
       <TooltipButton
-        tooltip="Select (V)"
+        tooltip="选择 (V)"
         placement="bottom"
-        aria-label="Select"
+        aria-label="选择"
         aria-pressed={tool === 'select'}
         onClick={() => setTool('select')}
       >
@@ -97,7 +97,7 @@ export function CanvasToolbar({
       </TooltipButton>
       <TooltipButton
         ref={shapeAnchor}
-        tooltip="Selection shape"
+        tooltip="选区方式"
         placement="bottom"
         aria-expanded={selection.menuOpen}
         onClick={() => selection.setMenuOpen(!selection.menuOpen)}
@@ -110,7 +110,7 @@ export function CanvasToolbar({
           close={() => selection.setMenuOpen(false)}
           anchor={shapeAnchor}
           className="shape-menu"
-          label="Selection shape"
+          label="选区方式"
         >
           <SelectionOptions
             lasso={selection.lasso}
@@ -122,9 +122,9 @@ export function CanvasToolbar({
         </FloatingMenu>
       )}
       <TooltipButton
-        tooltip="Pan (H / Space)"
+        tooltip="平移 (H / Space)"
         placement="bottom"
-        aria-label="Pan"
+        aria-label="平移"
         aria-pressed={tool === 'hand'}
         onClick={() => setTool('hand')}
       >
@@ -132,9 +132,9 @@ export function CanvasToolbar({
       </TooltipButton>
       <span className="tool-divider" aria-hidden="true" />
       <TooltipButton
-        tooltip="Pen (P)"
+        tooltip="画笔 (P)"
         placement="bottom"
-        aria-label="Pen"
+        aria-label="画笔"
         disabled={readOnly}
         aria-pressed={tool === 'pen'}
         onClick={() => setTool('pen')}
@@ -144,7 +144,7 @@ export function CanvasToolbar({
       {(tool === 'pen' || tool === 'eraser') && (
         <TooltipButton
           className="touch-only"
-          tooltip="Draw with touch"
+          tooltip="触控绘图"
           placement="bottom"
           aria-pressed={fingerInk}
           onClick={() => setFingerInk(!fingerInk)}
@@ -153,9 +153,9 @@ export function CanvasToolbar({
         </TooltipButton>
       )}
       <TooltipButton
-        tooltip="Eraser (E)"
+        tooltip="橡皮擦 (E)"
         placement="bottom"
-        aria-label="Eraser"
+        aria-label="橡皮擦"
         disabled={readOnly}
         aria-pressed={tool === 'eraser'}
         onClick={() => setTool('eraser')}
@@ -164,7 +164,7 @@ export function CanvasToolbar({
       </TooltipButton>
       <TooltipButton
         ref={paletteAnchor}
-        tooltip="Pen options"
+        tooltip="画笔设置"
         placement="bottom"
         disabled={readOnly}
         aria-expanded={palette}
@@ -176,7 +176,7 @@ export function CanvasToolbar({
         open={palette}
         close={() => setPalette(false)}
         anchor={paletteAnchor}
-        label="Pen options"
+        label="画笔设置"
         className="pen-palette"
       >
         <div className="palette-tools">
@@ -185,7 +185,7 @@ export function CanvasToolbar({
               setTool('pen');
               setPalette(false);
             }}
-            aria-label="Pen"
+            aria-label="画笔"
           >
             <PenLine size={16} />
           </button>
@@ -194,7 +194,7 @@ export function CanvasToolbar({
               setTool('eraser');
               setPalette(false);
             }}
-            aria-label="Eraser"
+            aria-label="橡皮擦"
           >
             <Eraser size={16} />
           </button>
@@ -203,7 +203,7 @@ export function CanvasToolbar({
           {INK_COLORS.map((color, index) => (
             <button
               key={color}
-              aria-label={`Ink color ${color}`}
+              aria-label={`墨水颜色 ${color}`}
               aria-pressed={color === ink.color}
               style={{ '--ink-color': `var(--ink-${index + 1})` } as CSSProperties}
               onClick={() => ink.setColor(color)}
@@ -220,7 +220,7 @@ export function CanvasToolbar({
       </FloatingMenu>
       {tool === 'pen' && (
         <TooltipButton
-          tooltip="Recognize gestures"
+          tooltip="手势识别"
           placement="bottom"
           aria-pressed={ink.recognize}
           onClick={() => ink.setRecognize(!ink.recognize)}
@@ -238,7 +238,7 @@ export function CanvasToolbar({
         <Undo2 size={17} />
       </TooltipButton>
       <TooltipButton
-        tooltip="Redo"
+        tooltip="重做"
         placement="bottom"
         disabled={!store.canRedo()}
         onClick={() => executeHistoryCommand('redo')}
