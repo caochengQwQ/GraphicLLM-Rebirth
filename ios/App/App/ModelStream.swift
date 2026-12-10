@@ -37,7 +37,7 @@ final class ModelStream: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         configuration.urlCache = nil
         configuration.httpCookieStorage = nil
         configuration.timeoutIntervalForRequest = 900
-        configuration.timeoutIntervalForResource = 900
+        configuration.timeoutIntervalForResource = 7 * 24 * 3600
         let session = URLSession(configuration: configuration, delegate: self, delegateQueue: .main)
         self.session = session
         task = session.dataTask(with: request)

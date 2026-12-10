@@ -148,13 +148,7 @@ export function curveMidpoint(from: Point, to: Point, fromDir?: EdgeDir, toDir?:
   };
 }
 
-export function curve(
-  from: Point,
-  to: Point,
-  route?: Point,
-  fromDir?: EdgeDir,
-  toDir?: EdgeDir,
-): string {
+export function curve(from: Point, to: Point, route?: Point, fromDir?: EdgeDir, toDir?: EdgeDir): string {
   if (route) return `M ${from.x} ${from.y} Q ${route.x} ${route.y} ${to.x} ${to.y}`;
   const [c1, c2] = curveControls(from, to, fromDir, toDir);
   return `M ${from.x} ${from.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${to.x} ${to.y}`;

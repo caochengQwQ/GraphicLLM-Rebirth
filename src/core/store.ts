@@ -249,7 +249,10 @@ export class WorkspaceStore {
     const inkById = { ...next.inkById };
     const drafts = { ...draftsByNodeId };
     const views = { ...viewStateByCanvasId };
-    const removed: StoreWrite[] = [{ table: 'canvases', id }, { table: 'view_state', id }];
+    const removed: StoreWrite[] = [
+      { table: 'canvases', id },
+      { table: 'view_state', id },
+    ];
     for (const node of canvas.nodes) {
       this.abortRun(node.id, false);
       delete nodesById[node.id];
@@ -536,7 +539,8 @@ export class WorkspaceStore {
       node?.canvasId !== canvasId ||
       node.kind !== 'dialog' ||
       node.archivedAt ||
-      (retry ? !node.turns.some((turn) => turn.id === retry.id && turn.status === 'error')
+      (retry
+        ? !node.turns.some((turn) => turn.id === retry.id && turn.status === 'error')
         : node.turns.some((turn) => turn.status === 'error'))
     )
       return;
@@ -698,7 +702,9 @@ export function useWorkspaceSelector<T>(select: (state: State) => T): T {
 export const useNode = (nodeId: string): GraphNode | undefined =>
   useWorkspaceSelector(({ document }) => document.nodesById[nodeId]);
 export const useNodeView = (canvasId: string, nodeId: string) =>
-  useWorkspaceSelector(({ viewStateByCanvasId }) => viewStateByCanvasId[canvasId]?.nodes[nodeId] ?? defaultNodeView);
+  useWorkspaceSelector(
+    ({ viewStateByCanvasId }) => viewStateByCanvasId[canvasId]?.nodes[nodeId] ?? defaultNodeView,
+  );
 export const useNodeDraft = (nodeId: string): Draft | undefined =>
   useWorkspaceSelector(({ draftsByNodeId }) => draftsByNodeId[nodeId]);
 export const useNodeRun = (nodeId: string): GenerationRun | undefined =>

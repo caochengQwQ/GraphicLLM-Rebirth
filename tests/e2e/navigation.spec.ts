@@ -76,7 +76,8 @@ test('a canvas wheel gesture continues when a source moves under the cursor and 
   await expect
     .poll(() =>
       page.evaluate(
-        ({ x, y }) => document.elementFromPoint(x, y)?.closest('[data-node-id]')?.getAttribute('data-node-id'),
+        ({ x, y }) =>
+          document.elementFromPoint(x, y)?.closest('[data-node-id]')?.getAttribute('data-node-id'),
         point,
       ),
     )

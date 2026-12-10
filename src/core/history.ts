@@ -37,9 +37,9 @@ export class History {
     const index = past?.findIndex(({ id }) => id === editId) ?? -1;
     if (!past || index < 0) return -1;
     const affected = new Set(past[index].forward.map(({ table, id }) => JSON.stringify([table, id])));
-    const changed = past.slice(index + 1).some((entry) =>
-      entry.forward.some(({ table, id }) => affected.has(JSON.stringify([table, id]))),
-    );
+    const changed = past
+      .slice(index + 1)
+      .some((entry) => entry.forward.some(({ table, id }) => affected.has(JSON.stringify([table, id]))));
     return changed ? -1 : index;
   }
 

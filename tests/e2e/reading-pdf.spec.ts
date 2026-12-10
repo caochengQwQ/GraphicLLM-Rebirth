@@ -49,7 +49,11 @@ test('continuous PDF pages render near the viewport and offscreen citations can 
   const color = await pdf
     .locator('.reference-highlight')
     .last()
-    .evaluate((element) => getComputedStyle(element).getPropertyValue('--reference-color').trim() || getComputedStyle(element).fill);
+    .evaluate(
+      (element) =>
+        getComputedStyle(element).getPropertyValue('--reference-color').trim() ||
+        getComputedStyle(element).fill,
+    );
   const arrowColor = await page
     .locator(`.reference-edge[data-reference-id="${reference.id}"] path`)
     .evaluate((element) => getComputedStyle(element).stroke);

@@ -369,9 +369,7 @@ test('initial workspace has no runtime exceptions and produces a review screensh
 
 test('pen dragging uses both empty-space and answered-node placement rules', async ({ page }) => {
   const cdp = await page.context().newCDPSession(page);
-  const port = (await page
-    .getByRole('button', { name: '引用：Reading notes', exact: true })
-    .boundingBox())!;
+  const port = (await page.getByRole('button', { name: '引用：Reading notes', exact: true }).boundingBox())!;
   const pen = async (type: 'mousePressed' | 'mouseMoved' | 'mouseReleased', x: number, y: number) =>
     cdp.send('Input.dispatchMouseEvent', {
       type,

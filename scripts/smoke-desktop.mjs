@@ -69,7 +69,10 @@ try {
   assert.equal(application.windows().length, 1);
   await page.keyboard.press(`${modifier}+Shift+t`);
   await expect(page.locator('[data-node-id]')).toHaveCount(1);
-  await page.getByRole('button', { name: /^关闭画布：新画布/ }).last().click();
+  await page
+    .getByRole('button', { name: /^关闭画布：新画布/ })
+    .last()
+    .click();
   await expect(page.locator('[data-node-id]')).toHaveCount(1);
   await page.mouse.click(700, 320, { button: 'right' });
   await page.getByRole('menuitem', { name: '新建对话', exact: true }).click();
@@ -89,9 +92,7 @@ try {
   await page.getByLabel('模型', { exact: true }).fill('desktop-test-model');
   await page.getByLabel('API Key', { exact: true }).fill('desktop-test-key');
   await page.getByRole('button', { name: '保存', exact: true }).click();
-  const port = await page
-    .getByRole('button', { name: '引用：desktop-notes', exact: true })
-    .boundingBox();
+  const port = await page.getByRole('button', { name: '引用：desktop-notes', exact: true }).boundingBox();
   await page.mouse.move(port.x + port.width / 2, port.y + port.height / 2);
   await page.mouse.down();
   await page.mouse.move(685, 705, { steps: 12 });
@@ -167,7 +168,10 @@ try {
   await expect.poll(() => application.evaluate(() => globalThis.graphicllmDownloadState)).toBe('completed');
   const archive = unzipSync(new Uint8Array(await readFile(workspacePath)));
   assert.ok(Object.keys(archive).some((name) => name.startsWith('assets/')));
-  assert.equal(strFromU8(archive['manifest.json'] ?? archive['workspace.json']).includes('desktop-test-key'), false);
+  assert.equal(
+    strFromU8(archive['manifest.json'] ?? archive['workspace.json']).includes('desktop-test-key'),
+    false,
+  );
   await mkdir('test-results', { recursive: true });
   await page.screenshot({ path: 'test-results/desktop.png' });
   assert.deepEqual(errors, []);

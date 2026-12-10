@@ -33,7 +33,7 @@ final class GraphicLLMViewController: CAPBridgeViewController, UIPencilInteracti
         webView?.addInteraction(pencil)
         bridge?.registerPluginInstance(native)
         webView?.isOpaque = false
-        webView?.backgroundColor = UIColor(red: 0.96, green: 0.97, blue: 0.98, alpha: 1)
+        webView?.backgroundColor = UIColor(red: 245.0 / 255.0, green: 244.0 / 255.0, blue: 240.0 / 255.0, alpha: 1)
         webView?.scrollView.bounces = false
         webView?.scrollView.delegate = self
         #if DEBUG
@@ -72,10 +72,10 @@ final class GraphicLLMViewController: CAPBridgeViewController, UIPencilInteracti
         if captureWindow { return super.keyCommands }
         return [("t", UIKeyModifierFlags.command, "新建画布", "newTab"),
          ("w", .command, "关闭画布", "closeTab"),
-         ("t", [.command, .shift], "重新打开画布", "reopenTab"),
-         ("s", .command, "保存工作区", "save"),
-         ("f", .command, "搜索", "find"),
-         ("k", .command, "搜索", "search")].map { input, modifiers, title, command in
+         ("t", [.command, .shift], "恢复关闭的画布", "reopenTab"),
+         ("s", .command, "保存 / 导出", "save"),
+         ("f", .command, "节点内搜索", "find"),
+         ("k", .command, "全局搜索", "search")].map { input, modifiers, title, command in
             let key = UIKeyCommand(title: title, action: #selector(handleShortcut(_:)), input: input, modifierFlags: modifiers, propertyList: command)
             key.wantsPriorityOverSystemBehavior = true
             return key

@@ -293,11 +293,19 @@ export function PdfView({
           {currentPage} / {doc?.pageCount ?? node.pageCount ?? '…'}
         </span>
         <i />
-        <button title="缩小" aria-label="缩小" onClick={() => update({ pdfZoom: Math.max(0.5, view.pdfZoom - 0.25) })}>
+        <button
+          title="缩小"
+          aria-label="缩小"
+          onClick={() => update({ pdfZoom: Math.max(0.5, view.pdfZoom - 0.25) })}
+        >
           <Minus size={14} />
         </button>
         <span>{Math.round(view.pdfZoom * 100)}%</span>
-        <button title="放大" aria-label="放大" onClick={() => update({ pdfZoom: Math.min(3, view.pdfZoom + 0.25) })}>
+        <button
+          title="放大"
+          aria-label="放大"
+          onClick={() => update({ pdfZoom: Math.min(3, view.pdfZoom + 0.25) })}
+        >
           <Plus size={14} />
         </button>
         <button
