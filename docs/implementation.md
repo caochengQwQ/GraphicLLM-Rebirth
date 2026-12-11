@@ -1,6 +1,6 @@
 # Implementation Architecture and Validation (0.5)
 
-Updated: 2026-12-10
+Updated: 2026-12-11 (version 0.5.0; `App.tsx` split into `src/app/`)
 
 Authoritative 0.5 refactor spec: [fix-plan.zh-CN.md](fix-plan.zh-CN.md)
 Latest refactor summary: [updates/20261210_v0.5_refactor.md](updates/20261210_v0.5_refactor.md)
@@ -31,6 +31,7 @@ History (`src/core/history.ts`) records per-canvas entity-level inverse patches 
 ### Canvas, Docking, Ink, and Warm Paper Workbench
 
 - **Modular Canvas**: `CanvasView.tsx` orchestrates modular hooks (`useDockingView`, `usePointerRouter`, `useSelection`, `useInkGestures`, `usePlacement`, `useLayoutDrag`, `useCanvasClipboard`) and memoized `NodeWindow` / `TurnView` components with selective per-ID selectors.
+- **App Shell**: `src/App.tsx` (≤ 400 lines) composes hooks and views in `src/app/` (`useCanvasNavigation`, `useWorkspaceFiles`, `useSources`, `useGeneration`, `useArchive`, `useAppListeners`, `createNodeActions`, `runExport`, `AppHeader`, `ArchivePage`, `DeleteDialog`); every file ≤ 600 lines.
 - **View-Layer Docking**: Single-dock region branches follow document scrolling purely in the view layer (`F ← F + (-Δs - p) / zoom`) without mutating persisted `node.y` or route coordinates.
 - **Geometry & Interactions**: Outer-normal cubic Bézier routing handles facing, narrow-gap, and overlapping (same-side C-curve) layouts; fixed S (`360×260`) / M (`520×480`) / L (`680×760`) dialog sizes with automatic follow-up composer collapse when `height < 340` (expandable via the paper-plane footer button); unified selection tool, two-stroke arrow and paused-enclosure gestures with 4 s undo-to-ink correction, and character-anchored `TextInkAnchor` (`≤ 4 px` reflow drift).
 - **Warm Paper Workbench (`src/styles.css`)**: Strict design-token palette (`#F5F4F0` warm paper canvas, `#FFFFFF` cards, `#0D9488` teal accent), zero `rgba()`/`hsla()`, zero `< 12 px` typography, `:focus-visible`-only outlines, and strict Chinese UI copy governance (`docs/fix-plan.zh-CN.md` §7.2).
@@ -56,3 +57,4 @@ History (`src/core/history.ts`) records per-canvas entity-level inverse patches 
 - **Low-level handwriting latency optimizations** (`getPredictedEvents()`, Canvas 2D `desynchronized: true` incremental redraw, iPad native `PKCanvasView` transient ink layer) are explicitly deferred to the next phase.
 - **iPad development signing & distribution** (`P3-2`) is excluded from this refactor.
 - **Physical Apple Pencil & live user validation** (`P3-4`) remains to be evaluated on hardware.
+- **Main bundle size (~1.2 MB minified)**: measured 2026-12-11 — moving the Markdown/KaTeX/highlight pipeline out of the main chunk saves at most ~11 ms (≈15%) of empty-workspace startup (~37 ms at 4× CPU throttle) and nothing once Markdown content is on screen, so it was not split.

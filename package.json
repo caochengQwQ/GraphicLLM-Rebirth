@@ -2,7 +2,7 @@
   "name": "graphicllm-rebirth",
   "private": true,
   "license": "UNLICENSED",
-  "version": "0.4.5",
+  "version": "0.5.0",
   "description": "A local-first spatial workspace for contextual reading and independent AI branches.",
   "type": "module",
   "main": "electron/main.cjs",
