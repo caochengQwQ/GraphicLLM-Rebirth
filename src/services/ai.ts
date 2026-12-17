@@ -573,6 +573,13 @@ export function parseModelList(payload: unknown): string[] {
   return [...names].sort((a, b) => a.localeCompare(b));
 }
 
+function friendlyNetworkError(error: unknown): Error {
+  if (error instanceof Error && /^(failed to fetch|load failed|networkerror)/i.test(error.message.trim())) {
+    return new Error('无法连接到服务地址，请检查网络、服务地址或跨域（CORS）设置。');
+  }
+  return error instanceof Error ? error : new Error(String(error));
+}
+
 export async function fetchAvailableModels(
   settings: ProviderSettings,
   apiKey: string,
@@ -582,7 +589,13 @@ export async function fetchAvailableModels(
   if (!isLocalhost(settings.baseUrl) && !apiKey.trim()) throw new Error('请先填写 API Key。');
   const address = modelsEndpointAddress(settings.baseUrl);
   if ('error' in address) throw new Error(address.error);
-  const response = await modelFetch(address.url, undefined, apiKey.trim(), signal);
+  let response: Response;
+  try {
+    response = await modelFetch(address.url, undefined, apiKey.trim(), signal);
+  } catch (error) {
+    if (signal.aborted) throw error;
+    throw friendlyNetworkError(error);
+  }
   const text = await response.text();
   if (!response.ok) {
     let detail = '';
@@ -620,7 +633,8 @@ export async function testModelConnection(settings: ProviderSettings, apiKey: st
     );
   } catch (error) {
     if (error instanceof ModelHttpError) throw new Error(error.serviceMessage || error.message);
-    throw error;
+    if (signal.aborted) throw error;
+    throw friendlyNetworkError(error);
   }
 }
 

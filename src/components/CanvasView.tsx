@@ -425,18 +425,21 @@ export function CanvasView(props: Props) {
             height: snapTarget.height,
           }}
         >
-          <button
-            className="secondary-button"
-            data-controls
-            onPointerDown={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-              router.cancelSnap();
-            }}
-            onClick={router.cancelSnap}
-          >
-            取消
-          </button>
+          <div className="dock-snap-actions">
+            <span className="dock-snap-label">{router.snapSide === 'left' ? '贴左' : '贴右'}</span>
+            <button
+              className="secondary-button"
+              data-controls
+              onPointerDown={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                router.cancelSnap();
+              }}
+              onClick={router.cancelSnap}
+            >
+              取消
+            </button>
+          </div>
         </div>
       )}
     </div>

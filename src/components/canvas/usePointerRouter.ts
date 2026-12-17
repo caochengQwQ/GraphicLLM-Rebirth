@@ -530,7 +530,9 @@ export function usePointerRouter({
     ) {
       const moved = layout.finish(active, client);
       setPreview(undefined);
-      if (!moved && active.kind === 'move' && !active.shift)
+      if (active.kind === 'anchor')
+        store.interact({ selectedNodeIds: [active.targetId], selectedInkIds: [] });
+      else if (!moved && active.kind === 'move' && !active.shift)
         selection.selectWindow(active.clickedId, false, false);
     }
   };
@@ -576,6 +578,7 @@ export function usePointerRouter({
     up,
     cancelPointer,
     cancelSnap,
+    snapSide: snap.side,
     snapTarget: snap.target,
     floating: snap.floating,
     contextMenu,

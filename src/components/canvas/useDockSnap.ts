@@ -71,5 +71,5 @@ export function useDockSnap(view: DockingView) {
     return true;
   };
 
-  return { begin, move, cancel, clear, finish, target, floating };
+  return { begin, move, cancel, clear, finish, side, target, floating };
 }

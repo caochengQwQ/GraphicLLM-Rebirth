@@ -50,7 +50,7 @@ export function TooltipButton({
       <button ref={reference} {...getReferenceProps({ 'aria-label': tooltip, ...props })}>
         {children}
       </button>
-      {open && (
+      {open && !props['aria-expanded'] && (
         <FloatingPortal>
           <div
             ref={refs.setFloating}

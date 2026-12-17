@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
 import { Pin, PinOff, X } from 'lucide-react';
 import { placeReadingPopover, READING_POPOVER_WIDTH } from '../../core/reading';
-import { store, useNodeDraft, useNodeRun } from '../../core/store';
+import { store, useNode, useNodeDraft, useNodeRun } from '../../core/store';
 import { MODEL_REQUIRED, type Point } from '../../core/types';
 import { Markdown } from '../Markdown';
 import { AssetImage } from '../AssetImage';
@@ -37,7 +37,8 @@ export function ReadingPopover({
   onJump: () => void;
   onHover: (id?: string) => void;
 }) {
-  const { dialogId: id, dialog, title } = anchor;
+  const { dialogId: id, title } = anchor;
+  const dialog = useNode(id) ?? anchor.dialog;
   const draft = useNodeDraft(id);
   const run = useNodeRun(id);
   const box = useRef<HTMLElement>(null);
