@@ -19,6 +19,14 @@ export const isHash = (value: unknown): value is string => string(value) && /^[0
 const stableId = (value: unknown): value is string =>
   string(value) && value.length > 0 && !Object.hasOwn(Object.prototype, value);
 const point = (value: unknown) => record(value) && finite(value.x) && finite(value.y);
+const edgePort = (v: unknown) =>
+  record(v) &&
+  only(v, 'side offset') &&
+  string(v.side) &&
+  ['left', 'right', 'top', 'bottom'].includes(v.side) &&
+  finite(v.offset) &&
+  v.offset >= 0 &&
+  v.offset <= 1;
 const rect = (value: unknown) =>
   point(value) &&
   record(value) &&
@@ -334,11 +342,13 @@ export function validateRecords(value: unknown): WorkspaceRecords {
     for (const ref of node.references) {
       assert(
         ref &&
-          only(ref, 'id sourceId selection route') &&
+          only(ref, 'id sourceId selection route fromAnchor toAnchor') &&
           stableId(ref.id) &&
           !refs.has(ref.id) &&
           stableId(ref.sourceId) &&
-          optional(ref.route, point),
+          optional(ref.route, point) &&
+          optional(ref.fromAnchor, edgePort) &&
+          optional(ref.toAnchor, edgePort),
       );
       refs.add(ref.id);
       validateV2Selection(ref.selection);

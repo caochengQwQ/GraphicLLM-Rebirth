@@ -1901,6 +1901,92 @@ dialog.dialog form > p[role='status'] {
   flex: 1;
 }
 
+.model-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.model-field > label {
+  margin: 0;
+}
+
+.model-combobox {
+  position: relative;
+}
+
+.model-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.model-input-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.model-input-wrap input {
+  width: 100%;
+  padding-right: 32px;
+}
+
+.model-dropdown-toggle {
+  position: absolute;
+  right: 4px;
+  --button-size: 26px;
+}
+
+.model-input-row > button {
+  flex: none;
+  white-space: nowrap;
+}
+
+.model-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 10;
+  max-height: 220px;
+  overflow: auto;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  box-shadow: var(--shadow-floating);
+}
+
+.model-dropdown button {
+  justify-content: flex-start;
+  width: 100%;
+  padding: 6px 10px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 13px;
+  text-align: left;
+  border-radius: var(--radius-control);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.model-dropdown button:hover {
+  background: var(--bg-muted);
+}
+
+.model-dropdown button[aria-selected='true'] {
+  background: var(--accent-soft);
+  color: var(--accent-primary);
+}
+
 .source-editor-heading {
   margin-block: 8px 4px;
 }

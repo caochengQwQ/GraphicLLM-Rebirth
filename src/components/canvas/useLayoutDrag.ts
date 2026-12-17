@@ -1,12 +1,22 @@
-import { canonicalY, displayOffset } from '../../core/docking';
-import { distance } from '../../core/geometry';
+import { canonicalY, displayOffset, dockSide, type SnapGesture } from '../../core/docking';
+import { distance, projectPointToNodeEdge } from '../../core/geometry';
 import { store } from '../../core/store';
 import { NODE_MIN_SIZE, type DockSide, type GraphNode, type Point, type Viewport } from '../../core/types';
 import type { DockingView } from './useDockingView';
 
+export type AnchorField = 'fromAnchor' | 'toAnchor';
 export type NodeDrag =
   | {
+      kind: 'anchor';
+      start: Point;
+      targetId: string;
+      referenceId: string;
+      field: AnchorField;
+      dragging: boolean;
+    }
+  | {
       kind: 'move';
+      snap?: SnapGesture;
       start: Point;
       viewport: Viewport;
       nodes: Map<string, Point>;
@@ -48,13 +58,25 @@ export function useLayoutDrag(
       });
     } else {
       const node = store.get().document.nodesById[drag.targetId];
-      const offset = displayOffset(state, view.bindings, drag.targetId);
-      if (node)
-        changes.set(node.id, {
-          references: node.references.map((ref) =>
-            ref.id === drag.referenceId ? { ...ref, route: { x: point.x, y: point.y - offset } } : ref,
-          ),
-        });
+      if (!node) return changes;
+      const references = node.references.map((ref) => {
+        if (ref.id !== drag.referenceId) return ref;
+        if (drag.kind === 'route') {
+          const offset = displayOffset(state, view.bindings, drag.targetId);
+          return { ...ref, route: { x: point.x, y: point.y - offset } };
+        }
+        const id = drag.field === 'fromAnchor' ? ref.sourceId : node.id;
+        const rect = view.display.get(id);
+        if (!rect) return ref;
+        const side = dockSide(state, id);
+        const port = projectPointToNodeEdge(
+          rect,
+          point,
+          side ? [side === 'left' ? 'right' : 'left'] : undefined,
+        );
+        return { ...ref, [drag.field]: port };
+      });
+      changes.set(node.id, { references });
     }
     return changes;
   };
@@ -67,7 +89,7 @@ export function useLayoutDrag(
       drag.kind === 'resize'
         ? distance(drag.start, view.toWorld(client)) * zoom
         : distance(drag.start, client);
-    if (travel <= 3) return false;
+    if (drag.kind === 'anchor' ? !drag.dragging : travel <= 3) return false;
     const changes = changesAt(drag, client);
     if (drag.kind === 'resize') {
       const size = changes.get(drag.node.id);
@@ -90,9 +112,21 @@ export function useLayoutDrag(
           changes.has(node.id) ? { ...node, ...changes.get(node.id) } : node,
         ),
       }),
-      drag.kind === 'route' ? 'Adjust route' : drag.kind === 'resize' ? 'Resize node' : 'Move nodes',
+      { anchor: '调整连线端点', route: 'Adjust route', resize: 'Resize node', move: 'Move nodes' }[drag.kind],
     );
     return true;
+  };
+
+  const clearAnchor = (targetId: string, referenceId: string, field: AnchorField) => {
+    const node = store.get().document.nodesById[targetId];
+    if (!node?.references.some((ref) => ref.id === referenceId && ref[field])) return;
+    const references = node.references.map((ref) => {
+      if (ref.id !== referenceId) return ref;
+      const next = { ...ref };
+      delete next[field];
+      return next;
+    });
+    store.node(view.canvas.id, targetId, { references }, '恢复自动连线端点');
   };
 
   const resizeDock = (drag: DockDrag, point: Point) => {
@@ -107,5 +141,5 @@ export function useLayoutDrag(
           },
     );
   };
-  return { move, finish, resizeDock };
+  return { move, finish, resizeDock, clearAnchor };
 }

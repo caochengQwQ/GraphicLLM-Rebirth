@@ -1,5 +1,5 @@
 import { displayRect, scrollBindings } from '../core/docking';
-import { bounds, chooseEdgeSides, curve, type EdgeDir } from '../core/geometry';
+import { bounds, chooseEdgeSides, curveSegments, edgePortPoint, edgeSideNormal } from '../core/geometry';
 import { visibleEdges } from '../core/graph';
 import { drawInk, inkGeometry, segments } from '../core/ink';
 import { REFERENCE_COLOR_COUNT } from '../core/references';
@@ -45,25 +45,30 @@ export function encodeCanvasImage(
   );
   const bindings = scrollBindings(canvas);
   const rects = new Map(nodes.map((node) => [node.id, displayRect(node, canvas.view, bindings)]));
-  const edges = visibleEdges(canvas).flatMap(({ from, to, reference, referenceIndex }) => {
+  const edges = visibleEdges(canvas).flatMap(({ from, to, reference, referenceIndex, collapsedIds }) => {
     const source = rects.get(from.id);
     const target = rects.get(to.id);
     if (!source || !target) return [];
     const { fromRight, toRight } = chooseEdgeSides(source, target);
-    const start = {
-      x: fromRight ? source.x + source.width + 2 : source.x - 2,
-      y: source.y + Math.max(44, source.height / 2),
-    };
-    const end = {
-      x: toRight ? target.x + target.width + 2 : target.x - 2,
-      y: target.y + 56 + (referenceIndex % 3) * 16,
-    };
+    const fromPort = collapsedIds.length ? undefined : reference.fromAnchor;
+    const toPort = reference.toAnchor;
+    const start = fromPort
+      ? edgePortPoint(source, fromPort)
+      : {
+          x: fromRight ? source.x + source.width + 2 : source.x - 2,
+          y: source.y + Math.max(44, source.height / 2),
+        };
+    const end = toPort
+      ? edgePortPoint(target, toPort)
+      : {
+          x: toRight ? target.x + target.width + 2 : target.x - 2,
+          y: target.y + 56 + (referenceIndex % 3) * 16,
+        };
     const route = reference.route && { ...reference.route, y: reference.route.y + target.y - to.y };
-    const fromDir: EdgeDir = fromRight ? 1 : -1;
-    const toDir: EdgeDir = toRight ? 1 : -1;
-    return [
-      { start, end, route, fromDir, toDir, color: `--ref-${(referenceIndex % REFERENCE_COLOR_COUNT) + 1}` },
-    ];
+    const fromDir = edgeSideNormal(fromPort?.side ?? (fromRight ? 'right' : 'left'));
+    const toDir = edgeSideNormal(toPort?.side ?? (toRight ? 'right' : 'left'));
+    const curves = curveSegments(start, end, route, fromDir, toDir);
+    return [{ start, end, curves, toDir, color: `--ref-${(referenceIndex % REFERENCE_COLOR_COUNT) + 1}` }];
   });
   const geometry = inkGeometry(stage, canvas);
   const frame = stage.getBoundingClientRect();
@@ -88,9 +93,9 @@ export function encodeCanvasImage(
   });
   const points: Point[] = [];
   for (const rect of rects.values()) points.push(rect, { x: rect.x + rect.width, y: rect.y + rect.height });
-  for (const { start, end, route } of edges) {
-    points.push(start, end);
-    if (route) points.push(route);
+  for (const { start, curves } of edges) {
+    points.push(start);
+    for (const segment of curves) points.push(...segment);
   }
   for (const { stroke, paths } of projected) {
     const radius = stroke.width / 2;
@@ -110,12 +115,15 @@ export function encodeCanvasImage(
   context.fillRect(0, 0, output.width, output.height);
   context.setTransform(scale, 0, 0, scale, (padding - box.x) * scale, (padding - box.y) * scale);
   context.lineWidth = 1.75;
-  for (const { start, end, route, fromDir, toDir, color } of edges) {
+  for (const { start, end, curves, toDir, color } of edges) {
     context.strokeStyle = context.fillStyle = token(color);
-    context.stroke(new Path2D(curve(start, end, route, fromDir, toDir)));
+    context.beginPath();
+    context.moveTo(start.x, start.y);
+    for (const [a, b, point] of curves) context.bezierCurveTo(a.x, a.y, b.x, b.y, point.x, point.y);
+    context.stroke();
     context.save();
     context.translate(end.x, end.y);
-    context.rotate(route ? Math.atan2(end.y - route.y, end.x - route.x) : toDir === -1 ? 0 : Math.PI);
+    context.rotate(Math.atan2(-toDir.y, -toDir.x));
     context.translate(-9, -4.5);
     context.fill(new Path2D(arrowhead));
     context.restore();

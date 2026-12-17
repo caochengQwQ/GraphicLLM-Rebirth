@@ -23,6 +23,7 @@ import { useInkGestures, type PenSettings } from './canvas/useInkGestures';
 import { usePlacement } from './canvas/usePlacement';
 import { usePointerRouter, type CanvasTool } from './canvas/usePointerRouter';
 import { useSelection } from './canvas/useSelection';
+import './canvas/dockSnap.css';
 
 interface Props {
   canvas: Canvas;
@@ -242,6 +243,7 @@ export function CanvasView(props: Props) {
     [],
   );
 
+  const { floating, snapTarget } = router;
   const v = canvas.view.viewport;
   const shown = canvas.nodes.filter(
     (node) => (!node.archivedAt && !node.collapsed) || (readOnly && node.id === props.searchTarget?.nodeId),
@@ -329,22 +331,25 @@ export function CanvasView(props: Props) {
         ink={ink}
         selection={selection}
       />
-      <CanvasActions
-        view={view}
-        placement={placement}
-        router={router}
-        ink={ink}
-        nodes={shown.filter((node) => selected.has(node.id))}
-        onArchive={props.onArchive}
-        onCollapse={props.onCollapse}
-        onDelete={deleteSelection}
-      />
+      {!snapTarget && (
+        <CanvasActions
+          view={view}
+          placement={placement}
+          router={router}
+          ink={ink}
+          nodes={shown.filter((node) => selected.has(node.id))}
+          onArchive={props.onArchive}
+          onCollapse={props.onCollapse}
+          onDelete={deleteSelection}
+        />
+      )}
       <EdgeLayer
         view={view}
         edges={edges}
         readOnly={readOnly}
         selected={selected}
         startRoute={router.startRoute}
+        anchors={arrowState.kind === 'idle' && !readOnly ? router : undefined}
         onArchivedSource={props.onArchivedSource}
       />
       <div
@@ -359,7 +364,7 @@ export function CanvasView(props: Props) {
       >
         {shown.filter((node) => !view.dock.rects.has(node.id)).map(renderNode)}
       </div>
-      <div key={`dock-${canvas.id}`} className="dock-layer">
+      <div key={`dock-${canvas.id}`} className="dock-layer" data-undocking={floating?.side}>
         {shown.filter((node) => view.dock.rects.has(node.id)).map(renderNode)}
       </div>
       <InkLayer
@@ -399,6 +404,41 @@ export function CanvasView(props: Props) {
         </button>
       )}
       <ZoomControls view={view} />
+      {floating && !snapTarget && (
+        <div
+          className="undock-preview"
+          style={{
+            left: floating.rect.x,
+            top: floating.rect.y,
+            width: floating.rect.width,
+            height: floating.rect.height,
+          }}
+        />
+      )}
+      {snapTarget && (
+        <div
+          className="dock-snap-preview"
+          style={{
+            left: snapTarget.x,
+            top: snapTarget.y,
+            width: snapTarget.width,
+            height: snapTarget.height,
+          }}
+        >
+          <button
+            className="secondary-button"
+            data-controls
+            onPointerDown={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              router.cancelSnap();
+            }}
+            onClick={router.cancelSnap}
+          >
+            取消
+          </button>
+        </div>
+      )}
     </div>
   );
 }

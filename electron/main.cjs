@@ -80,7 +80,8 @@ function validEndpoint(value) {
     !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))
   )
     throw new Error('仅支持 HTTPS 或本机 HTTP 服务地址。');
-  if (!/(\/responses|\/chat\/completions)$/.test(url.pathname)) throw new Error('服务地址接口路径不受支持。');
+  if (!/(\/responses|\/chat\/completions|\/models)$/.test(url.pathname))
+    throw new Error('服务地址接口路径不受支持。');
   return url.href;
 }
 ipcMain.on('ai:start', async (event, payload) => {
@@ -101,14 +102,16 @@ ipcMain.on('ai:start', async (event, payload) => {
       throw new Error('Invalid request.');
     controller = new AbortController();
     requests.set(payload.id, controller);
-    const response = await fetch(validEndpoint(payload.url), {
-      method: 'POST',
+    const endpoint = validEndpoint(payload.url);
+    const isList = new URL(endpoint).pathname.endsWith('/models');
+    const response = await fetch(endpoint, {
+      method: isList ? 'GET' : 'POST',
       redirect: 'error',
       headers: {
-        'Content-Type': 'application/json',
+        ...(isList ? { Accept: 'application/json' } : { 'Content-Type': 'application/json' }),
         ...(payload.key ? { Authorization: `Bearer ${payload.key}` } : {}),
       },
-      body: payload.body,
+      ...(isList ? {} : { body: payload.body }),
       signal: controller.signal,
     });
     emit({ kind: 'headers', status: response.status, contentType: response.headers.get('content-type') });

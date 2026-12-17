@@ -40,15 +40,23 @@ declare global {
   }
 }
 
-export function modelFetch(url: string, body: string, key: string, signal: AbortSignal): Promise<Response> {
-  if (isNativeApp()) return nativeModelFetch(url, body, key, signal);
+export function modelFetch(
+  url: string,
+  body: string | undefined,
+  key: string,
+  signal: AbortSignal,
+): Promise<Response> {
+  if (isNativeApp()) return nativeModelFetch(url, body ?? '', key, signal);
   const desktop = window.graphicllmDesktop;
   if (!desktop)
     return fetch(url, {
-      method: 'POST',
+      method: body === undefined ? 'GET' : 'POST',
       redirect: 'error',
-      headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) },
-      body,
+      headers: {
+        ...(body === undefined ? { Accept: 'application/json' } : { 'Content-Type': 'application/json' }),
+        ...(key ? { Authorization: `Bearer ${key}` } : {}),
+      },
+      ...(body === undefined ? {} : { body }),
       signal,
     });
   return new Promise<Response>((resolve, reject) => {
@@ -105,6 +113,6 @@ export function modelFetch(url: string, body: string, key: string, signal: Abort
       abort();
       return;
     }
-    desktop.request({ id, url, body, key });
+    desktop.request({ id, url, body: body ?? '', key });
   });
 }

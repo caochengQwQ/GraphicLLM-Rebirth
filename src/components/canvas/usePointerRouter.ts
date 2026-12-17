@@ -1,13 +1,14 @@
 import { useRef, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { dockSide } from '../../core/docking';
+import { dockSide, type SnapGesture } from '../../core/docking';
 import { contains, distance } from '../../core/geometry';
 import { store } from '../../core/store';
 import type { GraphNode, InputSource, Point } from '../../core/types';
 import { textAtPoint } from '../../services/selection';
 import { sourceAnchor } from './EdgeLayer';
 import { clientPoint, type DockingView } from './useDockingView';
+import { useDockSnap } from './useDockSnap';
 import type { EraserStroke, InkDrag, InkGestures, PenStroke } from './useInkGestures';
-import { useLayoutDrag, type DockDrag, type NodeDrag } from './useLayoutDrag';
+import { useLayoutDrag, type AnchorField, type DockDrag, type NodeDrag } from './useLayoutDrag';
 import type { Placement } from './usePlacement';
 import type { CanvasSelection, RegionGesture } from './useSelection';
 
@@ -28,6 +29,7 @@ type Action =
   | PenStroke
   | EraserStroke
   | InkDrag
+  | { kind: 'undock'; snap: SnapGesture }
   | NodeDrag
   | DockDrag;
 
@@ -69,6 +71,7 @@ export function usePointerRouter({
   const arrowPress = useRef<Point | undefined>(undefined);
   const blockClick = useRef(false);
   const pending = useRef<{ frame: number; run: () => void } | undefined>(undefined);
+  const snap = useDockSnap(view);
   const layout = useLayoutDrag(view, setPreview);
 
   const clearLongPress = () => {
@@ -114,6 +117,7 @@ export function usePointerRouter({
 
   const reset = () => {
     dispose();
+    snap.clear();
     releaseCapture(owner.current?.id);
     owner.current = undefined;
     touches.current.clear();
@@ -188,11 +192,32 @@ export function usePointerRouter({
       begin(event, { kind: 'route', start: clientPoint(event), targetId, referenceId });
   };
 
+  const startAnchor = (
+    event: ReactPointerEvent,
+    targetId: string,
+    referenceId: string,
+    field: AnchorField,
+  ) => {
+    if (event.button !== 0 || placement.arrow().kind !== 'idle' || owner.current) return;
+    // 先保留圆点作为双击目标，超过移动阈值后再交给画布捕获。
+    event.stopPropagation();
+    owner.current = { id: event.pointerId, type: event.pointerType };
+    action.current = {
+      kind: 'anchor',
+      start: clientPoint(event),
+      targetId,
+      referenceId,
+      field,
+      dragging: false,
+    };
+  };
+
   const down = (event: ReactPointerEvent) => {
     blockClick.current = false;
     resetWheel();
     const target = event.target as Element;
     if (!view.root.current?.contains(target)) return;
+    if (target.closest('.dock-snap-preview')) return;
     if (owner.current?.type === 'pen' && event.pointerId !== owner.current.id) {
       event.preventDefault();
       event.stopPropagation();
@@ -240,6 +265,7 @@ export function usePointerRouter({
       if (touches.current.size === 2) {
         clearLongPress();
         flush(false);
+        snap.clear();
         ink.clearPause();
         const [a, b] = [...touches.current.values()];
         const center = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
@@ -287,24 +313,23 @@ export function usePointerRouter({
         .reverse()
         .find((node) => inBorder(node.getBoundingClientRect(), client));
     const id = borderWindow?.dataset.nodeId;
-    if (
-      id &&
-      (target.closest('.node-header') ||
-        (borderWindow && inBorder(borderWindow.getBoundingClientRect(), client)))
-    ) {
+    const header = target.closest('.node-header');
+    if (id && (header || (borderWindow && inBorder(borderWindow.getBoundingClientRect(), client)))) {
       event.preventDefault();
-      selection.selectWindow(id, event.shiftKey, !state.readOnly && !dockSide(view.view(), id));
-      if (
-        !state.readOnly &&
-        !dockSide(view.view(), id) &&
-        store.get().interaction.selectedNodeIds.includes(id)
-      ) {
+      const docked = dockSide(view.view(), id);
+      selection.selectWindow(id, event.shiftKey, !state.readOnly);
+      if (state.readOnly || !store.get().interaction.selectedNodeIds.includes(id)) return;
+      const gesture = snap.begin(id, client, header);
+      if (docked) {
+        if (gesture) begin(event, { kind: 'undock', snap: gesture });
+      } else {
         const start = view.toWorld(client);
         const mixed = ink.beginMove(start, selectedPositions(false), false);
         begin(
           event,
           mixed ?? {
             kind: 'move',
+            snap: gesture,
             start: client,
             viewport: view.view().viewport,
             nodes: selectedPositions(true),
@@ -426,9 +451,16 @@ export function usePointerRouter({
       schedule(() => selection.setDrawing({ shape: active.shape, points: [...active.points] }));
       return;
     }
+    if (active.kind === 'anchor' && !active.dragging) {
+      if (distance(active.start, client) <= 3) return;
+      active.dragging = true;
+      capture(event);
+    }
+    if (active.kind === 'undock') return snap.move(active.snap, client);
+    if (active.kind === 'move' && active.snap) snap.move(active.snap, client);
     schedule(() => {
       if (active.kind === 'pan') {
-        view.panReading({ x: client.x - active.last.x, y: client.y - active.last.y });
+        view.panViewport({ x: client.x - active.last.x, y: client.y - active.last.y });
         active.last = client;
       } else if (active.kind === 'dockResize') layout.resizeDock(active, client);
       else if (active.kind === 'inkMove') {
@@ -484,12 +516,28 @@ export function usePointerRouter({
       const point = view.toWorld(client);
       ink.finishMove(active, { x: point.x - active.start.x, y: point.y - active.start.y });
       setPreview(undefined);
-    } else if (active.kind === 'move' || active.kind === 'resize' || active.kind === 'route') {
+    } else if (
+      (active.kind === 'undock' || active.kind === 'move') &&
+      active.snap &&
+      snap.finish(active.snap, client)
+    ) {
+      setPreview(undefined);
+    } else if (
+      active.kind === 'move' ||
+      active.kind === 'resize' ||
+      active.kind === 'route' ||
+      active.kind === 'anchor'
+    ) {
       const moved = layout.finish(active, client);
       setPreview(undefined);
       if (!moved && active.kind === 'move' && !active.shift)
         selection.selectWindow(active.clickedId, false, false);
     }
+  };
+
+  const cancelSnap = () => {
+    const active = action.current;
+    return (active?.kind === 'move' || active?.kind === 'undock') && snap.cancel(active.snap);
   };
 
   const cancelPointer = (event: ReactPointerEvent) => {
@@ -527,11 +575,17 @@ export function usePointerRouter({
     move,
     up,
     cancelPointer,
+    cancelSnap,
+    snapTarget: snap.target,
+    floating: snap.floating,
     contextMenu,
     click,
     startArrow,
     startResize,
     startRoute,
+    startAnchor,
+    clearAnchor: layout.clearAnchor,
+    activeAnchor: action.current?.kind === 'anchor' ? action.current : undefined,
     reset,
     dispose,
     space,

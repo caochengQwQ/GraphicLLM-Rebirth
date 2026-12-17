@@ -24,6 +24,15 @@ export function modelConfigured({ baseUrl, model }: ProviderSettings, apiKey: st
   return Boolean(baseUrl.trim() && model.trim() && (isLocalhost(baseUrl) || apiKey.trim()));
 }
 
+export function modelsEndpointAddress(baseUrl: string): { url: string } | { error: string } {
+  const url = parseAddress(baseUrl);
+  if (!url || (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLocalhost(baseUrl))))
+    return { error: '服务地址需要使用 HTTPS；本机服务可以使用 HTTP。' };
+  if (url.username || url.password || url.search || url.hash)
+    return { error: '请填写不含凭据、查询参数或片段的服务地址。' };
+  return { url: url.href.replace(/\/$/, '') + '/models' };
+}
+
 export function endpointAddress(settings: ProviderSettings): { url: string } | { error: string } {
   const url = parseAddress(settings.baseUrl);
   if (!url || (url.protocol !== 'https:' && !(url.protocol === 'http:' && isLocalhost(settings.baseUrl))))
@@ -541,6 +550,62 @@ async function complete(
     rounds++;
     if (rounds === MAX_TOOL_ROUNDS) body.tool_choice = 'none';
   }
+}
+
+export function parseModelList(payload: unknown): string[] {
+  const items = Array.isArray(payload)
+    ? payload
+    : payload && typeof payload === 'object'
+      ? Array.isArray((payload as { data?: unknown }).data)
+        ? (payload as { data: unknown[] }).data
+        : Array.isArray((payload as { models?: unknown }).models)
+          ? (payload as { models: unknown[] }).models
+          : []
+      : [];
+  const names = new Set<string>();
+  for (const item of items) {
+    if (typeof item === 'string' && item.trim()) names.add(item.trim());
+    else if (item && typeof item === 'object') {
+      const id = (item as { id?: unknown; name?: unknown }).id ?? (item as { name?: unknown }).name;
+      if (typeof id === 'string' && id.trim()) names.add(id.trim());
+    }
+  }
+  return [...names].sort((a, b) => a.localeCompare(b));
+}
+
+export async function fetchAvailableModels(
+  settings: ProviderSettings,
+  apiKey: string,
+  signal: AbortSignal,
+): Promise<string[]> {
+  if (!settings.baseUrl.trim()) throw new Error('请先填写服务地址。');
+  if (!isLocalhost(settings.baseUrl) && !apiKey.trim()) throw new Error('请先填写 API Key。');
+  const address = modelsEndpointAddress(settings.baseUrl);
+  if ('error' in address) throw new Error(address.error);
+  const response = await modelFetch(address.url, undefined, apiKey.trim(), signal);
+  const text = await response.text();
+  if (!response.ok) {
+    let detail = '';
+    try {
+      const parsed = JSON.parse(text) as { error?: { message?: string } | string; message?: string };
+      detail =
+        (typeof parsed.error === 'string' ? parsed.error : parsed.error?.message) || parsed.message || '';
+    } catch {
+      detail = text.trim().slice(0, 200);
+    }
+    throw new Error(
+      detail ? `获取模型失败（${response.status}）：${detail}` : `获取模型失败（${response.status}）。`,
+    );
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error('模型列表返回格式无效。');
+  }
+  const models = parseModelList(parsed);
+  if (!models.length) throw new Error('未获取到可用模型。');
+  return models;
 }
 
 export async function testModelConnection(settings: ProviderSettings, apiKey: string, signal: AbortSignal) {

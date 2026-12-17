@@ -1,12 +1,27 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { ArrowUpRight, FileText, FolderOpen, Keyboard, LoaderCircle, Upload, X } from 'lucide-react';
+import {
+  ArrowUpRight,
+  ChevronDown,
+  FileText,
+  FolderOpen,
+  Keyboard,
+  LoaderCircle,
+  Upload,
+  X,
+} from 'lucide-react';
 import { contextBranches } from '../core/context';
 import { DEFAULT_CONTEXT_WINDOW } from '../core/compression';
 import { AssetImage } from './AssetImage';
 import type { ImportMode } from '../services/workspaceFile';
 import type { Canvas, DocumentFormat, InputSource, ProviderSettings } from '../core/types';
 import { MODEL_REQUIRED } from '../core/types';
-import { endpointAddress, modelConfigured, testModelConnection, type RequestStats } from '../services/ai';
+import {
+  endpointAddress,
+  fetchAvailableModels,
+  modelConfigured,
+  testModelConnection,
+  type RequestStats,
+} from '../services/ai';
 import { secretAddress } from '../services/secrets';
 import { Markdown } from './Markdown';
 
@@ -258,6 +273,13 @@ const presets: Record<Preset, { label: string; defaults?: Pick<ProviderSettings,
     custom: { label: '自定义兼容服务' },
   };
 
+interface SettingsDraft {
+  value: ProviderSettings;
+  editedKey?: string;
+  models: string[];
+}
+let pendingSettingsDraft: SettingsDraft | undefined;
+
 export function SettingsDialog({
   settings,
   apiKey,
@@ -269,31 +291,69 @@ export function SettingsDialog({
   save: (settings: ProviderSettings, key: string) => Promise<void>;
   close: () => void;
 }) {
-  const [value, setValue] = useState(settings);
-  const [editedKey, setKey] = useState<string>();
+  const [value, setValue] = useState(() => pendingSettingsDraft?.value ?? settings);
+  const [editedKey, setKey] = useState<string | undefined>(() => pendingSettingsDraft?.editedKey);
   const [error, setError] = useState('');
-  const [connected, setConnected] = useState(false);
+  const [status, setStatus] = useState('');
+  const [models, setModels] = useState<string[]>(() => pendingSettingsDraft?.models ?? []);
+  const [modelsOpen, setModelsOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const connection = useRef<AbortController>(undefined);
   const key = editedKey ?? apiKey;
+  const query = value.model.trim().toLowerCase();
+  const filteredModels =
+    !query || models.some((id) => id.toLowerCase() === query)
+      ? models
+      : models.filter((id) => id.toLowerCase().includes(query));
   useEffect(() => () => connection.current?.abort(), []);
+  useEffect(() => {
+    pendingSettingsDraft = { value, editedKey, models };
+  }, [value, editedKey, models]);
+
+  const discardAndClose = () => {
+    pendingSettingsDraft = undefined;
+    close();
+  };
 
   const update = (patch: Partial<ProviderSettings>) => {
-    if (patch.baseUrl !== undefined && secretAddress(patch.baseUrl) !== secretAddress(value.baseUrl))
-      setKey('');
+    if (patch.baseUrl !== undefined && secretAddress(patch.baseUrl) !== secretAddress(value.baseUrl)) {
+      if (editedKey === undefined) setKey('');
+      setModels([]);
+      setModelsOpen(false);
+    }
     setValue({ ...value, ...patch });
-    setConnected(false);
+    setStatus('');
     setError('');
   };
-  const test = async () => {
+  const loadModels = async () => {
+    connection.current?.abort();
     connection.current = new AbortController();
     const { signal } = connection.current;
     setBusy(true);
     setError('');
-    setConnected(false);
+    setStatus('');
+    try {
+      const list = await fetchAvailableModels(value, key, signal);
+      if (signal.aborted) return;
+      setModels(list);
+      setModelsOpen(true);
+      setStatus(`已获取 ${list.length} 个模型`);
+    } catch (error) {
+      if (!signal.aborted) setError((error as Error).message);
+    } finally {
+      if (!signal.aborted) setBusy(false);
+    }
+  };
+  const test = async () => {
+    connection.current?.abort();
+    connection.current = new AbortController();
+    const { signal } = connection.current;
+    setBusy(true);
+    setError('');
+    setStatus('');
     try {
       await testModelConnection(value, key, signal);
-      if (!signal.aborted) setConnected(true);
+      if (!signal.aborted) setStatus('连接成功');
     } catch (error) {
       if (!signal.aborted) setError((error as Error).message);
     } finally {
@@ -316,6 +376,7 @@ export function SettingsDialog({
     setError('');
     try {
       await save({ ...value, model: value.model.trim(), baseUrl: value.baseUrl.trim() }, key.trim());
+      pendingSettingsDraft = undefined;
       close();
     } catch (error) {
       setError((error as Error).message);
@@ -370,14 +431,74 @@ export function SettingsDialog({
           <input
             value={value.baseUrl}
             disabled={busy}
+            spellCheck={false}
             onChange={(e) => update({ baseUrl: e.target.value })}
             placeholder="https://api.openai.com/v1"
           />
         </label>
-        <label>
-          模型
-          <input value={value.model} disabled={busy} onChange={(e) => update({ model: e.target.value })} />
-        </label>
+        <div className="model-field">
+          <label htmlFor="provider-model-input">模型</label>
+          <div className="model-combobox">
+            <div className="model-input-row">
+              <div className="model-input-wrap">
+                <input
+                  id="provider-model-input"
+                  value={value.model}
+                  disabled={busy}
+                  spellCheck={false}
+                  onFocus={() => {
+                    if (models.length) setModelsOpen(true);
+                  }}
+                  onBlur={() => setModelsOpen(false)}
+                  onChange={(e) => {
+                    update({ model: e.target.value });
+                    if (models.length) setModelsOpen(true);
+                  }}
+                />
+                {models.length > 0 && (
+                  <button
+                    type="button"
+                    className="icon-button model-dropdown-toggle"
+                    aria-label="展开模型列表"
+                    disabled={busy}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setModelsOpen((open) => !open)}
+                  >
+                    <ChevronDown size={15} />
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={busy}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => void loadModels()}
+              >
+                获取模型
+              </button>
+            </div>
+            {modelsOpen && filteredModels.length > 0 && (
+              <div className="model-dropdown" role="listbox" aria-label="模型列表">
+                {filteredModels.map((id) => (
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={id === value.model}
+                    key={id}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      update({ model: id });
+                      setModelsOpen(false);
+                    }}
+                  >
+                    {id}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
         <label>
           上下文窗口
           <input
@@ -400,18 +521,18 @@ export function SettingsDialog({
             disabled={busy}
             onChange={(e) => {
               setKey(e.target.value);
-              setConnected(false);
+              setStatus('');
               setError('');
             }}
           />
         </label>
         {error && <p className="inline-error">{error}</p>}
-        {connected && <p role="status">连接成功</p>}
+        {status && <p role="status">{status}</p>}
         <div className="dialog-footer">
           <button type="button" className="secondary-button" disabled={busy} onClick={() => void test()}>
             测试连接
           </button>
-          <button type="button" className="secondary-button" onClick={close}>
+          <button type="button" className="secondary-button" onClick={discardAndClose}>
             取消
           </button>
           <button className="primary-button" disabled={busy}>

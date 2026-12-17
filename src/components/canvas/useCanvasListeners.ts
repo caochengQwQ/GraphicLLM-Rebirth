@@ -63,7 +63,7 @@ export function useCanvasListeners(handlers: {
         }
       } else {
         event.preventDefault();
-        view.panReading({ x: -event.deltaX * unit, y: -event.deltaY * unit });
+        view.panViewport({ x: -event.deltaX * unit, y: -event.deltaY * unit });
       }
     };
 
@@ -82,6 +82,11 @@ export function useCanvasListeners(handlers: {
       if (event.defaultPrevented || event.isComposing || modalOpen()) return;
       const { router, setTool, view, deleteSelection } = latest.current;
       if (event.key === 'Escape') {
+        if (event.repeat) return;
+        if (router.cancelSnap()) {
+          event.preventDefault();
+          return;
+        }
         cancelInteraction();
         store.interact({ cutState: undefined });
         return;
@@ -135,9 +140,10 @@ export function useCanvasListeners(handlers: {
           selection.native();
       });
     };
-    const outsideTextRelease = (event: PointerEvent) => {
+    const outsideRelease = (event: PointerEvent) => {
       const { router } = latest.current;
-      if (router.action.current?.kind === 'text' && !element.contains(event.target as Node)) router.up(event);
+      const kind = router.action.current?.kind;
+      if ((kind === 'text' || kind === 'anchor') && !element.contains(event.target as Node)) router.up(event);
     };
     const pencilAction = (event: Event) => latest.current.pencilAction(String((event as CustomEvent).detail));
     const copy = (event: ClipboardEvent) => latest.current.clipboard.copy(event, false);
@@ -154,7 +160,7 @@ export function useCanvasListeners(handlers: {
     window.addEventListener('blur', blur);
     window.addEventListener('graphicllm:cancel-interaction', cancelInteraction);
     document.addEventListener('selectionchange', selectionChanged);
-    window.addEventListener('pointerup', outsideTextRelease);
+    window.addEventListener('pointerup', outsideRelease);
     window.addEventListener('graphicllm:pencil', pencilAction);
     window.addEventListener('copy', copy);
     window.addEventListener('cut', cut);
@@ -175,7 +181,7 @@ export function useCanvasListeners(handlers: {
       window.removeEventListener('blur', blur);
       window.removeEventListener('graphicllm:cancel-interaction', cancelInteraction);
       document.removeEventListener('selectionchange', selectionChanged);
-      window.removeEventListener('pointerup', outsideTextRelease);
+      window.removeEventListener('pointerup', outsideRelease);
       window.removeEventListener('graphicllm:pencil', pencilAction);
       window.removeEventListener('copy', copy);
       window.removeEventListener('cut', cut);

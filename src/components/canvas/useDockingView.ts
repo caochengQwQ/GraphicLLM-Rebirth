@@ -4,7 +4,7 @@ import {
   displayRect,
   dockLayout,
   dockSide,
-  dockSides,
+  panViewport as panView,
   scrollBindings,
 } from '../../core/docking';
 import { bounds } from '../../core/geometry';
@@ -85,21 +85,7 @@ export function useDockingView(
       .map((element) => element.closest<HTMLElement>('.node-window[data-node-id]'))
       .find((element) => element && root.current?.contains(element));
 
-  const panReading = (pan: Point) => {
-    const positions = new Map<string, ReturnType<typeof readingPosition>>();
-    const state = view();
-    for (const side of dockSides) {
-      const id = state.dock[side];
-      if (!id) continue;
-      const scroll = root.current?.querySelector<HTMLElement>(
-        `[data-node-id="${CSS.escape(id)}"] :is(.node-scroll,.pdf-scroll)`,
-      );
-      if (!scroll || scroll.dataset.readingReady !== 'true') continue;
-      scroll.scrollTop = readingPosition(scroll).top - pan.y;
-      positions.set(id, readingPosition(scroll));
-    }
-    store.view(canvas.id, (state) => applyReadingScroll(state, positions, pan));
-  };
+  const panViewport = (pan: Point) => store.view(canvas.id, (state) => panView(state, pan));
 
   const zoomAt = (zoom: number, client: Point) => {
     const point = toWorld(client);
@@ -279,7 +265,7 @@ export function useDockingView(
     toWorld,
     toClient,
     nodeAt,
-    panReading,
+    panViewport,
     zoomAt,
     fit,
     locate,

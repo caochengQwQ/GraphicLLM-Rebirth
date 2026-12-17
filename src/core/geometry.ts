@@ -1,4 +1,4 @@
-import type { Point, Rect } from './types';
+import type { EdgePort, EdgeSide, Point, Rect } from './types';
 
 export const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 export function bounds(points: Point[]): Rect {
@@ -86,6 +86,58 @@ export function rotateRect(rect: Rect, rotation: number): Rect {
 }
 export type EdgeDir = -1 | 1;
 
+type EdgeDirection = EdgeDir | EdgeSide | Point;
+
+export function edgeSideNormal(side: EdgeSide): Point {
+  switch (side) {
+    case 'left':
+      return { x: -1, y: 0 };
+    case 'right':
+      return { x: 1, y: 0 };
+    case 'top':
+      return { x: 0, y: -1 };
+    case 'bottom':
+      return { x: 0, y: 1 };
+  }
+}
+
+export function edgePortPoint(rect: Rect, { side, offset }: EdgePort, outset = 2): Point {
+  const { x, y, width, height } = rect;
+  switch (side) {
+    case 'left':
+      return { x: x - outset, y: y + height * offset };
+    case 'right':
+      return { x: x + width + outset, y: y + height * offset };
+    case 'top':
+      return { x: x + width * offset, y: y - outset };
+    case 'bottom':
+      return { x: x + width * offset, y: y + height + outset };
+  }
+}
+
+const allSides: readonly EdgeSide[] = ['left', 'right', 'top', 'bottom'];
+
+export function projectPointToNodeEdge(
+  rect: Rect,
+  point: Point,
+  allowedSides: readonly EdgeSide[] = allSides,
+): EdgePort {
+  let nearest: EdgePort | undefined;
+  let best = Infinity;
+  for (const side of allowedSides.length ? allowedSides : allSides) {
+    const vertical = side === 'left' || side === 'right';
+    const length = vertical ? rect.height : rect.width;
+    const along = vertical ? point.y - rect.y : point.x - rect.x;
+    const offset = length ? Math.max(0, Math.min(1, along / length)) : 0.5;
+    const gap = distance(point, edgePortPoint(rect, { side, offset }, 0));
+    if (!nearest || gap < best) {
+      best = gap;
+      nearest = { side, offset: Math.max(0.04, Math.min(0.96, offset)) };
+    }
+  }
+  return nearest!;
+}
+
 export function chooseEdgeSides(
   from: Rect,
   to: Rect,
@@ -115,43 +167,114 @@ export function chooseEdgeSides(
   return { fromRight, toRight: !fromRight };
 }
 
-export function curveControls(from: Point, to: Point, fromDir?: EdgeDir, toDir?: EdgeDir): [Point, Point] {
-  const d1: EdgeDir = fromDir ?? (from.x <= to.x ? 1 : -1);
-  const d2: EdgeDir = toDir ?? (d1 === 1 ? -1 : 1);
-  if (d1 === d2) {
-    const outerX = d1 > 0 ? Math.max(from.x, to.x) : Math.min(from.x, to.x);
-    const reach = Math.max(56, Math.min(120, Math.abs(to.y - from.y) * 0.25 + 48));
-    const cx = outerX + reach * d1;
+const normal = (dir: EdgeDirection) =>
+  typeof dir === 'number' ? { x: dir, y: 0 } : typeof dir === 'string' ? edgeSideNormal(dir) : dir;
+const along = (p: Point, n: Point, length: number): Point => ({
+  x: p.x + n.x * length,
+  y: p.y + n.y * length,
+});
+const parallelThreshold = 1 - 1e-6;
+const dot = (a: Point, b: Point) => a.x * b.x + a.y * b.y;
+const delta = (a: Point, b: Point) => ({ x: b.x - a.x, y: b.y - a.y });
+
+function normals(from: Point, to: Point, fromDir?: EdgeDirection, toDir?: EdgeDirection) {
+  const a = normal(fromDir ?? (from.x <= to.x ? 1 : -1));
+  const b = toDir === undefined ? { x: -a.x, y: -a.y } : normal(toDir);
+  return [a, b];
+}
+
+export function curveControls(
+  from: Point,
+  to: Point,
+  fromDir?: EdgeDirection,
+  toDir?: EdgeDirection,
+): [Point, Point] {
+  const [a, b] = normals(from, to, fromDir, toDir);
+  const span = delta(from, to);
+  // 在起点法向和切向构成的局部坐标系内处理平行边。
+  const dx = dot(span, a);
+  const dy = Math.abs(span.x * a.y - span.y * a.x);
+  if (dot(a, b) > parallelThreshold) {
+    const reach = Math.max(56, Math.min(120, dy * 0.25 + 48));
+    // 左右自动端点保留原有的外侧绕行，顶底端点限制远距离纵向伸长。
+    const limit = a.y === 0 ? Infinity : 180;
     return [
-      { x: cx, y: from.y },
-      { x: cx, y: to.y },
+      along(from, a, Math.min(limit, reach + Math.max(0, dx))),
+      along(to, b, Math.min(limit, reach + Math.max(0, -dx))),
     ];
   }
-  const dx = (to.x - from.x) * d1;
-  const bend =
-    dx > 0
-      ? Math.min(180, Math.max(8, Math.min(dx * 0.5, Math.max(65, dx * 0.45))))
-      : dx === 0
-        ? 12
-        : Math.max(48, Math.min(120, Math.abs(to.y - from.y) * 0.25 + Math.abs(dx) * 0.25 + 40));
+  if (dot(a, b) < -parallelThreshold) {
+    const bend =
+      dx > 0
+        ? Math.min(180, dx * 0.5, Math.max(65, dx * 0.45))
+        : dx === 0
+          ? 12
+          : Math.max(48, Math.min(120, dy * 0.25 + Math.abs(dx) * 0.25 + 40));
+    return [along(from, a, bend), along(to, b, bend)];
+  }
+  const reach = Math.min(180, distance(from, to) * 0.4);
+  const limit = (gap: number) => (gap > 0 ? Math.min(reach, gap) : reach);
+  return [along(from, a, limit(dx)), along(to, b, limit(-dot(span, b)))];
+}
+
+type Cubic = [control1: Point, control2: Point, end: Point];
+
+export function curveSegments(
+  from: Point,
+  to: Point,
+  route?: Point,
+  fromDir?: EdgeDirection,
+  toDir?: EdgeDirection,
+): Cubic[] {
+  const [a, b] = normals(from, to, fromDir, toDir);
+  const span = delta(from, to);
+  const length = distance(from, to);
+  // 两端沿同一直线向外时，单段曲线会原路折返，沿切向绕开。
+  if (
+    !route &&
+    length &&
+    Math.abs(dot(a, b)) > parallelThreshold &&
+    Math.abs(span.x * a.y - span.y * a.x) < 1 &&
+    (dot(a, b) > 0 || dot(span, a) < 0)
+  ) {
+    const mid = along(from, span, 0.5);
+    route = along(mid, { x: -a.y, y: a.x }, Math.min(120, length * 0.4));
+  }
+  const first = route && distance(from, route);
+  const last = route && distance(route, to);
+  if (!route || !first || !last) return [[...curveControls(from, to, a, b), to]];
+  // 两段在途经点共用等长、同向的导数，端点控制柄按各段长度缩放。
+  const tangent = length ? { x: span.x / length, y: span.y / length } : { x: -a.y, y: a.x };
+  const reach = Math.min(120, first * 0.3, last * 0.3);
   return [
-    { x: from.x + bend * d1, y: from.y },
-    { x: to.x + bend * d2, y: to.y },
+    [along(from, a, Math.min(180, first * 0.4)), along(route, tangent, -reach), route],
+    [along(route, tangent, reach), along(to, b, Math.min(180, last * 0.4)), to],
   ];
 }
 
-export function curveMidpoint(from: Point, to: Point, fromDir?: EdgeDir, toDir?: EdgeDir): Point {
-  const [c1, c2] = curveControls(from, to, fromDir, toDir);
+export function curveMidpoint(from: Point, to: Point, fromDir?: EdgeDirection, toDir?: EdgeDirection): Point {
+  const segments = curveSegments(from, to, undefined, fromDir, toDir);
+  const [c1, c2, end] = segments[0];
+  if (segments.length > 1) return end;
   return {
     x: (from.x + 3 * c1.x + 3 * c2.x + to.x) / 8,
     y: (from.y + 3 * c1.y + 3 * c2.y + to.y) / 8,
   };
 }
 
-export function curve(from: Point, to: Point, route?: Point, fromDir?: EdgeDir, toDir?: EdgeDir): string {
-  if (route) return `M ${from.x} ${from.y} Q ${route.x} ${route.y} ${to.x} ${to.y}`;
-  const [c1, c2] = curveControls(from, to, fromDir, toDir);
-  return `M ${from.x} ${from.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${to.x} ${to.y}`;
+export function curve(
+  from: Point,
+  to: Point,
+  route?: Point,
+  fromDir?: EdgeDirection,
+  toDir?: EdgeDirection,
+): string {
+  return (
+    `M ${from.x} ${from.y}` +
+    curveSegments(from, to, route, fromDir, toDir)
+      .map(([c1, c2, end]) => ` C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${end.x} ${end.y}`)
+      .join('')
+  );
 }
 export const pathD = (points: Point[]) => points.map((p, i) => `${i ? 'L' : 'M'} ${p.x} ${p.y}`).join(' ');
 

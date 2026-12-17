@@ -270,13 +270,16 @@ test('touch can select and move a title bar while Pencil lassos a complete node'
 test('finger scrolls a fixed source and its region branches without moving the opposite or joint branches', async ({
   page,
 }) => {
-  // Reload from the test fixture so both sides have deterministic, different document lengths.
   await loadReadingWorkspace(page, readingWorkspace());
   await syntheticCapture(page);
   await setLasso(page, true);
   const left = page.locator('[data-node-id=left] .node-scroll');
   const box = (await left.boundingBox())!;
   const initial = (await readingState(page)).canvases[0];
+  const ids = initial.nodes.slice(2).map((node) => node.id);
+  const tops = () =>
+    Promise.all(ids.map(async (id) => (await page.locator(`[data-node-id="${id}"]`).boundingBox())!.y));
+  const before = await tops();
   const x = box.x + box.width / 2,
     y = box.y + 250;
   await pointer(page, 'pointerdown', x, y);
@@ -284,14 +287,10 @@ test('finger scrolls a fixed source and its region branches without moving the o
   await pointer(page, 'pointerup', x, y - 100);
   await expect.poll(async () => (await readingState(page)).canvases[0].view.nodes.left?.scrollTop).toBe(100);
   const after = (await readingState(page)).canvases[0];
-  for (const id of ['left-branch', 'left-child'])
-    expect(after.nodes.find((node) => node.id === id)!.y).toBe(
-      initial.nodes.find((node) => node.id === id)!.y,
-    );
-  for (const id of ['right-branch', 'joint', 'joint-child', 'whole'])
-    expect(after.nodes.find((node) => node.id === id)!.y).toBe(
-      initial.nodes.find((node) => node.id === id)!.y,
-    );
+  const shifted = before.map((y, i) => (['left-branch', 'left-child'].includes(ids[i]) ? y - 100 : y));
+  expect(await tops()).toEqual(shifted);
+  expect(after.nodes).toEqual(initial.nodes);
+  expect(after.view.viewport).toEqual(initial.view.viewport);
   expect(after.view.nodes.right?.scrollTop).toBeUndefined();
   await expect(page.locator('.lasso-preview,.marquee')).toHaveCount(0);
   const canvas = (await page.getByTestId('canvas').boundingBox())!;
@@ -310,13 +309,20 @@ test('finger scrolls a fixed source and its region branches without moving the o
       clientY: center.y + delta,
     });
   }
-  await expect.poll(async () => (await readingState(page)).canvases[0].view.nodes.right?.scrollTop).toBe(80);
-  const centerScrolled = (await readingState(page)).canvases[0];
-  expect(centerScrolled.view.nodes.left?.scrollTop).toBe(180);
-  expect(centerScrolled.view.viewport.y).toBe(-80);
-  expect(centerScrolled.nodes.find((node) => node.id === 'joint')!.y).toBe(
-    after.nodes.find((node) => node.id === 'joint')!.y,
-  );
+  await expect.poll(async () => (await readingState(page)).canvases[0].view.viewport.y).toBe(-80);
+  const panned = (await readingState(page)).canvases[0];
+  expect(panned.view.nodes).toEqual(after.view.nodes);
+  expect(panned.view.dockOffsets).toEqual(after.view.dockOffsets);
+  expect(await tops()).toEqual(shifted.map((y) => y - 80));
+  await pointer(page, 'pointerdown', x, y);
+  await pointer(page, 'pointermove', x, y + 180);
+  await pointer(page, 'pointerup', x, y + 180);
+  await expect.poll(() => left.evaluate((el) => el.scrollTop)).toBe(0);
+  await expect.poll(tops).toEqual(before.map((value) => value - 80));
+  await pointer(page, 'pointerdown', x, y);
+  await pointer(page, 'pointermove', x, y + 120);
+  await pointer(page, 'pointerup', x, y + 120);
+  expect(await tops()).toEqual(before.map((value) => value - 80));
 });
 
 test('continuous PDF pages restore their reading position in iPad WebKit', async ({ page }) => {
@@ -401,7 +407,51 @@ test('a finger pan starting in the center keeps ownership while crossing a fixed
   await expect.poll(async () => (await readingState(page)).canvases[0].view.viewport.x).toBe(end.x - start.x);
   const after = (await readingState(page)).canvases[0];
   expect(after.view.viewport.y).toBe(-20);
-  expect(after.view.nodes.left?.scrollTop).toBe(20);
-  expect(after.view.nodes.right?.scrollTop).toBe(20);
+  expect(after.view.nodes.left?.scrollTop ?? 0).toBe(0);
+  expect(after.view.nodes.right?.scrollTop ?? 0).toBe(0);
+  expect(after.view.dockOffsets).toEqual({ left: 0, right: 0 });
   await expect(page.locator('.node-selected,.selection-popover,.marquee')).toHaveCount(0);
+});
+
+test('第二指取消贴边不触发缩放，第一指仍能拖动并重新贴靠', async ({ page }) => {
+  const workspace = readingWorkspace();
+  workspace.nodes = workspace.nodes.slice(0, 1);
+  workspace.viewStates[0].dock = {};
+  await loadReadingWorkspace(page, workspace);
+  await syntheticCapture(page);
+  const source = page.locator('[data-node-id=left]');
+  const header = (await source.locator('.node-header').boundingBox())!;
+  const stage = (await page.getByTestId('canvas').boundingBox())!;
+  const world = page.locator('.canvas-world');
+  const before = await world.getAttribute('style');
+  const edge = stage.x + 16,
+    y = stage.y + 260;
+  await pointer(page, 'pointerdown', header.x + 60, header.y + 20);
+  await pointer(page, 'pointermove', edge, y);
+  const preview = page.locator('.dock-snap-preview');
+  const cancel = preview.getByRole('button', { name: '取消', exact: true });
+  await expect(cancel).toBeVisible();
+  await expect(cancel).toHaveCSS('touch-action', 'none');
+  const box = (await cancel.boundingBox())!;
+  expect(box.width).toBeGreaterThanOrEqual(44);
+  expect(box.height).toBeGreaterThanOrEqual(44);
+  const x2 = box.x + box.width / 2,
+    y2 = box.y + box.height / 2;
+  await pointer(page, 'pointerdown', x2, y2, 'touch', 2);
+  await expect(preview).toHaveCount(0);
+  await pointer(page, 'pointermove', edge, y + 50);
+  await pointer(page, 'pointerup', x2, y2, 'touch', 2);
+  await expect(preview).toHaveCount(0);
+  await expect(world).toHaveAttribute('style', before!);
+  await pointer(page, 'pointermove', edge + 100, y);
+  await pointer(page, 'pointermove', edge, y);
+  await expect(preview).toBeVisible();
+  await pointer(page, 'pointerup', edge, y);
+  await expect(source).toHaveClass(/docked-left/);
+  await expect(world).toHaveAttribute('style', before!);
+  await pointer(page, 'pointerdown', stage.x + 60, stage.y + 20);
+  await pointer(page, 'pointermove', stage.x + 320, y);
+  await expect(page.locator('.undock-preview')).toBeVisible();
+  await pointer(page, 'pointerup', stage.x + 320, y);
+  await expect(source).not.toHaveClass(/docked-node/);
 });

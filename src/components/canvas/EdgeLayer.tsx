@@ -1,12 +1,23 @@
-import { useLayoutEffect, useMemo, useState, type CSSProperties, type PointerEvent } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import { displayOffset, dockSide } from '../../core/docking';
-import { chooseEdgeSides, curve, curveMidpoint, edgeAnchor, type EdgeDir } from '../../core/geometry';
+import {
+  chooseEdgeSides,
+  curve,
+  curveMidpoint,
+  edgeAnchor,
+  edgePortPoint,
+  edgeSideNormal,
+  type EdgeDir,
+} from '../../core/geometry';
 import type { VisibleEdge } from '../../core/graph';
 import { referenceColor, referenceColorSlot, REFERENCE_COLOR_COUNT } from '../../core/references';
 import { store } from '../../core/store';
 import { NODE_SIZES, type ArrowState, type InputSource, type Point, type Rect } from '../../core/types';
 import { findSurface, selectionRect } from '../../services/selection';
 import type { DockingView } from './useDockingView';
+import type { AnchorField } from './useLayoutDrag';
+import type { PointerRouter } from './usePointerRouter';
+import './edgeAnchors.css';
 
 type Anchor = Point & { clipped: boolean; dir: EdgeDir };
 const arrowhead = 'M 0 0 L 9 4.5 L 0 9 L 2.2 4.5 Z';
@@ -59,13 +70,21 @@ function measureEdge(view: DockingView, edge: VisibleEdge) {
   const fromDock = dockSide(view.canvas.view, edge.from.id);
   const toDock = dockSide(view.canvas.view, edge.to.id);
   const { fromRight, toRight } = chooseEdgeSides(fromRect, rect, fromDock, toDock);
-  const from = sourceAnchor(
-    view,
-    { sourceId: edge.from.id, selection: edge.reference.selection },
-    { x: target.x + target.width / 2, y: target.y + target.height / 2 },
-    edge.reference.id,
-    fromRight,
-  );
+  const fromPort = edge.collapsedIds.length ? undefined : edge.reference.fromAnchor;
+  const toPort = edge.reference.toAnchor;
+  const from = fromPort
+    ? {
+        ...view.toWorld(edgePortPoint(fromRect, fromPort)),
+        dir: edgeSideNormal(fromPort.side),
+        clipped: false,
+      }
+    : sourceAnchor(
+        view,
+        { sourceId: edge.from.id, selection: edge.reference.selection },
+        { x: target.x + target.width / 2, y: target.y + target.height / 2 },
+        edge.reference.id,
+        fromRight,
+      );
   if (!from) return;
   const targetScale = toDock ? 1 : view.canvas.view.viewport.zoom;
   const inlet = {
@@ -73,8 +92,8 @@ function measureEdge(view: DockingView, edge: VisibleEdge) {
     y: body.y + (22 + Math.min(2, edge.referenceIndex) * 42) * targetScale,
     height: 0,
   };
-  const to = view.toWorld(edgeAnchor(rect, body, inlet, toRight));
-  const toDir: EdgeDir = toRight ? 1 : -1;
+  const to = view.toWorld(toPort ? edgePortPoint(rect, toPort) : edgeAnchor(rect, body, inlet, toRight));
+  const toDir = edgeSideNormal(toPort?.side ?? (toRight ? 'right' : 'left'));
   const offset = displayOffset(view.canvas.view, view.bindings, edge.to.id);
   const route = edge.reference.route && { ...edge.reference.route, y: edge.reference.route.y + offset };
   return {
@@ -93,16 +112,32 @@ export function EdgeLayer({
   readOnly,
   selected,
   startRoute,
+  anchors,
   onArchivedSource,
 }: {
   view: DockingView;
   edges: VisibleEdge[];
   readOnly: boolean;
   selected: ReadonlySet<string>;
+  anchors?: Pick<PointerRouter, 'startAnchor' | 'clearAnchor' | 'activeAnchor'>;
   startRoute: (event: PointerEvent, targetId: string, referenceId: string) => void;
   onArchivedSource: (id: string) => void;
 }) {
   const { canvas } = view;
+  const [hovered, setHovered] = useState<string>();
+  const hideTimer = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => () => window.clearTimeout(hideTimer.current), []);
+  // 连线和圆点分属两个图层，给指针从细线移到手柄留出时间。
+  const hover = (id: string) => ({
+    onPointerEnter: () => {
+      window.clearTimeout(hideTimer.current);
+      setHovered(id);
+    },
+    onPointerLeave: () => {
+      window.clearTimeout(hideTimer.current);
+      hideTimer.current = window.setTimeout(() => setHovered(undefined), 200);
+    },
+  });
   const [measured, setMeasured] = useState<NonNullable<ReturnType<typeof measureEdge>>[]>([]);
   useLayoutEffect(() => {
     setMeasured(edges.flatMap((edge) => measureEdge(view, edge) ?? []));
@@ -145,6 +180,7 @@ export function EdgeLayer({
               key={edge.id}
               className={`reference-edge ${selected.has(edge.to.id) ? 'edge-selected' : ''}`}
               data-edge-id={edge.id}
+              {...(anchors && hover(edge.id))}
               data-reference-id={edge.reference.id}
               style={
                 {
@@ -201,6 +237,46 @@ export function EdgeLayer({
           );
         })}
       </svg>
+      {anchors && (
+        <svg className="edge-handles-layer" width="100%" height="100%">
+          {measured.map(({ edge, from, to, toDir }) => {
+            const { activeAnchor } = anchors;
+            const targetId = edge.to.id;
+            const referenceId = edge.reference.id;
+            const active = activeAnchor?.targetId === targetId && activeAnchor.referenceId === referenceId;
+            if (!active && !selected.has(targetId) && hovered !== edge.id) return null;
+            const handle = (point: Point, dir: Point | EdgeDir, field: AnchorField, label: string) => {
+              const normal = typeof dir === 'number' ? { x: dir, y: 0 } : dir;
+              return (
+                <circle
+                  className="edge-anchor-handle"
+                  aria-label={label}
+                  data-controls
+                  data-anchor={field}
+                  data-reference-id={referenceId}
+                  cx={point.x * v.zoom + v.x + normal.x * 16}
+                  cy={point.y * v.zoom + v.y + normal.y * 16}
+                  r="6"
+                  stroke={referenceColor(referenceColorSlot(edge.referenceIndex))}
+                  onPointerDown={(event) => anchors.startAnchor(event, targetId, referenceId, field)}
+                  onDoubleClick={(event) => {
+                    event.stopPropagation();
+                    anchors.clearAnchor(targetId, referenceId, field);
+                  }}
+                >
+                  <title>{label}，双击恢复自动位置</title>
+                </circle>
+              );
+            };
+            return (
+              <g key={edge.id} {...hover(edge.id)}>
+                {!edge.collapsedIds.length && handle(from, from.dir, 'fromAnchor', '调整连线起点')}
+                {handle(to, toDir, 'toAnchor', '调整连线终点')}
+              </g>
+            );
+          })}
+        </svg>
+      )}
       {canvas.nodes.flatMap((node) => {
         const rect = view.display.get(node.id);
         if (!rect || node.collapsed || node.archivedAt) return [];

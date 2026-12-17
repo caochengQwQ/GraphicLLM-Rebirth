@@ -1,0 +1,29 @@
+.edge-handles-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.edge-anchor-handle {
+  fill: var(--bg-surface);
+  stroke-width: 2px;
+  cursor: grab;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+}
+
+.edge-anchor-handle:hover {
+  stroke-width: 3px;
+}
+
+.edge-anchor-handle:active {
+  cursor: grabbing;
+}
+
+@media (pointer: coarse) {
+  .edge-anchor-handle {
+    r: 10px;
+  }
+}

@@ -6,15 +6,18 @@ enum ModelEndpoint {
               let host = parts.host, !host.isEmpty,
               parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
               parts.scheme == "https" || (parts.scheme == "http" && ["localhost", "127.0.0.1", "[::1]", "::1"].contains(host)),
-              url.path.hasSuffix("/responses") || url.path.hasSuffix("/chat/completions"),
+              url.path.hasSuffix("/responses") || url.path.hasSuffix("/chat/completions") || url.path.hasSuffix("/models"),
               body.utf8.count <= 32 * 1024 * 1024, key.rangeOfCharacter(from: .controlCharacters) == nil else {
             throw NSError(domain: "GraphicLLM", code: 1, userInfo: [NSLocalizedDescriptionKey: "模型地址或请求无效。请使用 HTTPS 服务地址。"])
         }
+        let isList = url.path.hasSuffix("/models")
         var request = URLRequest(url: url, timeoutInterval: 900)
-        request.httpMethod = "POST"
-        request.httpBody = body.data(using: .utf8)
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("text/event-stream, application/json", forHTTPHeaderField: "Accept")
+        request.httpMethod = isList ? "GET" : "POST"
+        if !isList {
+            request.httpBody = body.data(using: .utf8)
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        request.setValue(isList ? "application/json" : "text/event-stream, application/json", forHTTPHeaderField: "Accept")
         if !key.isEmpty { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
         return request
     }

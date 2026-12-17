@@ -55,14 +55,24 @@ export interface SourceSelection {
   imageAssetId?: string;
 }
 
+export type EdgeSide = 'left' | 'right' | 'top' | 'bottom';
+
+export interface EdgePort {
+  side: EdgeSide;
+  /** 沿边从左到右或从上到下的比例，范围为 [0, 1]。 */
+  offset: number;
+}
+
 export interface Reference {
   id: string;
   sourceId: string;
   selection: SourceSelection;
   route?: Point;
+  fromAnchor?: EdgePort;
+  toAnchor?: EdgePort;
 }
 
-export type InputSource = Omit<Reference, 'id' | 'route'>;
+export type InputSource = Pick<Reference, 'sourceId' | 'selection'>;
 
 export interface FrozenContextBlock {
   id: string;

@@ -1,0 +1,35 @@
+.canvas .dock-layer .node-header {
+  cursor: grab;
+}
+
+.dock-layer[data-undocking='left'] .docked-left,
+.dock-layer[data-undocking='right'] .docked-right {
+  opacity: 0.5;
+}
+
+.dock-snap-preview,
+.undock-preview {
+  position: absolute;
+  z-index: 20;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--accent-primary) 12%, transparent);
+  border: 2px solid color-mix(in srgb, var(--accent-primary) 60%, transparent);
+}
+
+.undock-preview {
+  border-radius: var(--radius-window);
+  box-shadow: var(--shadow-node);
+}
+
+.dock-snap-preview {
+  display: grid;
+  place-items: center;
+}
+
+.dock-snap-preview button {
+  pointer-events: auto;
+  touch-action: none;
+  min-width: 44px;
+  min-height: 44px;
+  box-shadow: var(--shadow-floating);
+}

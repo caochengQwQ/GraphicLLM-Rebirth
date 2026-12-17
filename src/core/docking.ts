@@ -1,3 +1,4 @@
+import { distance } from './geometry';
 import {
   defaultNodeView,
   type Canvas,
@@ -12,11 +13,72 @@ export const dockSides = ['left', 'right'] as const;
 export const dockSide = (view: CanvasViewState, id: string): DockSide | undefined =>
   dockSides.find((side) => view.dock[side] === id);
 
-export function dockLayout(canvas: Canvas, width: number, height: number) {
+type StageBounds = Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>;
+
+export function snapSideAt(client: Point, stage: StageBounds): DockSide | undefined {
+  if (client.y < stage.top || client.y > stage.bottom) return;
+  if (client.x - stage.left <= 28) return 'left';
+  if (stage.right - client.x <= 28) return 'right';
+}
+
+export class SnapGesture {
+  snapSide?: DockSide;
+  suppressedSide?: DockSide;
+  private detached = false;
+  private origin?: { width: number; height: number; ratio: number; offsetY: number };
+  readonly id: string;
+
+  constructor(
+    node: Pick<GraphNode, 'id' | 'width' | 'height'>,
+    private start: Point,
+    readonly side?: DockSide,
+    header?: Pick<DOMRect, 'left' | 'top' | 'width'>,
+  ) {
+    this.id = node.id;
+    if (side && header) {
+      this.origin = {
+        width: node.width,
+        height: node.height,
+        ratio: Math.min(0.9, Math.max(0.1, (start.x - header.left) / header.width)),
+        offsetY: start.y - header.top,
+      };
+    }
+  }
+
+  // 同步更新，保证同一帧内的取消和松手都能读到最新落点。
+  update(client: Point, stage: StageBounds, zoom: number) {
+    const travel = distance(this.start, client);
+    if (this.origin && travel > 12) this.detached = true;
+    const active = this.origin ? this.detached : travel > 3;
+    const edge = snapSideAt(client, stage);
+    if (edge !== this.suppressedSide) this.suppressedSide = undefined;
+    this.snapSide = active && !this.suppressedSide ? edge : undefined;
+    if (!this.detached || !this.origin || !this.side) return;
+    const width = this.origin.width * zoom;
+    return {
+      side: this.side,
+      rect: {
+        x: client.x - stage.left - width * this.origin.ratio,
+        y: client.y - stage.top - this.origin.offsetY,
+        width,
+        height: this.origin.height * zoom,
+      },
+    };
+  }
+
+  cancel() {
+    if (!this.snapSide) return false;
+    this.suppressedSide = this.snapSide;
+    this.snapSide = undefined;
+    return true;
+  }
+}
+
+export function dockLayout(canvas: Canvas, width: number, height: number, dock = canvas.view.dock) {
   const insets = { left: 0, right: 0, top: 0, bottom: 0 };
   const rects = new Map<string, Rect>();
   for (const side of dockSides) {
-    const id = canvas.view.dock[side];
+    const id = dock[side];
     if (!id) continue;
     const thickness = Math.min(width * 0.7, canvas.view.dockSize[side]);
     insets[side] = thickness;
@@ -132,6 +194,11 @@ export function setDock(view: CanvasViewState, id: string, side?: DockSide) {
   return { ...view, dock, dockOffsets, dockFollowPaused };
 }
 
+export function panViewport(view: CanvasViewState, pan: Point): CanvasViewState {
+  const { x, y, zoom } = view.viewport;
+  return { ...view, viewport: { x: x + pan.x, y: y + pan.y, zoom } };
+}
+
 export interface ReadingPosition {
   top: number;
   left: number;
@@ -140,7 +207,6 @@ export interface ReadingPosition {
 export function applyReadingScroll(
   view: CanvasViewState,
   positions: Map<string, ReadingPosition>,
-  pan: Point = { x: 0, y: 0 },
 ): CanvasViewState {
   const nodes = { ...view.nodes };
   const dockOffsets = { ...view.dockOffsets };
@@ -152,12 +218,7 @@ export function applyReadingScroll(
     if (!id || view.dockFollowPaused[side]) continue;
     const previous = view.nodes[id]?.scrollTop ?? 0;
     const delta = (positions.get(id)?.top ?? previous) - previous;
-    dockOffsets[side] += (-delta - pan.y) / view.viewport.zoom;
+    dockOffsets[side] -= delta / view.viewport.zoom;
   }
-  return {
-    ...view,
-    nodes,
-    dockOffsets,
-    viewport: { ...view.viewport, x: view.viewport.x + pan.x, y: view.viewport.y + pan.y },
-  };
+  return { ...view, nodes, dockOffsets };
 }
