@@ -61,13 +61,13 @@ export function useSources({
     setDialog('add');
   };
   const positionForNewSource = (index = 0, size: { width: number; height: number } = NODE_SIZES.M) => {
-    if (sourcePosition.current)
-      return { x: sourcePosition.current.x + index * 36, y: sourcePosition.current.y + index * 36 };
     const current = store.getCanvas(canvas.id) ?? canvas;
-    const preferred = {
-      x: (-current.view.viewport.x + 80) / current.view.viewport.zoom + index * 36,
-      y: (-current.view.viewport.y + 115) / current.view.viewport.zoom + index * 36,
-    };
+    const preferred = sourcePosition.current
+      ? { x: sourcePosition.current.x + index * 36, y: sourcePosition.current.y + index * 36 }
+      : {
+          x: (-current.view.viewport.x + 80) / current.view.viewport.zoom + index * 36,
+          y: (-current.view.viewport.y + 115) / current.view.viewport.zoom + index * 36,
+        };
     return vacantPositionNear(current, preferred, size);
   };
   const turnsFromPairs = (pairs: ReturnType<typeof pairedTurns>, createdAt: string): Turn[] =>

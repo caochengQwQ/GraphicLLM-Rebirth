@@ -234,8 +234,10 @@ export function autoDetourRoute(
   if (!fromRect || !toRect) return undefined;
   const [a, b] = normals(from, to, fromDir, toDir);
   const span = delta(from, to);
-  if (dot(span, a) >= -1 && dot(span, b) <= 1) return undefined;
-  const pad = 36;
+  const fromAway = dot(span, a) < -1;
+  const toAway = dot(span, b) > 1;
+  if (!fromAway && !toAway) return undefined;
+  const pad = 44;
   const minX = Math.min(fromRect.x, toRect.x);
   const maxX = Math.max(fromRect.x + fromRect.width, toRect.x + toRect.width);
   const minY = Math.min(fromRect.y, toRect.y);
@@ -246,17 +248,33 @@ export function autoDetourRoute(
   if (mostlyVertical) {
     const leftX = minX - pad;
     const rightX = maxX + pad;
-    return {
-      x: Math.abs(midX - leftX) <= Math.abs(midX - rightX) ? leftX : rightX,
-      y: midY,
-    };
+    const x = Math.abs(midX - leftX) <= Math.abs(midX - rightX) ? leftX : rightX;
+    const y =
+      toAway && !fromAway && b.y !== 0
+        ? b.y > 0
+          ? toRect.y + toRect.height + pad
+          : toRect.y - pad
+        : fromAway && !toAway && a.y !== 0
+          ? a.y > 0
+            ? fromRect.y + fromRect.height + pad
+            : fromRect.y - pad
+          : midY;
+    return { x, y };
   }
   const topY = minY - pad;
   const bottomY = maxY + pad;
-  return {
-    x: midX,
-    y: Math.abs(midY - topY) <= Math.abs(midY - bottomY) ? topY : bottomY,
-  };
+  const y = Math.abs(midY - topY) <= Math.abs(midY - bottomY) ? topY : bottomY;
+  const x =
+    toAway && !fromAway && b.x !== 0
+      ? b.x > 0
+        ? toRect.x + toRect.width + pad
+        : toRect.x - pad
+      : fromAway && !toAway && a.x !== 0
+        ? a.x > 0
+          ? fromRect.x + fromRect.width + pad
+          : fromRect.x - pad
+        : midX;
+  return { x, y };
 }
 
 export function curveSegments(

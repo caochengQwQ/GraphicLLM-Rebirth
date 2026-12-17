@@ -110,7 +110,8 @@ describe('节点四边端点', () => {
       toRect,
     );
     expect(detour).toBeDefined();
-    expect(detour!.y <= fromRect.y - 36 || detour!.y >= fromRect.y + fromRect.height + 36).toBe(true);
+    expect(detour!.x).toBeGreaterThanOrEqual(toRect.x + toRect.width + 44);
+    expect(detour!.y <= fromRect.y - 44 || detour!.y >= fromRect.y + fromRect.height + 44).toBe(true);
   });
 });
 

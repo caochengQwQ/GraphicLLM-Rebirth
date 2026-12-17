@@ -61,6 +61,15 @@ export function useCanvasClipboard(
     );
     if (result.source) store.replaceCanvases([result.source, result.target]);
     else store.canvas(canvasId, () => result.target, result.moved ? 'Move objects' : 'Paste objects');
+    if (!result.moved) {
+      const drafts = store.get().draftsByNodeId;
+      payload.nodes.forEach((node, index) => {
+        const draft = drafts[node.id];
+        const nextId = result.ids[index];
+        if (nextId && draft && (draft.text || draft.imageAssetIds.length))
+          store.draft(nextId, draft.text, [...draft.imageAssetIds]);
+      });
+    }
     store.interact({
       cutState: undefined,
       selectedNodeIds: result.ids,
