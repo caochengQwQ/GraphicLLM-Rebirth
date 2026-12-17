@@ -247,6 +247,7 @@
   overflow: hidden;
 }
 
+.reading-popover[data-active='true'],
 .reading-popover:has(:focus-visible) {
   z-index: 3;
 }
@@ -296,4 +297,19 @@
 .reading-popover textarea {
   flex: 1;
   resize: none;
+  field-sizing: content;
+  max-height: 96px;
+  line-height: 1.5;
+  padding-block: 6px;
+}
+
+.reading-extra-sources {
+  flex: none;
+  font-size: 12px;
+  line-height: 1;
+  padding: 3px 6px;
+  border-radius: var(--radius-full);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-subtle);
 }

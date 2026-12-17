@@ -1,4 +1,4 @@
-import { useEffect, type CSSProperties } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import { MessageCircle } from 'lucide-react';
 import { groupReadingTags, nearestPinnedAnchor, partitionEdgeCapsules } from '../../core/reading';
 import type { ReadingViewState } from '../../core/types';
@@ -27,6 +27,7 @@ export function ReadingDialogs({
   const { pins, open } = reading;
   const { top, height, zoom, jump } = view;
   const bottom = top + height;
+  const [activeId, setActiveId] = useState<string>();
   const items = anchors.map((anchor) => ({
     ...anchor,
     anchorY: view.pageInset + anchor.y * zoom,
@@ -39,7 +40,26 @@ export function ReadingDialogs({
     bottom,
   );
   const visible = items.filter((item) => item.anchorY >= top && item.anchorY <= bottom);
+  const visibleGroups = groupReadingTags(visible);
+  const groupKeyById = new Map<string, string>();
+  for (const group of visibleGroups) {
+    const key = `group:${group.items[0].dialogId}`;
+    for (const item of group.items) groupKeyById.set(item.dialogId, key);
+  }
   const edgeOf = (y: number) => (y < top ? 'above' : y > bottom ? 'below' : undefined);
+  const offsetById = new Map<string, number>();
+  const counts = new Map<string, number>();
+  for (const id of open) {
+    if (reading.free[id]) continue;
+    const item = byId.get(id);
+    if (!item) continue;
+    const edge = edgeOf(item.anchorY);
+    if (edge && item.colorIndex === undefined) continue;
+    const bucket = edge ? `edge:${edge}` : (groupKeyById.get(id) ?? `self:${id}`);
+    const count = counts.get(bucket) ?? 0;
+    offsetById.set(id, count);
+    counts.set(bucket, count + 1);
+  }
   useEffect(() => {
     if (!view.ready || reading.zoom !== zoom || Math.abs((view.scroll.current?.scrollTop ?? 0) - top) > 1)
       return;
@@ -104,7 +124,7 @@ export function ReadingDialogs({
   };
   return (
     <>
-      {groupReadingTags(visible).map((group) => capsule(group.items, group.y))}
+      {visibleGroups.map((group) => capsule(group.items, group.y))}
       {capsule(edges.above, 0, 'above')}
       {capsule(edges.below, 0, 'below')}
       {open.map((id) => {
@@ -120,7 +140,10 @@ export function ReadingDialogs({
             color={item.colorIndex}
             free={reading.free[id]}
             edge={edge}
+            offsetIndex={offsetById.get(id) ?? 0}
+            active={activeId === id || (!activeId && focus === id)}
             focus={focus === id}
+            onActivate={() => setActiveId(id)}
             onJump={() => jump(item.anchorY)}
             onClose={() => {
               onHover();

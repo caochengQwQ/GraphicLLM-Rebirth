@@ -90,14 +90,27 @@ export function placeReadingPopover(input: {
   viewport: { width: number; height: number; topInset: number };
   popoverSize: { width: number; height: number };
   free?: Point;
+  offsetIndex?: number;
+  edge?: 'above' | 'below';
 }): Point {
-  const { tagRect, viewport, popoverSize, free } = input;
-  const maxX = viewport.width - popoverSize.width - READING_POPOVER_MARGIN;
+  const { tagRect, viewport, popoverSize, free, offsetIndex = 0, edge } = input;
+  const maxX = Math.max(READING_POPOVER_MARGIN, viewport.width - popoverSize.width - READING_POPOVER_MARGIN);
+  const minY = viewport.topInset + 8;
+  const maxY = Math.max(minY, viewport.height - popoverSize.height);
   const right = tagRect.right + 10;
-  const x = free?.x ?? (right <= maxX ? right : tagRect.left - popoverSize.width - 10);
+  const preferredRight = right <= maxX;
+  const baseX = clamp(
+    free?.x ?? (preferredRight ? right : tagRect.left - popoverSize.width - 10),
+    READING_POPOVER_MARGIN,
+    maxX,
+  );
+  const baseY = clamp(free?.y ?? tagRect.top - 10, minY, maxY);
+  if (free || offsetIndex <= 0) return { x: baseX, y: baseY };
+  const dx = (preferredRight ? -24 : 24) * offsetIndex;
+  const dy = (edge === 'below' ? -32 : 32) * offsetIndex;
   return {
-    x: clamp(x, READING_POPOVER_MARGIN, maxX),
-    y: clamp(free?.y ?? tagRect.top - 10, viewport.topInset + 8, viewport.height - popoverSize.height),
+    x: clamp(baseX + dx, READING_POPOVER_MARGIN, maxX),
+    y: clamp(baseY + dy, minY, maxY),
   };
 }
 

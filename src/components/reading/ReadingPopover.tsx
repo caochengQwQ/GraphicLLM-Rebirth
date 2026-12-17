@@ -18,10 +18,13 @@ export function ReadingPopover({
   color,
   free,
   edge,
+  offsetIndex = 0,
+  active,
   focus,
   readOnly,
   configured,
   onSend,
+  onActivate,
   onClose,
   onPin,
   onJump,
@@ -31,7 +34,10 @@ export function ReadingPopover({
   color?: number;
   free?: Point;
   edge?: 'above' | 'below';
+  offsetIndex?: number;
+  active?: boolean;
   focus: boolean;
+  onActivate: () => void;
   onClose: () => void;
   onPin: (point?: Point) => void;
   onJump: () => void;
@@ -51,6 +57,14 @@ export function ReadingPopover({
   const placeholder = dialog.turns.length ? '继续追问…' : '输入问题…';
   const blocked = readOnly || !!run || dialog.turns.some((t) => t.status === 'error');
   const canSend = !blocked && configured && draft?.text.trim();
+  const currentSourceId = dialog.references.find((ref) => ref.id === anchor.referenceId)?.sourceId;
+  const otherSources = new Set(
+    dialog.references.map((ref) => ref.sourceId).filter((sid) => sid && sid !== currentSourceId),
+  );
+  const extraTitles = [...otherSources]
+    .map((sid) => store.get().document.nodesById[sid]?.title)
+    .filter(Boolean)
+    .join('、');
 
   useLayoutEffect(() => {
     const element = box.current;
@@ -66,6 +80,8 @@ export function ReadingPopover({
         viewport: { width: stage.clientWidth, height: stage.clientHeight, topInset: 0 },
         popoverSize: element.getBoundingClientRect(),
         free: moving ?? free,
+        offsetIndex,
+        edge,
       });
       element.style.left = position.x + 'px';
       element.style.top = position.y + 'px';
@@ -104,8 +120,11 @@ export function ReadingPopover({
     <section
       className="reading-popover"
       aria-label={title}
+      data-active={active || undefined}
       style={{ ...readingColor(color), width: READING_POPOVER_WIDTH }}
       ref={box}
+      onPointerDownCapture={onActivate}
+      onFocusCapture={onActivate}
       onMouseEnter={() => onHover(id)}
       onMouseLeave={() => onHover()}
     >
@@ -127,6 +146,14 @@ export function ReadingPopover({
         onPointerCancel={end}
       >
         <strong title={title}>{title}</strong>
+        {otherSources.size > 0 && (
+          <span
+            className="reading-extra-sources"
+            title={extraTitles ? `同时引用：${extraTitles}` : `同时引用另外 ${otherSources.size} 处来源`}
+          >
+            +{otherSources.size}
+          </span>
+        )}
         <button
           className="icon-button"
           aria-pressed={pinned}

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  autoDetourRoute,
   curve,
   curveControls,
   curveMidpoint,
@@ -92,6 +93,24 @@ describe('节点四边端点', () => {
     expect(b.x + c.x).toBeCloseTo(route.x * 2);
     expect(b.y + c.y).toBeCloseTo(route.y * 2);
     expect(curve(start, end, route, 'top', 'bottom')).toContain('380 200 C');
+  });
+
+  it('自定义端点指向背对侧时生成节点外侧绕行点，面对面时不生成多余绕行', () => {
+    const fromRect = { x: 0, y: 100, width: 300, height: 200 };
+    const toRect = { x: 400, y: 100, width: 300, height: 200 };
+    expect(
+      autoDetourRoute({ x: 302, y: 200 }, { x: 398, y: 200 }, 'right', 'left', fromRect, toRect),
+    ).toBeUndefined();
+    const detour = autoDetourRoute(
+      { x: 302, y: 200 },
+      { x: 702, y: 200 },
+      'right',
+      'right',
+      fromRect,
+      toRect,
+    );
+    expect(detour).toBeDefined();
+    expect(detour!.y <= fromRect.y - 36 || detour!.y >= fromRect.y + fromRect.height + 36).toBe(true);
   });
 });
 

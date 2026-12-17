@@ -127,6 +127,13 @@ export function useCanvasNavigation({
       textNode?.dataset.nodeId ??
       interaction.activeSelection?.sourceId ??
       (interaction.selectedNodeIds.length === 1 ? interaction.selectedNodeIds[0] : undefined);
+    if (page === 'canvas' && canvas.view.reading) {
+      store.interact({ arrowState: { kind: 'idle' }, activeSelection: undefined });
+      window.getSelection()?.removeAllRanges();
+      setSearchTarget(undefined);
+      setFindRequest({ nodeId: canvas.view.reading.nodeId, nonce: ++nonce.current });
+      return;
+    }
     if (page === 'canvas' && id && document.querySelector(`.node-window[data-node-id="${CSS.escape(id)}"]`)) {
       store.interact({ arrowState: { kind: 'idle' }, activeSelection: undefined });
       window.getSelection()?.removeAllRanges();

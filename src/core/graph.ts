@@ -164,6 +164,41 @@ export function sourceProblem(canvas: Canvas, sources: InputSource[], targetId?:
   }
 }
 
+/** Find a non-overlapping canvas position closest to `preferred` for a node of `size`. */
+export function vacantPositionNear(
+  canvas: Canvas,
+  preferred: Point,
+  size: { width: number; height: number } = NODE_SIZES.M,
+): Point {
+  const bindings = scrollBindings(canvas);
+  const nodes = canvas.nodes
+    .filter((node) => !node.archivedAt && !node.collapsed && !dockSide(canvas.view, node.id))
+    .map((node) => ({ ...node, ...displayRect(node, canvas.view, bindings) }));
+  const gap = 24;
+  const clear = (at: Point) =>
+    !nodes.some((node) =>
+      intersects(
+        { x: at.x - gap, y: at.y - gap, width: size.width + gap * 2, height: size.height + gap * 2 },
+        node,
+      ),
+    );
+  if (clear(preferred)) return preferred;
+  const stepX = size.width + 60;
+  const stepY = size.height + 40;
+  const minY = Math.min(preferred.y, 40);
+  for (let column = 0; column < 8; column++) {
+    for (let row = 0; row < 25; row++) {
+      const sign = row % 2 === 0 ? 1 : -1;
+      const offset = Math.ceil(row / 2);
+      const y = preferred.y + sign * offset * stepY;
+      if (y < minY) continue;
+      const at = { x: preferred.x + column * stepX, y };
+      if (clear(at)) return at;
+    }
+  }
+  return { x: Math.max(preferred.x, ...nodes.map((node) => node.x + node.width + 80)), y: preferred.y };
+}
+
 export function createQuestion(canvas: Canvas, sources: InputSource[], at: Point): GraphNode {
   const node = makeNode('dialog', at);
   node.references = uniqueSources(sources).map((source) => ({ ...source, id: uid() }));

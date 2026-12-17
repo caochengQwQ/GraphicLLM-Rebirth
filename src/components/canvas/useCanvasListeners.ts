@@ -87,8 +87,22 @@ export function useCanvasListeners(handlers: {
           event.preventDefault();
           return;
         }
+        const cur = store.get().interaction;
+        const hadPending = Boolean(
+          cur.activeSelection ||
+          cur.contextMenu ||
+          cur.arrowState.kind !== 'idle' ||
+          cur.selectedNodeIds.length ||
+          cur.selectedInkIds.length ||
+          cur.cutState ||
+          window.getSelection()?.toString(),
+        );
         cancelInteraction();
         store.interact({ cutState: undefined });
+        if (!hadPending && (latest.current.tool === 'pen' || latest.current.tool === 'eraser')) {
+          setTool('select');
+          event.preventDefault();
+        }
         return;
       }
       const state = store.get().interaction;
@@ -102,7 +116,54 @@ export function useCanvasListeners(handlers: {
         if (scope === 'objects' && !event.repeat && !state.readOnly) deleteSelection();
         return;
       }
+      if ((event.metaKey || event.ctrlKey) && !event.altKey) {
+        const k = event.key.toLowerCase();
+        if (event.key === '=' || event.key === '+') {
+          event.preventDefault();
+          const rect = view.root.current?.getBoundingClientRect();
+          if (rect)
+            view.zoomAt(view.view().viewport.zoom * 1.2, {
+              x: rect.x + rect.width / 2,
+              y: rect.y + rect.height / 2,
+            });
+          return;
+        }
+        if (event.key === '-') {
+          event.preventDefault();
+          const rect = view.root.current?.getBoundingClientRect();
+          if (rect)
+            view.zoomAt(view.view().viewport.zoom / 1.2, {
+              x: rect.x + rect.width / 2,
+              y: rect.y + rect.height / 2,
+            });
+          return;
+        }
+        if (event.key === '0') {
+          event.preventDefault();
+          const rect = view.root.current?.getBoundingClientRect();
+          if (rect) view.zoomAt(1, { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
+          return;
+        }
+        if (k === 'a' && scope !== 'input') {
+          event.preventDefault();
+          const ids = view.canvas.nodes
+            .filter((node) => !node.archivedAt && !node.collapsed && !view.dock.rects.has(node.id))
+            .map((node) => node.id);
+          store.interact({ selectedNodeIds: ids, selectedInkIds: [] });
+          return;
+        }
+        if (k === 'd' && scope === 'objects' && !state.readOnly && !event.repeat) {
+          event.preventDefault();
+          void latest.current.clipboard.duplicate();
+          return;
+        }
+      }
       if (scope === 'input' || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.key === '?') {
+        event.preventDefault();
+        window.dispatchEvent(new Event('graphicllm:open-help'));
+        return;
+      }
       if (event.code === 'Space' && !(event.target instanceof HTMLButtonElement)) {
         event.preventDefault();
         router.space.current = true;

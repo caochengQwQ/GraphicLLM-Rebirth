@@ -1,11 +1,37 @@
-import { createQuestion } from '../../core/graph';
+import { createQuestion, vacantPositionNear } from '../../core/graph';
 import { allocatePinColor, defaultReadingView } from '../../core/reading';
 import { store } from '../../core/store';
-import type { Canvas, GraphNode, InputSource, Point, ReadingViewState } from '../../core/types';
+import {
+  NODE_SIZES,
+  type Canvas,
+  type GraphNode,
+  type InputSource,
+  type Point,
+  type ReadingViewState,
+} from '../../core/types';
+
+const remembered = new Map<string, Pick<ReadingViewState, 'pins' | 'free' | 'zoom' | 'fit' | 'scrollTop'>>();
 
 export function enterReading(canvasId: string, nodeId: string) {
   store.interact({ activeSelection: undefined, arrowState: { kind: 'idle' }, contextMenu: undefined });
-  store.view(canvasId, (view) => ({ ...view, reading: defaultReadingView(nodeId) }));
+  const saved = remembered.get(`${canvasId}:${nodeId}`);
+  const nodes = store.get().document.nodesById;
+  const pins = saved
+    ? Object.fromEntries(
+        Object.entries(saved.pins).filter(([id]) => {
+          const node = nodes[id];
+          return node && !node.archivedAt && node.canvasId === canvasId;
+        }),
+      )
+    : {};
+  const free = saved
+    ? Object.fromEntries(Object.entries(saved.free).filter(([id]) => Object.hasOwn(pins, id)))
+    : {};
+  const base = defaultReadingView(nodeId);
+  const next: ReadingViewState = saved
+    ? { ...base, zoom: saved.zoom, fit: saved.fit, scrollTop: saved.scrollTop, pins, free }
+    : base;
+  store.view(canvasId, (view) => ({ ...view, reading: next }));
 }
 
 export function updateReading(canvasId: string, patch: Partial<ReadingViewState>) {
@@ -28,6 +54,21 @@ export function leaveReading(canvasId: string, splitWidth?: number) {
   const reading = store.getCanvas(canvasId)?.view.reading;
   if (!reading) return;
   discardEmpty(canvasId, reading.open);
+  const nodes = store.get().document.nodesById;
+  const pins = Object.fromEntries(
+    Object.entries(reading.pins).filter(([id]) => {
+      const node = nodes[id];
+      return node && !node.archivedAt && node.canvasId === canvasId;
+    }),
+  );
+  const free = Object.fromEntries(Object.entries(reading.free).filter(([id]) => Object.hasOwn(pins, id)));
+  remembered.set(`${canvasId}:${reading.nodeId}`, {
+    pins,
+    free,
+    zoom: reading.zoom,
+    fit: reading.fit,
+    scrollTop: reading.scrollTop,
+  });
   store.view(canvasId, (view) => ({
     ...view,
     reading: undefined,
@@ -64,10 +105,12 @@ export function readingActions(canvas: Canvas, doc: GraphNode, reading: ReadingV
     if (!Object.hasOwn(nextPins, id)) close(open.filter((key) => key !== id && !Object.hasOwn(pins, key)));
   };
   const ask = (source: InputSource, relativeY: number) => {
-    const dialog = createQuestion(canvas, [source], {
-      x: doc.x + doc.width + 80,
-      y: doc.y + relativeY * doc.height,
-    });
+    const at = vacantPositionNear(
+      canvas,
+      { x: doc.x + doc.width + 80, y: doc.y + relativeY * doc.height },
+      NODE_SIZES.M,
+    );
+    const dialog = createQuestion(canvas, [source], at);
     store.canvas(canvas.id, (current) => ({ ...current, nodes: [...current.nodes, dialog] }), '引出提问');
     created.add(store.get().document.nodesById[dialog.id]);
     toggle(dialog.id);

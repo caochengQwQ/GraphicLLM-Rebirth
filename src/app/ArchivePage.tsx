@@ -17,6 +17,7 @@ export function ArchivePage({
   locateArchivedNode: (canvasId: string, nodeId: string) => void;
 }) {
   const { archiveSearch, setArchiveSearch, archiveCanvas, setArchiveCanvas, filteredArchives } = archive;
+  const drafts = store.get().draftsByNodeId;
   return (
     <div className="archive-page">
       <h1>归档</h1>
@@ -47,7 +48,11 @@ export function ArchivePage({
             </span>
             <div className="archive-row-info">
               <strong>{node.title}</strong>
-              <p>{node.turns[0]?.question || node.content.slice(0, 110)}</p>
+              <p>
+                {node.turns[0]?.question ||
+                  drafts[node.id]?.text.trim().slice(0, 110) ||
+                  node.content.slice(0, 110)}
+              </p>
               <span>
                 {sourceCanvas.title}
                 <i />

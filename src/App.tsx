@@ -50,6 +50,11 @@ export function App({
   const canvas = store.getCanvas(workspace.activeCanvasId);
   if (!canvas) throw new Error('找不到问题节点。');
   const pen = usePenSettings();
+  useEffect(() => {
+    const openHelp = () => setDialog('help');
+    window.addEventListener('graphicllm:open-help', openHelp);
+    return () => window.removeEventListener('graphicllm:open-help', openHelp);
+  }, []);
   const { reading } = canvas.view;
   const doc = reading && nodesById[reading.nodeId];
   const canvases = Object.values(canvasesById);
@@ -253,6 +258,8 @@ export function App({
               doc={doc}
               reading={reading}
               pen={pen}
+              find={findRequest?.nodeId === doc.id ? findRequest : undefined}
+              closeFind={() => setFindRequest(undefined)}
               readOnly={readOnly}
               configured={configured}
               onSend={(id, retry) => void send(canvas.id, id, retry)}

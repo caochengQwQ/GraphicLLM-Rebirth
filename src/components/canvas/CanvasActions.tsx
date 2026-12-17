@@ -61,7 +61,7 @@ export function CanvasActions({
       {nodes.length > 0 && (
         <>
           <button
-            title="复制"
+            title="复制 (⌘/Ctrl+C)"
             aria-label="复制"
             onClick={() => {
               view.root.current?.focus();
@@ -71,7 +71,7 @@ export function CanvasActions({
             <Copy size={14} />
           </button>
           <button
-            title="剪切"
+            title="剪切 (⌘/Ctrl+X)"
             aria-label="剪切"
             onClick={() => {
               view.root.current?.focus();
@@ -124,7 +124,7 @@ export function CanvasActions({
           </button>
         </>
       )}
-      <button title="删除" className="danger-action" aria-label="删除" onClick={onDelete}>
+      <button title="删除 (Delete)" className="danger-action" aria-label="删除" onClick={onDelete}>
         <Trash2 size={15} />
       </button>
       <button title="取消" aria-label="取消" onClick={clear}>

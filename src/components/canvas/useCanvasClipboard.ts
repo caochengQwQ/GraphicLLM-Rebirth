@@ -112,6 +112,17 @@ export function useCanvasClipboard(
     store.interact({
       cutState: cut ? { clipboardId: payload.id, canvasId, nodeIds: selectedNodeIds } : undefined,
     });
+    if (cut) options.onToast('已剪切，粘贴后移动');
+  };
+
+  const duplicate = () => {
+    if (modalOpen() || store.get().interaction.readOnly || !view.root.current) return;
+    const { selectedNodeIds, selectedInkIds } = store.get().interaction;
+    if (!selectedNodeIds.length && !selectedInkIds.length) return;
+    const geometry = inkGeometry(view.root.current, view.canvas);
+    const payload = copyNodes(view.canvas, selectedNodeIds, selectedInkIds, geometry);
+    if (!payload.nodes.length && !payload.ink.length) return;
+    return applyPaste(payload);
   };
 
   const paste = (event: ClipboardEvent) => {
@@ -142,7 +153,7 @@ export function useCanvasClipboard(
     }
   };
 
-  return { applyPaste, copy, paste };
+  return { applyPaste, copy, paste, duplicate };
 }
 
 export type CanvasClipboard = ReturnType<typeof useCanvasClipboard>;

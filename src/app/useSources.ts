@@ -1,4 +1,5 @@
 import { useEffect, useRef, type RefObject } from 'react';
+import { vacantPositionNear } from '../core/graph';
 import { store } from '../core/store';
 import {
   makeNode,
@@ -59,14 +60,15 @@ export function useSources({
     sourcePosition.current = at;
     setDialog('add');
   };
-  const positionForNewSource = (index = 0) => {
+  const positionForNewSource = (index = 0, size: { width: number; height: number } = NODE_SIZES.M) => {
     if (sourcePosition.current)
       return { x: sourcePosition.current.x + index * 36, y: sourcePosition.current.y + index * 36 };
     const current = store.getCanvas(canvas.id) ?? canvas;
-    return {
+    const preferred = {
       x: (-current.view.viewport.x + 80) / current.view.viewport.zoom + index * 36,
       y: (-current.view.viewport.y + 115) / current.view.viewport.zoom + index * 36,
     };
+    return vacantPositionNear(current, preferred, size);
   };
   const turnsFromPairs = (pairs: ReturnType<typeof pairedTurns>, createdAt: string): Turn[] =>
     pairs.map((pair) => ({ ...pair, id: uid(), seq: 0, status: 'answered', createdAt }));
@@ -106,7 +108,11 @@ export function useSources({
           });
           continue;
         }
-        const node = makeNode('document', positionForNewSource(i), file.name.replace(/\.[^.]+$/, ''));
+        const node = makeNode(
+          'document',
+          positionForNewSource(i, ext === 'pdf' ? NODE_SIZES.L : NODE_SIZES.M),
+          file.name.replace(/\.[^.]+$/, ''),
+        );
         if (ext === 'pdf') {
           const data = file.slice(0, file.size, 'application/pdf');
           const asset = await makeAsset(data, file.name);

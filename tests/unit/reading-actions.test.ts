@@ -5,6 +5,7 @@ import {
   readingActions,
   updateReading,
 } from '../../src/components/reading/readingActions';
+import { intersects } from '../../src/core/geometry';
 import { initializeStore, WorkspaceStore, type StoreWrite } from '../../src/core/store';
 import type { InputSource } from '../../src/core/types';
 import { validateRecords } from '../../src/services/workspaceRecords';
@@ -51,11 +52,13 @@ it('选区写入文档右侧，关闭空对话保留其他历史，分屏清除�
   const { id, store, canvas, doc, actions, source, view } = session();
   store.node(id, doc.id, { title: '新标题' });
   const first = actions().ask(source, 0.5);
-  expect(store.get().document.nodesById[first]).toMatchObject({
-    x: doc.x + doc.width + 80,
-    y: doc.y + doc.height / 2,
-    references: [source],
-  });
+  const createdFirst = store.get().document.nodesById[first];
+  expect(createdFirst.x).toBeGreaterThanOrEqual(doc.x + doc.width + 80);
+  expect(createdFirst.references).toMatchObject([source]);
+  for (const other of canvas().nodes) {
+    if (other.id !== first && !other.archivedAt && !other.collapsed)
+      expect(intersects(createdFirst, other)).toBe(false);
+  }
   expect(view().open).toEqual([first]);
   actions().toggle('whole');
   expect(store.get().document.nodesById[first]).toBeUndefined();
@@ -82,16 +85,23 @@ it('只读会话可阅读和打开对话，视图变化不落盘', () => {
   expect(writes).toEqual([]);
 });
 
-it('有草稿或已发送的阅读对话收起后保留', () => {
-  const { id, store, actions, source } = session();
+it('有草稿或已发送的阅读对话收起后保留，连续提问不重叠且切回阅读保留固定图钉', () => {
+  const { id, store, actions, source, view } = session();
   const first = actions().ask(source, 0.2);
   store.draft(first, '保留草稿');
-  const second = actions().ask(source, 0.5);
+  const second = actions().ask(source, 0.22);
   store.draft(second, '首轮问题');
+  const firstNode = store.get().document.nodesById[first];
+  const secondNode = store.get().document.nodesById[second];
+  expect(intersects(firstNode, secondNode)).toBe(false);
+  actions().pin(first, { x: 40, y: 80 });
   const run = store.beginRun(id, second, '首轮问题', [])!;
   store.finishRun(second, run.runId);
   leaveReading(id);
   expect(store.get().draftsByNodeId[first].text).toBe('保留草稿');
   expect(store.get().document.nodesById[second].turns[0].question).toBe('首轮问题');
+  enterReading(id, store.getCanvas(id)!.nodes[0].id);
+  expect(view().pins).toEqual({ [first]: 0 });
+  expect(view().free).toEqual({ [first]: { x: 40, y: 80 } });
   validateRecords(store.records());
 });

@@ -254,6 +254,7 @@ export function usePdfDocument(node: GraphNode, readOnly: boolean) {
 
 export function PdfView({
   node,
+  width,
   update,
   view,
   selection,
@@ -262,6 +263,7 @@ export function PdfView({
   readOnly,
 }: {
   node: GraphNode;
+  width?: number;
   update: (patch: Partial<NodeViewState>) => void;
   view: NodeViewState;
   selection?: SourceSelection;
@@ -272,6 +274,9 @@ export function PdfView({
   const scroll = useRef<HTMLDivElement>(null);
   const pageTops = useRef<number[]>([]);
   const { doc, error } = usePdfDocument(node, readOnly);
+  const renderWidth = width ?? node.width;
+  const zoomRatio = Math.max(1, renderWidth - 44) / Math.max(1, node.width - 44);
+  const pageView = zoomRatio === 1 ? view : { ...view, pdfZoom: view.pdfZoom * zoomRatio };
   useLayoutEffect(() => {
     const element = scroll.current;
     if (!element || !doc) return;
@@ -286,7 +291,7 @@ export function PdfView({
     const observer = new ResizeObserver(cache);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [doc, node.width, view.pdfZoom, view.rotation]);
+  }, [doc, node.width, renderWidth, view.pdfZoom, view.rotation]);
   useReadingPosition(scroll, view, !!doc, () =>
     view.scrollTop === 0 && view.pageIndex > 0 ? pageTops.current[view.pageIndex] : undefined,
   );
@@ -341,7 +346,7 @@ export function PdfView({
             scroll={scroll}
             references={references}
             opacity={opacity}
-            view={view}
+            view={pageView}
             selection={selection}
           />
         ))}

@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import { displayOffset, dockSide } from '../../core/docking';
 import {
+  autoDetourRoute,
   chooseEdgeSides,
   curve,
   curveMidpoint,
@@ -95,7 +96,33 @@ function measureEdge(view: DockingView, edge: VisibleEdge) {
   const to = view.toWorld(toPort ? edgePortPoint(rect, toPort) : edgeAnchor(rect, body, inlet, toRight));
   const toDir = edgeSideNormal(toPort?.side ?? (toRight ? 'right' : 'left'));
   const offset = displayOffset(view.canvas.view, view.bindings, edge.to.id);
-  const route = edge.reference.route && { ...edge.reference.route, y: edge.reference.route.y + offset };
+  const manualRoute = edge.reference.route && { ...edge.reference.route, y: edge.reference.route.y + offset };
+  const fromWorldTL = view.toWorld({ x: fromRect.left, y: fromRect.top });
+  const fromWorldBR = view.toWorld({ x: fromRect.right, y: fromRect.bottom });
+  const toWorldTL = view.toWorld({ x: rect.left, y: rect.top });
+  const toWorldBR = view.toWorld({ x: rect.right, y: rect.bottom });
+  const autoRoute =
+    !manualRoute && (fromPort || toPort)
+      ? autoDetourRoute(
+          from,
+          to,
+          from.dir,
+          toDir,
+          {
+            x: fromWorldTL.x,
+            y: fromWorldTL.y,
+            width: fromWorldBR.x - fromWorldTL.x,
+            height: fromWorldBR.y - fromWorldTL.y,
+          },
+          {
+            x: toWorldTL.x,
+            y: toWorldTL.y,
+            width: toWorldBR.x - toWorldTL.x,
+            height: toWorldBR.y - toWorldTL.y,
+          },
+        )
+      : undefined;
+  const route = manualRoute ?? autoRoute;
   return {
     edge,
     from,

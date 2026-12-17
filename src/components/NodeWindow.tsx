@@ -117,9 +117,7 @@ const TurnView = memo(function TurnView({
           <button
             disabled={readOnly}
             onPointerDown={(event) => actions.onArrow(event, [source])}
-            onClick={(event) => {
-              if (event.detail === 0) actions.onReference([source]);
-            }}
+            onClick={(event) => event.detail === 0 && actions.onReference([source])}
           >
             <ArrowUpRight size={14} />
             从此轮引出分支
@@ -129,11 +127,11 @@ const TurnView = memo(function TurnView({
             修改并另起分支
           </button>
           <button
-            onClick={() => {
+            onClick={() =>
               void navigator.clipboard
                 .writeText(`${turn.question}\n\n${turn.answer}`)
-                .catch((error: Error) => actions.onError(error.message));
-            }}
+                .catch((error: Error) => actions.onError(error.message))
+            }
           >
             <Copy size={14} />
             复制
@@ -266,19 +264,26 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
           <strong title={node.title}>{node.title}</strong>
         </div>
         {dock && (
-          <button
-            className="secondary-button"
-            disabled={readOnly}
-            aria-pressed={props.followPaused}
-            onClick={() =>
-              store.view(canvasId, (view) => ({
-                ...view,
-                dockFollowPaused: { ...view.dockFollowPaused, [dock]: !view.dockFollowPaused[dock] },
-              }))
-            }
-          >
-            {props.followPaused ? '已暂停' : '跟随中'}
-          </button>
+          <>
+            {!dialog && (
+              <button className="secondary-button" onClick={() => enterReading(canvasId, nodeId)}>
+                阅读
+              </button>
+            )}
+            <button
+              className="secondary-button"
+              disabled={readOnly}
+              aria-pressed={props.followPaused}
+              onClick={() =>
+                store.view(canvasId, (v) => ({
+                  ...v,
+                  dockFollowPaused: { ...v.dockFollowPaused, [dock]: !v.dockFollowPaused[dock] },
+                }))
+              }
+            >
+              {props.followPaused ? '已暂停' : '跟随中'}
+            </button>
+          </>
         )}
         {!dock && (
           <div className="node-size-presets" data-controls>
@@ -333,22 +338,14 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
                     key={label}
                     aria-pressed={dock === side}
                     disabled={dialog && !!side}
-                    onClick={() => {
-                      store.dock(canvasId, nodeId, side);
-                      setMenu(false);
-                    }}
+                    onClick={() => (store.dock(canvasId, nodeId, side), setMenu(false))}
                   >
                     {label}
                   </button>
                 ))}
               </div>
             )}
-            <button
-              onClick={() => {
-                actions.onContext(node.id);
-                setMenu(false);
-              }}
-            >
+            <button onClick={() => (actions.onContext(node.id), setMenu(false))}>
               <Network size={15} />
               查看上下文
             </button>
@@ -356,20 +353,12 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
               <>
                 <button
                   disabled={!canvas || !canCollapse(canvas, node.id)}
-                  onClick={() => {
-                    actions.onCollapse(node.id);
-                    setMenu(false);
-                  }}
+                  onClick={() => (actions.onCollapse(node.id), setMenu(false))}
                 >
                   <UnfoldVertical size={15} />
                   折叠
                 </button>
-                <button
-                  onClick={() => {
-                    actions.onArchive([node.id]);
-                    setMenu(false);
-                  }}
-                >
+                <button onClick={() => (actions.onArchive([node.id]), setMenu(false))}>
                   <Archive size={15} />
                   归档
                 </button>
@@ -426,6 +415,7 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
       {node.assetId ? (
         <PdfView
           node={node}
+          width={props.width}
           view={view}
           update={updateView}
           selection={selection}
@@ -557,10 +547,10 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
               className="icon-button send-button"
               title="继续追问"
               aria-label="继续追问"
-              onClick={() => {
-                setComposerOpen(true);
-                requestAnimationFrame(() => input.current?.focus({ preventScroll: true }));
-              }}
+              onClick={() => (
+                setComposerOpen(true),
+                requestAnimationFrame(() => input.current?.focus({ preventScroll: true }))
+              )}
             >
               <Send size={14} />
             </button>
@@ -578,10 +568,8 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
           className="output-port"
           title="引出提问"
           aria-label={`引用：${node.title}`}
-          onPointerDown={(event) => actions.onArrow(event, [wholeSource(node)])}
-          onClick={(event) => {
-            if (event.detail === 0) actions.onReference([wholeSource(node)]);
-          }}
+          onPointerDown={(e) => actions.onArrow(e, [wholeSource(node)])}
+          onClick={(e) => e.detail === 0 && actions.onReference([wholeSource(node)])}
         >
           <ArrowUpRight size={14} />
         </button>

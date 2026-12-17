@@ -1,8 +1,10 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Minus, PenLine, Plus, Undo2 } from 'lucide-react';
+import { modalOpen, resolveFocusScope } from '../../core/shortcuts';
 import { executeHistoryCommand, store } from '../../core/store';
 import { READING_PAGE_WIDTH } from '../../core/reading';
 import type { Canvas, GraphNode, ReadingViewState } from '../../core/types';
+import { NodeSearch } from '../NodeSearch';
 import type { PenSettings } from '../canvas/useInkGestures';
 import { ReadingInkLayer, useReadingInk } from './ReadingInkLayer';
 import { ReadingHighlights, ReadingPaper, useReadingAnchors } from './ReadingPaper';
@@ -18,6 +20,8 @@ export function ReadingView({
   doc,
   reading,
   pen,
+  find,
+  closeFind,
   onError,
   ...options
 }: DialogOptions & {
@@ -25,6 +29,8 @@ export function ReadingView({
   doc: GraphNode;
   reading: ReadingViewState;
   pen: PenSettings;
+  find?: { nodeId: string; nonce: number };
+  closeFind?: () => void;
   onError: (message: string) => void;
 }) {
   const { readOnly } = options;
@@ -41,6 +47,64 @@ export function ReadingView({
     const loose = reading.open.filter((id) => reading.pins[id] === undefined);
     if (loose.length) actions.close(loose);
   };
+  const latestKey = useRef({ zoom, brush, reading, actions, view, readOnly, canvasId: canvas.id });
+  latestKey.current = { zoom, brush, reading, actions, view, readOnly, canvasId: canvas.id };
+  useEffect(() => {
+    const keydown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || modalOpen()) return;
+      const cur = latestKey.current;
+      if (event.key === 'Escape') {
+        if (event.repeat) return;
+        if (window.getSelection()?.toString()) {
+          window.getSelection()?.removeAllRanges();
+          event.preventDefault();
+          return;
+        }
+        if (cur.reading.open.length) {
+          cur.actions.close([cur.reading.open.at(-1)!]);
+          event.preventDefault();
+          return;
+        }
+        if (cur.brush) {
+          setBrush(false);
+          event.preventDefault();
+        }
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && !event.altKey) {
+        if (event.key === '=' || event.key === '+') {
+          event.preventDefault();
+          cur.view.manual(cur.zoom * 1.15);
+          return;
+        }
+        if (event.key === '-') {
+          event.preventDefault();
+          cur.view.manual(cur.zoom / 1.15);
+          return;
+        }
+        if (event.key === '0') {
+          event.preventDefault();
+          updateReading(cur.canvasId, { fit: true });
+          return;
+        }
+      }
+      if (resolveFocusScope(event.target) === 'input' || event.metaKey || event.ctrlKey || event.altKey)
+        return;
+      const key = event.key.toLowerCase();
+      if (!cur.readOnly && key === 'p') {
+        event.preventDefault();
+        setBrush((prev) => !prev);
+      } else if (key === 'f') {
+        event.preventDefault();
+        updateReading(cur.canvasId, { fit: !cur.reading.fit });
+      } else if (event.key === '?') {
+        event.preventDefault();
+        window.dispatchEvent(new Event('graphicllm:open-help'));
+      }
+    };
+    window.addEventListener('keydown', keydown);
+    return () => window.removeEventListener('keydown', keydown);
+  }, []);
   return (
     <div className="reading-view">
       <header className="reading-toolbar">
@@ -100,6 +164,16 @@ export function ReadingView({
           </button>
         </div>
       </header>
+      {find && closeFind && (
+        <NodeSearch
+          key="reading-find"
+          assetId={doc.assetId}
+          readOnly={readOnly}
+          close={closeFind}
+          focusNonce={find.nonce}
+          onError={onError}
+        />
+      )}
       <div className="reading-stage">
         <div className="reading-scroll" data-locked={view.locked} ref={scroll} onScroll={view.sync}>
           <div

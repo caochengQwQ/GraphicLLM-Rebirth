@@ -55,7 +55,7 @@ function locationRoot(article: HTMLElement, location: SearchLocation) {
   return null;
 }
 
-const scrollSelector = '.node-scroll,.pdf-scroll,.reference-list';
+const scrollSelector = '.node-scroll,.pdf-scroll,.reading-scroll,.reference-list';
 
 function reveal(root: HTMLElement, rect: DOMRect) {
   const scroll = root.closest<HTMLElement>(scrollSelector);
@@ -156,7 +156,7 @@ export function NodeSearch({
     input.current?.focus({ preventScroll: true });
   }, [focusNonce]);
   useLayoutEffect(() => {
-    const article = anchor.current?.closest<HTMLElement>('.node-window');
+    const article = anchor.current?.closest<HTMLElement>('.node-window,.reading-view');
     if (!article || !pattern) {
       setCount(0);
       setOverlays([]);
@@ -210,7 +210,7 @@ export function NodeSearch({
               const pageBox = page.getBoundingClientRect();
               const height = Math.min(
                 pageBox.height,
-                page.closest('.pdf-scroll')?.clientHeight ?? pageBox.height,
+                page.closest('.pdf-scroll,.reading-scroll')?.clientHeight ?? pageBox.height,
               );
               reveal(layer, new DOMRect(pageBox.x, pageBox.y, pageBox.width, height));
               movedToPage = true;
@@ -221,7 +221,9 @@ export function NodeSearch({
         }
       } else {
         matches = [
-          ...article.querySelectorAll<HTMLElement>('.node-scroll :is(.question-text,.node-content)'),
+          ...article.querySelectorAll<HTMLElement>(
+            '.node-scroll :is(.question-text,.node-content), .reading-paper .node-content',
+          ),
         ].flatMap((element) => (element.offsetHeight ? collect(element) : []));
         setCount(matches.length);
         active = matches[Math.min(index, matches.length - 1)];

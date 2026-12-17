@@ -90,6 +90,22 @@ it('悬浮窗优先靠右，空间不足翻到左侧，拖动位置和自动位�
   expect(placeReadingPopover({ ...input, free: { x: 75, y: 230 } })).toEqual({ x: 75, y: 230 });
   expect(placeReadingPopover({ ...input, free: { x: -10, y: 0 } })).toEqual({ x: 12, y: 58 });
   expect(placeReadingPopover({ ...input, free: { x: 800, y: 550 } })).toEqual({ x: 548, y: 360 });
+  const below0 = placeReadingPopover({
+    tagRect: { left: 510, right: 538, top: 580 },
+    viewport: { width: 900, height: 600, topInset: 0 },
+    popoverSize: { width: READING_POPOVER_WIDTH, height: 240 },
+    offsetIndex: 0,
+    edge: 'below',
+  });
+  const below1 = placeReadingPopover({
+    tagRect: { left: 510, right: 538, top: 580 },
+    viewport: { width: 900, height: 600, topInset: 0 },
+    popoverSize: { width: READING_POPOVER_WIDTH, height: 240 },
+    offsetIndex: 1,
+    edge: 'below',
+  });
+  expect(below1.y).toBe(below0.y - 32);
+  expect(below1.x).toBe(below0.x - 24);
 });
 
 it('只取同画布未归档对话中第一条匹配文档的引用', () => {

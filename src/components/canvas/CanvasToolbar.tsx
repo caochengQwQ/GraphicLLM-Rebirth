@@ -230,7 +230,8 @@ export function CanvasToolbar({
       )}
       <span className="tool-divider" aria-hidden="true" />
       <TooltipButton
-        tooltip="撤销"
+        tooltip="撤销 (⌘/Ctrl+Z)"
+        aria-label="撤销"
         placement="bottom"
         disabled={!store.canUndo()}
         onClick={() => executeHistoryCommand('undo')}
@@ -238,7 +239,8 @@ export function CanvasToolbar({
         <Undo2 size={17} />
       </TooltipButton>
       <TooltipButton
-        tooltip="重做"
+        tooltip="重做 (⇧⌘/Ctrl+Z)"
+        aria-label="重做"
         placement="bottom"
         disabled={!store.canRedo()}
         onClick={() => executeHistoryCommand('redo')}

@@ -219,6 +219,46 @@ export function curveControls(
 
 type Cubic = [control1: Point, control2: Point, end: Point];
 
+/**
+ * Compute an automatic detour waypoint when a custom anchor points away from the other endpoint,
+ * preventing the cubic curve from cutting across the node bodies.
+ */
+export function autoDetourRoute(
+  from: Point,
+  to: Point,
+  fromDir: EdgeDirection,
+  toDir: EdgeDirection,
+  fromRect?: Rect,
+  toRect?: Rect,
+): Point | undefined {
+  if (!fromRect || !toRect) return undefined;
+  const [a, b] = normals(from, to, fromDir, toDir);
+  const span = delta(from, to);
+  if (dot(span, a) >= -1 && dot(span, b) <= 1) return undefined;
+  const pad = 36;
+  const minX = Math.min(fromRect.x, toRect.x);
+  const maxX = Math.max(fromRect.x + fromRect.width, toRect.x + toRect.width);
+  const minY = Math.min(fromRect.y, toRect.y);
+  const maxY = Math.max(fromRect.y + fromRect.height, toRect.y + toRect.height);
+  const midX = (from.x + to.x) / 2;
+  const midY = (from.y + to.y) / 2;
+  const mostlyVertical = Math.abs(a.y) + Math.abs(b.y) > Math.abs(a.x) + Math.abs(b.x);
+  if (mostlyVertical) {
+    const leftX = minX - pad;
+    const rightX = maxX + pad;
+    return {
+      x: Math.abs(midX - leftX) <= Math.abs(midX - rightX) ? leftX : rightX,
+      y: midY,
+    };
+  }
+  const topY = minY - pad;
+  const bottomY = maxY + pad;
+  return {
+    x: midX,
+    y: Math.abs(midY - topY) <= Math.abs(midY - bottomY) ? topY : bottomY,
+  };
+}
+
 export function curveSegments(
   from: Point,
   to: Point,

@@ -117,7 +117,12 @@ export function AppHeader({
       </nav>
       <div className="header-right">
         {busy && <LoaderCircle className="spin" size={16} role="status" aria-label="处理中" />}
-        <button className="header-search secondary-button" aria-label="搜索" onClick={onSearch}>
+        <button
+          className="header-search secondary-button"
+          title="搜索 (⌘/Ctrl+K)"
+          aria-label="搜索"
+          onClick={onSearch}
+        >
           <Search size={16} />
           <span>搜索</span>
         </button>
