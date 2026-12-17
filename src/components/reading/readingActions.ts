@@ -1,0 +1,77 @@
+import { createQuestion } from '../../core/graph';
+import { allocatePinColor, defaultReadingView } from '../../core/reading';
+import { store } from '../../core/store';
+import type { Canvas, GraphNode, InputSource, Point, ReadingViewState } from '../../core/types';
+
+export function enterReading(canvasId: string, nodeId: string) {
+  store.interact({ activeSelection: undefined, arrowState: { kind: 'idle' }, contextMenu: undefined });
+  store.view(canvasId, (view) => ({ ...view, reading: defaultReadingView(nodeId) }));
+}
+
+export function updateReading(canvasId: string, patch: Partial<ReadingViewState>) {
+  store.view(canvasId, (view) => (view.reading ? { ...view, reading: { ...view.reading, ...patch } } : view));
+}
+
+// 仅清理本次阅读中新建的节点，保留画布上原有的空对话。
+const created = new WeakSet<GraphNode>();
+function discardEmpty(canvasId: string, ids: string[]) {
+  const { document, draftsByNodeId } = store.get();
+  for (const id of ids) {
+    const node = document.nodesById[id];
+    const draft = draftsByNodeId[id];
+    if (created.has(node) && !node.turns.length && !draft?.text.trim() && !draft?.imageAssetIds.length)
+      store.discardNode(canvasId, id);
+  }
+}
+
+export function leaveReading(canvasId: string, splitWidth?: number) {
+  const reading = store.getCanvas(canvasId)?.view.reading;
+  if (!reading) return;
+  discardEmpty(canvasId, reading.open);
+  store.view(canvasId, (view) => ({
+    ...view,
+    reading: undefined,
+    dockSize: splitWidth === undefined ? view.dockSize : { ...view.dockSize, left: splitWidth },
+  }));
+  if (splitWidth !== undefined) store.dock(canvasId, reading.nodeId, 'left');
+}
+
+export function readingActions(canvas: Canvas, doc: GraphNode, reading: ReadingViewState) {
+  const { pins, open, free } = reading;
+  const setOpen = (next: string[]) => {
+    updateReading(canvas.id, { open: next });
+    discardEmpty(
+      canvas.id,
+      open.filter((id) => !next.includes(id)),
+    );
+  };
+  const close = (ids: string[]) => setOpen(open.filter((id) => !ids.includes(id)));
+  const toggle = (id: string) => {
+    if (open.includes(id)) close([id]);
+    else setOpen([...open.filter((key) => Object.hasOwn(pins, key)), id]);
+  };
+  const pin = (id: string, position?: Point) => {
+    const nextPins = { ...pins };
+    const nextFree = { ...free };
+    if (position || !Object.hasOwn(pins, id)) {
+      nextPins[id] = allocatePinColor(pins, id);
+      if (position) nextFree[id] = position;
+    } else {
+      delete nextPins[id];
+      delete nextFree[id];
+    }
+    updateReading(canvas.id, { pins: nextPins, free: nextFree });
+    if (!Object.hasOwn(nextPins, id)) close(open.filter((key) => key !== id && !Object.hasOwn(pins, key)));
+  };
+  const ask = (source: InputSource, relativeY: number) => {
+    const dialog = createQuestion(canvas, [source], {
+      x: doc.x + doc.width + 80,
+      y: doc.y + relativeY * doc.height,
+    });
+    store.canvas(canvas.id, (current) => ({ ...current, nodes: [...current.nodes, dialog] }), '引出提问');
+    created.add(store.get().document.nodesById[dialog.id]);
+    toggle(dialog.id);
+    return dialog.id;
+  };
+  return { toggle, close, pin, ask };
+}

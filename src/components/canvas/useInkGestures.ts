@@ -49,15 +49,23 @@ export type InkDrag = {
   nodes: Map<string, Point>;
 };
 
+export function usePenSettings() {
+  const [color, setColor] = useState<string>(DEFAULT_INK_COLOR);
+  const [width, setWidth] = useState(3);
+  return { color, setColor, width, setWidth };
+}
+
+export type PenSettings = ReturnType<typeof usePenSettings>;
+
 export function useInkGestures(
   view: DockingView,
   layer: RefObject<InkLayerHandle | null>,
   selection: CanvasSelection,
   placement: Placement,
+  pen: PenSettings,
 ) {
   const [recognize, setRecognize] = useState(false);
-  const [color, setColor] = useState<string>(DEFAULT_INK_COLOR);
-  const [width, setWidth] = useState(3);
+  const { color, setColor, width, setWidth } = pen;
   const [correction, setCorrection] = useState<{ id: string; point: Point }>();
   const expiry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pause = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);

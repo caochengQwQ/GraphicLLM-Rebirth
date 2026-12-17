@@ -19,13 +19,14 @@ import { SelectionOverlay } from './canvas/SelectionOverlay';
 import { useCanvasClipboard } from './canvas/useCanvasClipboard';
 import { useCanvasListeners } from './canvas/useCanvasListeners';
 import { useDockingView } from './canvas/useDockingView';
-import { useInkGestures } from './canvas/useInkGestures';
+import { useInkGestures, type PenSettings } from './canvas/useInkGestures';
 import { usePlacement } from './canvas/usePlacement';
 import { usePointerRouter, type CanvasTool } from './canvas/usePointerRouter';
 import { useSelection } from './canvas/useSelection';
 
 interface Props {
   canvas: Canvas;
+  pen: PenSettings;
   focusId?: string;
   onFocus: (id?: string) => void;
   onArchive: (ids: string[], branch?: boolean) => void;
@@ -100,7 +101,7 @@ export function CanvasView(props: Props) {
   const view = useDockingView(canvas, root, toolbar);
   const selection = useSelection(view, props.onFocus);
   const placement = usePlacement(view, focus, props.onToast);
-  const ink = useInkGestures(view, inkLayer, selection, placement);
+  const ink = useInkGestures(view, inkLayer, selection, placement, props.pen);
   const router = usePointerRouter({
     view,
     placement,

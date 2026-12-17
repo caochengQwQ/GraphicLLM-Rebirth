@@ -93,16 +93,21 @@ export function inkGeometry(root: HTMLElement, canvas: Canvas): InkGeometry {
     const { element } = surface;
     const saved = layouts.get(element);
     if (saved) return saved;
-    const clip = element.closest('.node-scroll,.pdf-scroll')?.getBoundingClientRect();
+    const clip = element.closest('.node-scroll,.pdf-scroll,.reading-paper')?.getBoundingClientRect();
     const rect = element.getBoundingClientRect();
     if (!clip || !rect.width || !rect.height) return;
-    const unit = (element.closest('.docked-node') ? 1 : v.zoom) * Number(element.dataset.inkScale ?? 1);
+    const scale =
+      element instanceof HTMLImageElement
+        ? element.offsetWidth / element.naturalWidth
+        : Number(element.dataset.inkScale ?? 1);
+    const unit = (element.closest('.docked-node') ? 1 : v.zoom) * scale;
     const value = { ...surface, rect, clip, unit, rotation: Number(element.dataset.rotation ?? 0) };
     layouts.set(element, value);
     return value;
   };
 
   const windowAt = (point: Point) => {
+    if (root.dataset.readingSource) return root.dataset.readingSource;
     windows ??= [...root.querySelectorAll<HTMLElement>('.node-window[data-node-id]')].flatMap(
       (element, order) => {
         const id = element.dataset.nodeId;

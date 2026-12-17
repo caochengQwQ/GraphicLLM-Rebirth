@@ -1,0 +1,213 @@
+import { useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
+import { Pin, PinOff, X } from 'lucide-react';
+import { placeReadingPopover, READING_POPOVER_WIDTH } from '../../core/reading';
+import { store, useNodeDraft, useNodeRun } from '../../core/store';
+import { MODEL_REQUIRED, type Point } from '../../core/types';
+import { Markdown } from '../Markdown';
+import { AssetImage } from '../AssetImage';
+import { readingColor, type Anchor } from './ReadingPaper';
+
+export type DialogOptions = {
+  readOnly: boolean;
+  configured: boolean;
+  onSend: (id: string, retry?: string) => void;
+};
+
+export function ReadingPopover({
+  anchor,
+  color,
+  free,
+  edge,
+  focus,
+  readOnly,
+  configured,
+  onSend,
+  onClose,
+  onPin,
+  onJump,
+  onHover,
+}: DialogOptions & {
+  anchor: Anchor;
+  color?: number;
+  free?: Point;
+  edge?: 'above' | 'below';
+  focus: boolean;
+  onClose: () => void;
+  onPin: (point?: Point) => void;
+  onJump: () => void;
+  onHover: (id?: string) => void;
+}) {
+  const { dialogId: id, dialog, title } = anchor;
+  const draft = useNodeDraft(id);
+  const run = useNodeRun(id);
+  const box = useRef<HTMLElement>(null);
+  const turns = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const drag = useRef<{ id: number; start: Point; origin: Point; moving: boolean }>(undefined);
+  const [moving, setMoving] = useState<Point>();
+  const pinned = color !== undefined;
+  const pinLabel = pinned ? '取消固定' : '固定';
+  const placeholder = dialog.turns.length ? '继续追问…' : '输入问题…';
+  const blocked = readOnly || !!run || dialog.turns.some((t) => t.status === 'error');
+  const canSend = !blocked && configured && draft?.text.trim();
+
+  useLayoutEffect(() => {
+    const element = box.current;
+    const stage = element?.parentElement;
+    if (!element || !stage) return;
+    const place = () => {
+      const tag = stage.querySelector(`[data-reading-tag="${CSS.escape(id)}"]`)?.parentElement;
+      if (!tag) return;
+      const base = stage.getBoundingClientRect();
+      const rect = tag.getBoundingClientRect();
+      const position = placeReadingPopover({
+        tagRect: { left: rect.left - base.left, right: rect.right - base.left, top: rect.top - base.top },
+        viewport: { width: stage.clientWidth, height: stage.clientHeight, topInset: 0 },
+        popoverSize: element.getBoundingClientRect(),
+        free: moving ?? free,
+      });
+      element.style.left = position.x + 'px';
+      element.style.top = position.y + 'px';
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(element);
+    return () => observer.disconnect();
+  });
+  useLayoutEffect(() => {
+    if (focus) input.current?.focus({ preventScroll: true });
+  }, [focus]);
+  useLayoutEffect(() => {
+    const element = turns.current;
+    if (element) element.scrollTop = element.scrollHeight;
+  }, [dialog.turns, run?.streamingAnswer]);
+
+  const move = (event: PointerEvent) => {
+    const active = drag.current;
+    if (!active || event.pointerId !== active.id) return;
+    const x = event.clientX - active.start.x;
+    const y = event.clientY - active.start.y;
+    if (!active.moving && Math.hypot(x, y) <= 4) return;
+    active.moving = true;
+    setMoving({ x: active.origin.x + x, y: active.origin.y + y });
+  };
+  const end = (event: PointerEvent) => {
+    if (event.pointerId !== drag.current?.id) return;
+    if (event.type === 'pointerup' && drag.current.moving && box.current)
+      onPin({ x: box.current.offsetLeft, y: box.current.offsetTop });
+    drag.current = undefined;
+    setMoving(undefined);
+  };
+
+  return (
+    <section
+      className="reading-popover"
+      aria-label={title}
+      style={{ ...readingColor(color), width: READING_POPOVER_WIDTH }}
+      ref={box}
+      onMouseEnter={() => onHover(id)}
+      onMouseLeave={() => onHover()}
+    >
+      <header
+        onPointerDown={(event) => {
+          const element = box.current;
+          if (!element || readOnly || event.button !== 0 || (event.target as Element).closest('button'))
+            return;
+          event.currentTarget.setPointerCapture(event.pointerId);
+          drag.current = {
+            id: event.pointerId,
+            start: { x: event.clientX, y: event.clientY },
+            origin: { x: element.offsetLeft, y: element.offsetTop },
+            moving: false,
+          };
+        }}
+        onPointerMove={move}
+        onPointerUp={end}
+        onPointerCancel={end}
+      >
+        <strong title={title}>{title}</strong>
+        <button
+          className="icon-button"
+          aria-pressed={pinned}
+          disabled={readOnly}
+          aria-label={pinLabel}
+          title={pinLabel}
+          onClick={() => onPin()}
+        >
+          {pinned ? <PinOff size={16} /> : <Pin size={16} />}
+        </button>
+        <button className="icon-button" aria-label="关闭" title="关闭" onClick={onClose}>
+          <X size={16} />
+        </button>
+      </header>
+      {edge && (
+        <button className="reading-jump" onClick={onJump}>
+          {edge === 'above' ? '原文在上方 · 点此跳回' : '原文在下方 · 点此跳回'}
+        </button>
+      )}
+      <div className="reading-turns dialog-turns" ref={turns}>
+        {dialog.turns.map((turn) => (
+          <section className="dialog-turn" key={turn.id}>
+            <div className="question-text">{turn.question}</div>
+            {turn.imageAssetIds?.map((hash) => (
+              <AssetImage key={hash} hash={hash} className="node-attached-image" alt="附件" />
+            ))}
+            <div className="prose">
+              <Markdown>{run?.turnId === turn.id ? run.streamingAnswer : turn.answer}</Markdown>
+            </div>
+            {turn.status === 'error' && (
+              <div className="inline-error" role="alert">
+                {turn.error}
+                <button
+                  disabled={readOnly || !configured}
+                  title={configured ? undefined : MODEL_REQUIRED}
+                  onClick={() => onSend(id, turn.id)}
+                >
+                  重试
+                </button>
+              </div>
+            )}
+          </section>
+        ))}
+        {draft?.imageAssetIds.map((hash) => (
+          <AssetImage key={hash} hash={hash} className="node-attached-image" alt="附件" />
+        ))}
+      </div>
+      {((!configured && draft?.text.trim()) || run?.toolStatus) && (
+        <span className="node-generation-status" role="status">
+          {run?.toolStatus ?? MODEL_REQUIRED}
+        </span>
+      )}
+      <footer>
+        <textarea
+          ref={input}
+          rows={1}
+          readOnly={blocked}
+          aria-label={placeholder}
+          placeholder={placeholder}
+          value={draft?.text ?? ''}
+          onChange={(event) => store.draft(id, event.target.value)}
+          onKeyDown={(event) => {
+            if (
+              event.key !== 'Enter' ||
+              event.shiftKey ||
+              event.nativeEvent.isComposing ||
+              event.keyCode === 229
+            )
+              return;
+            event.preventDefault();
+            if (canSend) onSend(id);
+          }}
+        />
+        <button
+          className="primary-button"
+          disabled={!canSend}
+          title={configured ? undefined : MODEL_REQUIRED}
+          onClick={() => onSend(id)}
+        >
+          发送
+        </button>
+      </footer>
+    </section>
+  );
+}

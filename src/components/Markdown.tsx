@@ -42,7 +42,9 @@ function followHeading(event: MouseEvent<HTMLAnchorElement>, href?: string) {
   const heading = [...(surface?.querySelectorAll<HTMLElement>('[id]') ?? [])].find(
     (element) => element.id === `markdown-${id}` || element.id === id,
   );
-  const scroll = heading?.closest<HTMLElement>('.node-scroll,.source-preview,.capture-receipt');
+  const scroll = heading?.closest<HTMLElement>(
+    '.node-scroll,.source-preview,.capture-receipt,.reading-scroll,.reading-turns',
+  );
   if (!heading || !scroll) return;
   const scale = scroll.getBoundingClientRect().width / scroll.offsetWidth;
   scroll.scrollTop += (heading.getBoundingClientRect().top - scroll.getBoundingClientRect().top) / scale;

@@ -18,7 +18,7 @@ export function dockLayout(canvas: Canvas, width: number, height: number) {
   for (const side of dockSides) {
     const id = canvas.view.dock[side];
     if (!id) continue;
-    const thickness = Math.min(width * 0.4, canvas.view.dockSize[side]);
+    const thickness = Math.min(width * 0.7, canvas.view.dockSize[side]);
     insets[side] = thickness;
     rects.set(id, { x: side === 'left' ? 0 : width - thickness, y: 0, width: thickness, height });
   }

@@ -1,3 +1,4 @@
+import { leaveReading } from '../components/reading/readingActions';
 import { useRef, useState } from 'react';
 import { store } from '../core/store';
 import { newTab, closeTab, reopenTab, openTab } from '../core/tabs';
@@ -103,6 +104,7 @@ export function useCanvasNavigation({
     setSearchScope(undefined);
     if (!node) return;
     switchCanvas(node.canvasId);
+    leaveReading(node.canvasId);
     if (!readOnly && (node.collapsed || node.archivedAt))
       store.node(node.canvasId, node.id, { collapsed: false, archivedAt: undefined });
     store.interact({ arrowState: { kind: 'idle' }, activeSelection: undefined });
@@ -138,6 +140,7 @@ export function useCanvasNavigation({
   const locateArchivedNode = (canvasId: string, nodeId: string) => {
     store.node(canvasId, nodeId, { archivedAt: undefined, collapsed: false });
     switchCanvas(canvasId);
+    leaveReading(canvasId);
     setLocate({ sourceId: nodeId, selection: { kind: 'whole', quote: '' }, nonce: ++nonce.current });
   };
   return {

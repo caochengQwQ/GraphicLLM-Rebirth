@@ -1,3 +1,4 @@
+import { READING_PIN_COLORS, READING_ZOOM_MAX, READING_ZOOM_MIN } from '../core/reading';
 import { NODE_MIN_SIZE, type WorkspaceRecords } from '../core/types';
 import type { LegacyWorkspace } from './migrations';
 
@@ -421,7 +422,7 @@ export function validateRecords(value: unknown): WorkspaceRecords {
       view &&
         only(
           view,
-          'canvasId viewport nodes dock dockSize dockFollowPaused dockOffsets dockBaselines referenceOpacity',
+          'canvasId viewport nodes dock dockSize dockFollowPaused dockOffsets dockBaselines referenceOpacity reading',
         ) &&
         canvases.has(view.canvasId) &&
         !views.has(view.canvasId) &&
@@ -446,6 +447,35 @@ export function validateRecords(value: unknown): WorkspaceRecords {
         ),
     );
     assert(finite(view.referenceOpacity) && view.referenceOpacity >= 0 && view.referenceOpacity <= 1);
+    const { reading } = view;
+    if (reading !== undefined) {
+      assert(record(reading) && only(reading, 'nodeId zoom fit scrollTop pins open free'));
+      const doc = nodes.get(reading.nodeId);
+      assert(doc?.canvasId === view.canvasId && doc.kind === 'document');
+      assert(
+        finite(reading.zoom) &&
+          reading.zoom >= READING_ZOOM_MIN &&
+          reading.zoom <= READING_ZOOM_MAX &&
+          typeof reading.fit === 'boolean' &&
+          finite(reading.scrollTop) &&
+          reading.scrollTop >= 0,
+      );
+      assert(
+        record(reading.pins) &&
+          Object.entries(reading.pins).every(
+            ([id, index]) => stableId(id) && integer(index) && index < READING_PIN_COLORS,
+          ),
+      );
+      assert(
+        list(reading.open) &&
+          reading.open.every(stableId) &&
+          new Set(reading.open).size === reading.open.length,
+      );
+      assert(
+        record(reading.free) &&
+          Object.entries(reading.free).every(([id, position]) => stableId(id) && point(position)),
+      );
+    }
     for (const [id, node] of Object.entries(view.nodes)) {
       if (nodes.get(id)?.canvasId !== view.canvasId) continue;
       assert(

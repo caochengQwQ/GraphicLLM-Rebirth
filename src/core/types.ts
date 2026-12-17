@@ -142,6 +142,16 @@ export interface NodeViewState {
   rotation: 0 | 90 | 180 | 270;
 }
 
+export interface ReadingViewState {
+  nodeId: string;
+  zoom: number;
+  fit: boolean;
+  scrollTop: number;
+  pins: Record<string, number>;
+  open: string[];
+  free: Record<string, Point>;
+}
+
 export interface CanvasViewState {
   canvasId: string;
   viewport: { x: number; y: number; zoom: number };
@@ -152,6 +162,7 @@ export interface CanvasViewState {
   dockOffsets: { left: number; right: number };
   dockBaselines: Record<string, number>;
   referenceOpacity: number;
+  reading?: ReadingViewState;
 }
 
 export interface Draft {

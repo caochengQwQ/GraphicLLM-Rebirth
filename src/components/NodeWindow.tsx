@@ -11,6 +11,7 @@ import {
 } from 'react';
 import {
   Archive,
+  BookOpen,
   Copy,
   Pencil,
   ArrowUpRight,
@@ -36,6 +37,7 @@ import type {
 } from '../core/types';
 import { MODEL_REQUIRED, NODE_SIZES, lastAnswered, wholeSource } from '../core/types';
 import { store, useNode, useNodeDraft, useNodeRun, useNodeView } from '../core/store';
+import { enterReading } from './reading/readingActions';
 import { canCollapse } from '../core/graph';
 import { PdfView } from './PdfView';
 import { FloatingMenu } from './FloatingMenu';
@@ -312,6 +314,12 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
             className="node-menu"
             label={node.title}
           >
+            {!dialog && (
+              <button onClick={() => enterReading(canvasId, nodeId)}>
+                <BookOpen size={15} />
+                阅读
+              </button>
+            )}
             {(!dialog || dock) && !readOnly && (
               <div className="dock-options" role="group" aria-label="停靠">
                 {(
@@ -459,7 +467,12 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
                 opacity={opacity}
               >
                 {node.imageAssetId && (
-                  <AssetImage hash={node.imageAssetId} className="node-attached-image" alt={node.title} />
+                  <AssetImage
+                    hash={node.imageAssetId}
+                    className="node-attached-image"
+                    alt={node.title}
+                    inkSource={node.id}
+                  />
                 )}
               </NodeMaterial>
             )}

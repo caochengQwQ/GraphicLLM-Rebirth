@@ -4,6 +4,9 @@ import { openCaptureWindow } from './services/capture';
 import { store, useWorkspaceSelector } from './core/store';
 import { resolveFocusScope } from './core/shortcuts';
 import type { WorkspaceSession } from './services/persistence';
+import { ReadingView } from './components/reading/ReadingView';
+import { leaveReading } from './components/reading/readingActions';
+import { usePenSettings } from './components/canvas/useInkGestures';
 import { CanvasView } from './components/CanvasView';
 import {
   AddSourceDialog,
@@ -46,6 +49,9 @@ export function App({
   const { workspace, canvasesById, nodesById } = graph;
   const canvas = store.getCanvas(workspace.activeCanvasId);
   if (!canvas) throw new Error('找不到问题节点。');
+  const pen = usePenSettings();
+  const { reading } = canvas.view;
+  const doc = reading && nodesById[reading.nodeId];
   const canvases = Object.values(canvasesById);
   const [dialog, setDialog] = useState<'add' | 'model' | 'settings' | 'help' | 'export' | null>(null);
   const [toast, setToast] = useState('');
@@ -190,7 +196,13 @@ export function App({
               <BriefcaseBusiness size={20} />
               <span>工作区</span>
             </button>
-            <button className={page === 'canvas' ? 'active' : ''} onClick={() => setPage('canvas')}>
+            <button
+              className={page === 'canvas' ? 'active' : ''}
+              onClick={() => {
+                leaveReading(canvas.id);
+                setPage('canvas');
+              }}
+            >
               <LayoutGrid size={20} />
               <span>画布</span>
             </button>
@@ -230,8 +242,25 @@ export function App({
           />
         )}
         <main className="main-panel">
-          {page === 'canvas' ? (
+          {page === 'canvas' &&
+          reading &&
+          doc?.kind === 'document' &&
+          doc.canvasId === canvas.id &&
+          !doc.archivedAt ? (
+            <ReadingView
+              key={doc.id}
+              canvas={canvas}
+              doc={doc}
+              reading={reading}
+              pen={pen}
+              readOnly={readOnly}
+              configured={configured}
+              onSend={(id, retry) => void send(canvas.id, id, retry)}
+              onError={showToast}
+            />
+          ) : page === 'canvas' ? (
             <CanvasView
+              pen={pen}
               canvas={canvas}
               focusId={focusId}
               onFocus={setFocusId}

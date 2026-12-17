@@ -1,3 +1,4 @@
+import { leaveReading } from '../components/reading/readingActions';
 import { flushSync } from 'react-dom';
 import type { ExportFormat } from '../components/ExportDialog';
 import { printExport } from '../components/PrintDocument';
@@ -56,7 +57,11 @@ export async function runExport(
   } else if (format === 'pdf') {
     await printExport(content, pages, filename);
   } else {
-    if (page !== 'canvas') flushSync(() => setPage('canvas'));
+    if (page !== 'canvas' || canvas.view.reading)
+      flushSync(() => {
+        leaveReading(canvas.id);
+        setPage('canvas');
+      });
     const stage = document.querySelector<HTMLElement>('.canvas');
     if (!stage) throw new Error('无法读取本地工作区');
     const blob = await encodeCanvasImage(

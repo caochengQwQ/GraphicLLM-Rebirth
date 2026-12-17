@@ -87,8 +87,31 @@ export function reconcileInteractionState(state: InteractionState, doc: GraphDoc
   };
 }
 
+function cleanReading(view: CanvasViewState, nodes: GraphDocument['nodesById']) {
+  const { reading } = view;
+  if (!reading) return view;
+  const doc = nodes[reading.nodeId];
+  if (doc?.canvasId !== view.canvasId || doc.kind !== 'document' || doc.archivedAt)
+    return { ...view, reading: undefined };
+  const valid = (id: string) => {
+    const node = nodes[id];
+    return node?.canvasId === view.canvasId && node.kind === 'dialog' && !node.archivedAt;
+  };
+  const { pins, open, free } = reading;
+  if (open.every(valid) && Object.keys(pins).every(valid) && Object.keys(free).every(valid)) return view;
+  return {
+    ...view,
+    reading: {
+      ...reading,
+      pins: Object.fromEntries(Object.entries(pins).filter(([id]) => valid(id))),
+      open: open.filter(valid),
+      free: Object.fromEntries(Object.entries(free).filter(([id]) => valid(id))),
+    },
+  };
+}
+
 export function cleanView(view: CanvasViewState, nodes: GraphDocument['nodesById']) {
-  let next = view;
+  let next = cleanReading(view, nodes);
   const exists = (id: string) => nodes[id]?.canvasId === view.canvasId;
   for (const side of dockSides) {
     const id = next.dock[side];
@@ -415,6 +438,15 @@ export class WorkspaceStore {
     );
   }
 
+  discardNode(canvasId: string, nodeId: string) {
+    const { document, interaction } = this.state;
+    if (interaction.readOnly || document.nodesById[nodeId]?.canvasId !== canvasId) return;
+    const canvas = this.getCanvas(canvasId);
+    if (!canvas) return;
+    this.history.prune(canvasId, (op) => op.table === 'nodes' && op.id === nodeId);
+    this.applyPatches([{ op: 'delete', table: 'nodes', id: nodeId }], [canvas]);
+  }
+
   private applyPatches(ops: PatchOp[], canvases: Canvas[], workspace = this.state.document.workspace) {
     if (!ops.length) return;
     const writes: StoreWrite[] = [];
@@ -456,7 +488,7 @@ export class WorkspaceStore {
     for (const before of canvases) {
       const after = this.getCanvas(before.id);
       if (!after) continue;
-      let view = after.view;
+      let view = cleanReading(after.view, nodesById);
       for (const side of dockSides) {
         const id = view.dock[side];
         const node = id ? nodesById[id] : undefined;

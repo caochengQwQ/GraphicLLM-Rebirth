@@ -1,0 +1,136 @@
+import { useEffect, type CSSProperties } from 'react';
+import { MessageCircle } from 'lucide-react';
+import { groupReadingTags, nearestPinnedAnchor, partitionEdgeCapsules } from '../../core/reading';
+import type { ReadingViewState } from '../../core/types';
+import { readingColor, type Anchor } from './ReadingPaper';
+import { ReadingPopover, type DialogOptions } from './ReadingPopover';
+import type { ReadingViewport } from './useReadingViewport';
+import type { readingActions } from './readingActions';
+
+type Direction = 'above' | 'below';
+export function ReadingDialogs({
+  anchors,
+  reading,
+  view,
+  actions,
+  focus,
+  onHover,
+  ...options
+}: DialogOptions & {
+  anchors: Anchor[];
+  reading: ReadingViewState;
+  view: ReadingViewport;
+  actions: ReturnType<typeof readingActions>;
+  focus?: string;
+  onHover: (id?: string) => void;
+}) {
+  const { pins, open } = reading;
+  const { top, height, zoom, jump } = view;
+  const bottom = top + height;
+  const items = anchors.map((anchor) => ({
+    ...anchor,
+    anchorY: view.pageInset + anchor.y * zoom,
+    colorIndex: pins[anchor.dialogId],
+  }));
+  const byId = new Map(items.map((item) => [item.dialogId, item]));
+  const edges = partitionEdgeCapsules(
+    items.filter((item) => item.colorIndex !== undefined),
+    top,
+    bottom,
+  );
+  const visible = items.filter((item) => item.anchorY >= top && item.anchorY <= bottom);
+  const edgeOf = (y: number) => (y < top ? 'above' : y > bottom ? 'below' : undefined);
+  useEffect(() => {
+    if (!view.ready || reading.zoom !== zoom || Math.abs((view.scroll.current?.scrollTop ?? 0) - top) > 1)
+      return;
+    const hidden = items.filter(
+      (item) => item.colorIndex === undefined && open.includes(item.dialogId) && edgeOf(item.anchorY),
+    );
+    if (hidden.length) actions.close(hidden.map((item) => item.dialogId));
+  }, [anchors, open, pins, top, height, zoom, reading.zoom]);
+
+  const capsule = (group: { dialogId: string; anchorY: number }[], y: number, direction?: Direction) => {
+    if (!group.length) return null;
+    const arrow = direction === 'above' ? '跳回上方最近的固定原文' : '跳到下方最近的固定原文';
+    return (
+      <div
+        key={direction ?? group[0].dialogId}
+        className="reading-capsule"
+        data-edge={direction}
+        style={
+          {
+            '--tag-x': view.x + view.pageWidth + 'px',
+            '--count': group.length + Number(!!direction),
+            top: direction ? undefined : y - top,
+          } as CSSProperties
+        }
+      >
+        {direction && (
+          <button
+            aria-label={arrow}
+            title={arrow}
+            style={group.length === 1 ? readingColor(pins[group[0].dialogId]) : undefined}
+            onClick={() => {
+              const nearest = nearestPinnedAnchor(group, direction, top, bottom);
+              if (nearest) jump(nearest.anchorY);
+            }}
+          >
+            {direction === 'above' ? '↑' : '↓'}
+          </button>
+        )}
+        {group.map(({ dialogId: id }) => {
+          const item = byId.get(id);
+          return (
+            item && (
+              <button
+                key={id}
+                aria-label={item.title}
+                title={item.title}
+                aria-expanded={open.includes(id)}
+                data-reading-tag={id}
+                data-pinned={item.colorIndex !== undefined}
+                style={readingColor(item.colorIndex)}
+                onMouseEnter={() => onHover(id)}
+                onMouseLeave={() => onHover()}
+                onClick={() => actions.toggle(id)}
+              >
+                <MessageCircle size={16} />
+              </button>
+            )
+          );
+        })}
+      </div>
+    );
+  };
+  return (
+    <>
+      {groupReadingTags(visible).map((group) => capsule(group.items, group.y))}
+      {capsule(edges.above, 0, 'above')}
+      {capsule(edges.below, 0, 'below')}
+      {open.map((id) => {
+        const item = byId.get(id);
+        if (!item) return null;
+        const edge = edgeOf(item.anchorY);
+        if (edge && item.colorIndex === undefined) return null;
+        return (
+          <ReadingPopover
+            key={id}
+            {...options}
+            anchor={item}
+            color={item.colorIndex}
+            free={reading.free[id]}
+            edge={edge}
+            focus={focus === id}
+            onJump={() => jump(item.anchorY)}
+            onClose={() => {
+              onHover();
+              actions.close([id]);
+            }}
+            onPin={(point) => actions.pin(id, point)}
+            onHover={onHover}
+          />
+        );
+      })}
+    </>
+  );
+}

@@ -97,7 +97,7 @@ export function useLayoutDrag(
 
   const resizeDock = (drag: DockDrag, point: Point) => {
     const delta = (point.x - drag.start.x) * (drag.side === 'right' ? -1 : 1);
-    const amount = Math.max(160, Math.min(view.size.width * 0.4, drag.width + delta));
+    const amount = Math.max(160, Math.min(view.size.width * 0.7, drag.width + delta));
     store.view(view.canvas.id, (current) =>
       current.dockSize[drag.side] === amount
         ? current

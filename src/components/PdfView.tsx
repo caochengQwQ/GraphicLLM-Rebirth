@@ -30,7 +30,7 @@ function pageGeometry(node: GraphNode, view: NodeViewState, page: PdfPageObject)
   };
 }
 
-const PdfPage = memo(
+export const PdfPage = memo(
   function PdfPage({
     node,
     doc,
@@ -218,27 +218,9 @@ const PdfPage = memo(
     a.view.pdfZoom === b.view.pdfZoom,
 );
 
-export function PdfView({
-  node,
-  update,
-  view,
-  selection,
-  references,
-  opacity,
-  readOnly,
-}: {
-  node: GraphNode;
-  update: (patch: Partial<NodeViewState>) => void;
-  view: NodeViewState;
-  selection?: SourceSelection;
-  references: ReferenceHighlight[];
-  opacity: number;
-  readOnly: boolean;
-}) {
+export function usePdfDocument(node: GraphNode, readOnly: boolean) {
   const [doc, setDoc] = useState<PdfDocumentObject>();
   const [error, setError] = useState('');
-  const scroll = useRef<HTMLDivElement>(null);
-  const pageTops = useRef<number[]>([]);
   useEffect(() => {
     let cancelled = false,
       opened: PdfDocumentObject | undefined;
@@ -267,6 +249,29 @@ export function PdfView({
       if (document) void pdfEngine().then((engine) => engine.closeDocument(document).toPromise());
     };
   }, [node.assetId, readOnly]);
+  return { doc, error };
+}
+
+export function PdfView({
+  node,
+  update,
+  view,
+  selection,
+  references,
+  opacity,
+  readOnly,
+}: {
+  node: GraphNode;
+  update: (patch: Partial<NodeViewState>) => void;
+  view: NodeViewState;
+  selection?: SourceSelection;
+  references: ReferenceHighlight[];
+  opacity: number;
+  readOnly: boolean;
+}) {
+  const scroll = useRef<HTMLDivElement>(null);
+  const pageTops = useRef<number[]>([]);
+  const { doc, error } = usePdfDocument(node, readOnly);
   useLayoutEffect(() => {
     const element = scroll.current;
     if (!element || !doc) return;
