@@ -3,6 +3,7 @@ import { displayOffset, dockSide } from '../../core/docking';
 import {
   autoDetourRoute,
   chooseEdgeSides,
+  chooseSelectionSide,
   curve,
   curveMidpoint,
   curvePointAt,
@@ -19,6 +20,7 @@ import { store } from '../../core/store';
 import {
   NODE_SIZES,
   type ArrowState,
+  type EdgePort,
   type InputSource,
   type Point,
   type Rect,
@@ -36,11 +38,51 @@ import type { AnchorField } from './useLayoutDrag';
 import type { PointerRouter } from './usePointerRouter';
 import './edgeAnchors.css';
 
-type Anchor = Point & { clipped: boolean; dir: EdgeDir };
+type Anchor = Point & { clipped: boolean; dir: Point | EdgeDir };
 const arrowhead = 'M 0 0 L 9 4.5 L 0 9 L 2.2 4.5 Z';
+const esc = (v: string) => (typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(v) : v);
 
 const nodeElement = (view: DockingView, id: string) =>
-  view.root.current?.querySelector<HTMLElement>(`.node-window[data-node-id="${CSS.escape(id)}"]`);
+  view.root.current?.querySelector<HTMLElement>(`.node-window[data-node-id="${esc(id)}"]`);
+
+export function selectionAnchorClientRect(
+  view: Pick<DockingView, 'root'> & { pageIndexOf: (id: string) => number | undefined },
+  source: InputSource,
+  referenceId?: string,
+): { rect: Rect; body: Rect; clipped: boolean } | undefined {
+  if (source.selection.kind === 'whole') return undefined;
+  const rootEl = view.root.current;
+  if (!rootEl || typeof rootEl.querySelector !== 'function') return undefined;
+  const element = rootEl.querySelector<HTMLElement>(
+    `.node-window[data-node-id="${esc(source.sourceId)}"]`,
+  );
+  const nodeRect = element?.getBoundingClientRect();
+  if (!element || !nodeRect) return undefined;
+  const body = element.querySelector('.node-scroll,.pdf-scroll')?.getBoundingClientRect() ?? nodeRect;
+  const isPdf = Boolean(element.querySelector('.pdf-scroll'));
+  const pageIndex = source.selection.pageIndex ?? view.pageIndexOf(source.sourceId) ?? 0;
+  const surface = findSurface(source.sourceId, isPdf ? pageIndex : undefined, source.selection.turnId, element);
+  const highlight = referenceId && surface?.querySelector(`[data-reference-id="${esc(referenceId)}"]`);
+  const highlightRect = highlight ? highlight.getBoundingClientRect() : undefined;
+  const raw =
+    highlightRect?.width && highlightRect.height
+      ? highlightRect
+      : surface && selectionRect(surface, source.selection);
+  if (!raw || !raw.width || !raw.height) return undefined;
+  const bottom = body.y + body.height;
+  const rightEdge = body.x + body.width;
+  const clipped =
+    raw.y + raw.height <= body.y || raw.y >= bottom || raw.x + raw.width <= body.x || raw.x >= rightEdge;
+  const x1 = Math.max(body.x, raw.x);
+  const y1 = Math.max(body.y, raw.y);
+  const x2 = Math.min(rightEdge, raw.x + raw.width);
+  const y2 = Math.min(bottom, raw.y + raw.height);
+  return {
+    rect: { x: x1, y: y1, width: Math.max(1, x2 - x1), height: Math.max(1, y2 - y1) },
+    body,
+    clipped,
+  };
+}
 
 export function sourceAnchor(
   view: DockingView,
@@ -48,6 +90,7 @@ export function sourceAnchor(
   toward?: Point,
   referenceId?: string,
   forcedRight?: boolean,
+  fromPort?: EdgePort,
 ): Anchor | undefined {
   const element = nodeElement(view, source.sourceId);
   const rect = element?.getBoundingClientRect();
@@ -57,23 +100,43 @@ export function sourceAnchor(
   const right =
     forcedRight ?? (side ? side === 'left' : !toward || view.toClient(toward).x >= rect.x + rect.width / 2);
   const { selection } = source;
+  if (selection.kind !== 'whole') {
+    const sel = selectionAnchorClientRect(
+      { root: view.root, pageIndexOf: (id) => view.canvas.view.nodes[id]?.pageIndex },
+      source,
+      referenceId,
+    );
+    if (sel && !sel.clipped) {
+      if (fromPort) {
+        return {
+          ...view.toWorld(edgePortPoint(sel.rect, fromPort, 2)),
+          clipped: false,
+          dir: edgeSideNormal(fromPort.side),
+        };
+      }
+      const towardClient = toward
+        ? view.toClient(toward)
+        : { x: right ? rect.x + rect.width + 200 : rect.x - 200, y: sel.rect.y + sel.rect.height / 2 };
+      const adaptiveSide = chooseSelectionSide(sel.rect, towardClient);
+      return {
+        ...view.toWorld(edgePortPoint(sel.rect, { side: adaptiveSide, offset: 0.5 }, 2)),
+        clipped: false,
+        dir: edgeSideNormal(adaptiveSide),
+      };
+    }
+    const anchor = edgeAnchor(rect, body, sel ? sel.rect : body, right);
+    return { ...view.toWorld(anchor), clipped: sel ? sel.clipped : anchor.clipped, dir: right ? 1 : -1 };
+  }
   const isPdf = Boolean(element.querySelector('.pdf-scroll'));
   const pageIndex = selection.pageIndex ?? view.canvas.view.nodes[source.sourceId]?.pageIndex ?? 0;
   const surface = findSurface(source.sourceId, isPdf ? pageIndex : undefined, selection.turnId, element);
-  const highlight = referenceId && surface?.querySelector(`[data-reference-id="${CSS.escape(referenceId)}"]`);
-  const highlightRect = highlight ? highlight.getBoundingClientRect() : undefined;
-  const selectionBox =
-    selection.kind === 'whole'
-      ? isPdf
-        ? selection.pageIndex !== undefined
-          ? surface?.closest('.pdf-page-frame')?.getBoundingClientRect()
-          : rect
-        : selection.turnId
-          ? surface?.getBoundingClientRect()
-          : rect
-      : highlightRect?.width && highlightRect.height
-        ? highlightRect
-        : surface && selectionRect(surface, selection);
+  const selectionBox = isPdf
+    ? selection.pageIndex !== undefined
+      ? surface?.closest('.pdf-page-frame')?.getBoundingClientRect()
+      : rect
+    : selection.turnId
+      ? surface?.getBoundingClientRect()
+      : rect;
   const anchor = edgeAnchor(rect, body, selectionBox || body, right);
   return { ...view.toWorld(anchor), clipped: anchor.clipped, dir: right ? 1 : -1 };
 }
@@ -91,19 +154,21 @@ function measureEdge(view: DockingView, edge: VisibleEdge) {
   const { fromRight, toRight } = chooseEdgeSides(fromRect, rect, fromDock, toDock);
   const fromPort = edge.collapsedIds.length ? undefined : edge.reference.fromAnchor;
   const toPort = edge.reference.toAnchor;
-  const from = fromPort
-    ? {
-        ...view.toWorld(edgePortPoint(fromRect, fromPort)),
-        dir: edgeSideNormal(fromPort.side),
-        clipped: false,
-      }
-    : sourceAnchor(
-        view,
-        { sourceId: edge.from.id, selection: edge.reference.selection },
-        { x: target.x + target.width / 2, y: target.y + target.height / 2 },
-        edge.reference.id,
-        fromRight,
-      );
+  const from =
+    fromPort && edge.reference.selection.kind === 'whole'
+      ? {
+          ...view.toWorld(edgePortPoint(fromRect, fromPort)),
+          dir: edgeSideNormal(fromPort.side),
+          clipped: false,
+        }
+      : sourceAnchor(
+          view,
+          { sourceId: edge.from.id, selection: edge.reference.selection },
+          { x: target.x + target.width / 2, y: target.y + target.height / 2 },
+          edge.reference.id,
+          fromRight,
+          fromPort,
+        );
   if (!from) return;
   const targetScale = toDock ? 1 : view.canvas.view.viewport.zoom;
   const inlet = {

@@ -86,7 +86,7 @@ export function rotateRect(rect: Rect, rotation: number): Rect {
 }
 export type EdgeDir = -1 | 1;
 
-type EdgeDirection = EdgeDir | EdgeSide | Point;
+export type EdgeDirection = EdgeDir | EdgeSide | Point;
 
 export function edgeSideNormal(side: EdgeSide): Point {
   switch (side) {
@@ -165,6 +165,19 @@ export function chooseEdgeSides(
   }
   const fromRight = from.x + from.width <= to.x;
   return { fromRight, toRight: !fromRight };
+}
+
+export function chooseSelectionSide(sel: Rect, toward: Point): EdgeSide {
+  const cx = sel.x + sel.width / 2;
+  const cy = sel.y + sel.height / 2;
+  const dx = toward.x - cx;
+  const dy = toward.y - cy;
+  const hw = Math.max(1, sel.width / 2);
+  const hh = Math.max(1, sel.height / 2);
+  if (Math.abs(dx) / hw >= Math.abs(dy) / hh) {
+    return dx >= 0 ? 'right' : 'left';
+  }
+  return dy >= 0 ? 'bottom' : 'top';
 }
 
 const normal = (dir: EdgeDirection) =>

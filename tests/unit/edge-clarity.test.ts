@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { curvePointAt, nearestCurveT, rectsOverlap } from '../../src/core/geometry';
+import { chooseSelectionSide, curvePointAt, nearestCurveT, rectsOverlap } from '../../src/core/geometry';
 
 describe('edge clarity geometry', () => {
   it('evaluates curvePointAt endpoints and midpoint cleanly', () => {
@@ -28,5 +28,13 @@ describe('edge clarity geometry', () => {
     expect(
       rectsOverlap({ x: 0, y: 0, width: 100, height: 100 }, { x: 120, y: 0, width: 100, height: 100 }),
     ).toBe(false);
+  });
+
+  it('chooses adaptive 4-side exit on selection highlights', () => {
+    const sel = { x: 100, y: 100, width: 200, height: 80 };
+    expect(chooseSelectionSide(sel, { x: 500, y: 140 })).toBe('right');
+    expect(chooseSelectionSide(sel, { x: 0, y: 140 })).toBe('left');
+    expect(chooseSelectionSide(sel, { x: 200, y: 10 })).toBe('top');
+    expect(chooseSelectionSide(sel, { x: 200, y: 300 })).toBe('bottom');
   });
 });
