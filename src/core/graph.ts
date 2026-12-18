@@ -1,5 +1,6 @@
 import {
   makeNode,
+  questionDefaultSize,
   uid,
   wholeSource,
   NODE_SIZES,
@@ -40,23 +41,29 @@ export function floatingRects(canvas: Canvas, excludeId?: string): Array<Rect & 
 }
 
 /** Place a question near its inputs without rearranging existing windows. */
-export function vacantQuestionPosition(canvas: Canvas, sources: InputSource[]): Point;
+export function vacantQuestionPosition(
+  canvas: Canvas,
+  sources: InputSource[],
+  visible?: undefined,
+  preferred?: undefined,
+  size?: { width: number; height: number },
+): Point;
 export function vacantQuestionPosition(
   canvas: Canvas,
   sources: InputSource[],
   visible: Rect,
   preferred?: Point,
-  width?: number,
+  size?: { width: number; height: number },
 ): Point | undefined;
 export function vacantQuestionPosition(
   canvas: Canvas,
   sources: InputSource[],
   visible?: Rect,
   preferred?: Point,
-  width = NODE_SIZES.M.width,
+  size = questionDefaultSize(sources),
 ): Point | undefined {
   const nodes = floatingRects(canvas);
-  const { height } = NODE_SIZES.M;
+  const { width, height } = size;
   if (visible) {
     if (visible.width < width || visible.height < height) return;
     const gap = 20 / canvas.view.viewport.zoom;
@@ -206,10 +213,15 @@ export function vacantPositionNear(
   return { x: Math.max(preferred.x, ...nodes.map((node) => node.x + node.width + 80)), y: preferred.y };
 }
 
-export function createQuestion(canvas: Canvas, sources: InputSource[], at: Point): GraphNode {
+export function createQuestion(
+  canvas: Canvas,
+  sources: InputSource[],
+  at: Point,
+  { width, height } = questionDefaultSize(sources),
+): GraphNode {
   const node = makeNode('dialog', at);
   node.references = uniqueSources(sources).map((source) => ({ ...source, id: uid() }));
-  return { ...node, canvasId: canvas.id };
+  return { ...node, width, height, canvasId: canvas.id };
 }
 
 export function editTurnContext(node: GraphNode, turnId: string) {

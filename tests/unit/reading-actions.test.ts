@@ -53,6 +53,7 @@ it('选区写入文档右侧，关闭空对话保留其他历史，分屏清除�
   store.node(id, doc.id, { title: '新标题' });
   const first = actions().ask(source, 0.5);
   const createdFirst = store.get().document.nodesById[first];
+  expect(createdFirst).toMatchObject({ width: 360, height: 260 });
   expect(createdFirst.x).toBeGreaterThanOrEqual(doc.x + doc.width + 80);
   expect(createdFirst.references).toMatchObject([source]);
   for (const other of canvas().nodes) {

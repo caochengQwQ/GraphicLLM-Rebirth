@@ -3,7 +3,7 @@ import { bounds, intersects } from './geometry';
 import { floatingRects, vacantPositionNear, vacantQuestionPosition } from './graph';
 import {
   NODE_MIN_SIZE,
-  NODE_SIZES,
+  questionDefaultSize,
   type Canvas,
   type DockSide,
   type InputSource,
@@ -17,8 +17,9 @@ export function referenceQuestionPlacement(
   sources: InputSource[],
   area: Rect,
   anchors: Point[],
-): { at: Point; width: number; viewport: Viewport } {
-  const { height } = NODE_SIZES.M;
+  baseSize = questionDefaultSize(sources),
+): { at: Point; width: number; height: number; viewport: Viewport } {
+  const { height } = baseSize;
   const viewport = canvas.view.viewport;
   const zoom = viewport.zoom;
   const visible = {
@@ -43,8 +44,9 @@ export function referenceQuestionPlacement(
   // 整卡引用在连最小卡片都放不下时，保留原有的居中浏览行为。
   const alignDock = side && (sources[0].selection.kind !== 'whole' || available >= NODE_MIN_SIZE.width);
   const width = alignDock
-    ? Math.max(NODE_MIN_SIZE.width, Math.min(NODE_SIZES.M.width, Math.floor(available)))
-    : NODE_SIZES.M.width;
+    ? Math.max(NODE_MIN_SIZE.width, Math.min(baseSize.width, Math.floor(available)))
+    : baseSize.width;
+  const size = { width, height };
   const preferred = {
     x:
       side === 'right'
@@ -61,9 +63,9 @@ export function referenceQuestionPlacement(
     sources,
     { ...visible, x: left, width: availWidth },
     preferred,
-    width,
+    size,
   );
-  if (vacancy) return { at: vacancy, width, viewport };
+  if (vacancy) return { at: vacancy, ...size, viewport };
   const expanded = {
     x: side ? visible.x - visible.width : preferred.x,
     y: visible.y - visible.height,
@@ -75,16 +77,16 @@ export function referenceQuestionPlacement(
     Math.max(expanded.width, width),
   );
   const at =
-    vacantQuestionPosition(canvas, sources, expanded, preferred, width) ??
-    vacantQuestionPosition(canvas, sources);
+    vacantQuestionPosition(canvas, sources, expanded, preferred, size) ??
+    vacantQuestionPosition(canvas, sources, undefined, undefined, size);
   // 扩区后只平移溢出的部分，卡片过高时将标题贴齐可用区顶边。
-  const revealed = revealInViewport(viewport, area, { ...at, width, height });
-  if (!alignDock && width * zoom <= area.width) return { at, width, viewport: revealed };
+  const revealed = revealInViewport(viewport, area, { ...at, ...size });
+  if (!alignDock && width * zoom <= area.width) return { at, ...size, viewport: revealed };
   // 停靠侧保留连线间距，过窄的整卡引用仍水平居中。
   const screenX = alignDock ? (preferred.x - visible.x) * zoom : (area.width - width * zoom) / 2;
   return {
     at,
-    width,
+    ...size,
     viewport: {
       ...revealed,
       x: area.x + screenX - at.x * zoom,

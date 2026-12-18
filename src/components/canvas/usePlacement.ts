@@ -8,7 +8,13 @@ import {
 } from '../../core/graph';
 import { referenceQuestionPlacement } from '../../core/placement';
 import { store } from '../../core/store';
-import { wholeSource, type ArrowState, type InputSource, type Point } from '../../core/types';
+import {
+  questionDefaultSize,
+  wholeSource,
+  type ArrowState,
+  type InputSource,
+  type Point,
+} from '../../core/types';
 import { persistSelectionSources } from '../../services/selection';
 import { sourceAnchor } from './EdgeLayer';
 import type { DockingView } from './useDockingView';
@@ -41,7 +47,7 @@ export function usePlacement(
     if (arrow().kind !== 'idle') setArrow({ kind: 'idle' });
   };
 
-  const questionPlacement = (sources: InputSource[]) => {
+  const questionPlacement = (sources: InputSource[], baseSize?: { width: number; height: number }) => {
     const { insets } = view.dock;
     const middle = view.size.width - insets.left - insets.right;
     const margin = Math.min(16, middle * 0.04);
@@ -61,6 +67,7 @@ export function usePlacement(
       sources,
       area,
       sources.flatMap((source) => sourceAnchor(view, source) ?? []),
+      baseSize,
     );
   };
 
@@ -83,8 +90,8 @@ export function usePlacement(
         if (!isActive(token)) return;
         const canvas = store.getCanvas(canvasId);
         if (!canvas || sourceProblem(canvas, saved)) return;
-        const { at, width, viewport } = questionPlacement(saved);
-        const node = { ...createQuestion(canvas, saved, at), width };
+        const { at, viewport, ...size } = questionPlacement(saved);
+        const node = createQuestion(canvas, saved, at, size);
         store.canvas(canvasId, (current) => ({ ...current, nodes: [...current.nodes, node] }));
         if (viewport !== canvas.view.viewport) view.updateViewport(viewport);
         window.getSelection()?.removeAllRanges();
@@ -101,8 +108,14 @@ export function usePlacement(
     if (store.get().interaction.readOnly || node?.canvasId !== canvasId || node.archivedAt) return;
     const edit = editTurnContext(node, turnId);
     if (!edit) return;
-    const { at, width, viewport } = questionPlacement([wholeSource(node, turnId)]);
-    const branch = { ...createQuestion(view.canvas, edit.sources, at), width, frozenInputs: edit.frozenInputs };
+    const { at, viewport, ...size } = questionPlacement(
+      [wholeSource(node, turnId)],
+      questionDefaultSize(edit.sources),
+    );
+    const branch = {
+      ...createQuestion(view.canvas, edit.sources, at, size),
+      frozenInputs: edit.frozenInputs,
+    };
     store.canvas(canvasId, (canvas) => ({ ...canvas, nodes: [...canvas.nodes, branch] }));
     store.draft(branch.id, edit.turn.question, edit.turn.imageAssetIds);
     if (viewport !== view.view().viewport) view.updateViewport(viewport);

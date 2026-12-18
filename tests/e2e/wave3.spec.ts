@@ -25,7 +25,7 @@ async function draw(page: Page, points: Point[], steps = 5) {
   await page.mouse.up();
 }
 
-test('follow-ups stay in one dialog and streaming respects the chosen fixed size', async ({ page }) => {
+test('单来源默认使用 S，流式输出和回答完成后尺寸不变，追问保留在同一对话', async ({ page }) => {
   await loadReadingWorkspace(page, workspaceFixture());
   let release = () => {};
   const reply = new Promise<void>((resolve) => {
@@ -42,9 +42,6 @@ test('follow-ups stay in one dialog and streaming respects the chosen fixed size
   await expect(dialog).toHaveCount(1);
   const id = await dialog.getAttribute('data-node-id');
   const card = page.locator(`[data-node-id="${id}"]`);
-  await expect(card).toHaveCSS('width', '520px');
-  await expect(card).toHaveCSS('height', '480px');
-  await card.getByRole('button', { name: 'S', exact: true }).click();
   await expect(card).toHaveCSS('width', '360px');
   await expect(card).toHaveCSS('height', '260px');
   await card.getByRole('textbox').fill('First question');
@@ -57,6 +54,7 @@ test('follow-ups stay in one dialog and streaming respects the chosen fixed size
     release();
   }
   await expect(card).toHaveAttribute('data-status', 'answered');
+  await expect(card).toHaveCSS('width', '360px');
   await expect(card).toHaveCSS('height', '260px');
   await expect(card.locator('.chat-composer')).toHaveCount(0);
   const reopen = card.getByRole('button', { name: '继续追问', exact: true });
@@ -93,6 +91,31 @@ test('follow-ups stay in one dialog and streaming respects the chosen fixed size
   expect(turn?.status).toBe('answered');
   expect(saved?.turns[0]).toEqual(turn);
   expect(saved?.turns[1].question).toBe('Second question');
+});
+
+test('分屏连续引出两张 S 卡片，第一张保持原位且两张都完整可见', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1180 });
+  const fixture = readingWorkspace();
+  const [source] = fixture.nodes;
+  recordSequence(fixture, [source]);
+  fixture.viewStates[0].dock = { left: source.id };
+  fixture.viewStates[0].dockSize.left = 720;
+  await loadReadingWorkspace(page, fixture);
+  const port = page.locator('.docked-left .output-port');
+  const cards = page.locator('[data-kind=dialog][data-status=draft]');
+  await port.click();
+  await expect(cards).toHaveCount(1);
+  const first = page.locator(`[data-node-id="${await cards.getAttribute('data-node-id')}"]`);
+  const initial = await first.boundingBox();
+  await page.locator('.docked-left .node-header').click();
+  await page.getByRole('button', { name: '引出提问', exact: true }).click();
+  await expect(cards).toHaveCount(2);
+  expect(await first.boundingBox()).toEqual(initial);
+  for (const card of await cards.all()) {
+    await expect(card).toHaveCSS('width', '360px');
+    await expect(card).toHaveCSS('height', '260px');
+    await expect(card).toBeInViewport({ ratio: 1 });
+  }
 });
 
 test('the turn menu branches from the chosen turn and editing preserves the original turns', async ({
@@ -171,7 +194,8 @@ test('an answered ancestor joins the ghost preview and another answer can join a
   await expect(page.locator('.placement-banner')).toHaveCount(1);
   await expect(page.locator('.placement-banner')).toContainText('点击画布放置联合提问');
   await expect(page.locator('.toast')).toHaveCount(0);
-  await expect(page.locator('.placement-ghost')).toHaveCount(1);
+  await expect(page.locator('.placement-ghost')).toHaveAttribute('width', '520');
+  await expect(page.locator('.placement-ghost')).toHaveAttribute('height', '480');
   await expect(page.locator('.arrow-preview')).toHaveCount(2);
   await page.locator('[data-node-id="other"] .node-heading').click();
   await expect(page.locator('.arrow-preview')).toHaveCount(3);
@@ -331,8 +355,8 @@ test('docked edge endpoints track actual highlights and clamp below the title ba
   const toolbar = (await page.locator('.canvas-toolbar').boundingBox())!;
   expect(toolbar.x + toolbar.width / 2).toBeCloseTo((sourceBox.x + sourceBox.width + rhs.x) / 2, 0);
   const mark = (await highlight.boundingBox())!;
-  await expect.poll(async () => (await from()).x).toBeCloseTo(mark.x + mark.width / 2, 0);
-  await expect.poll(async () => (await from()).y).toBeCloseTo(mark.y + mark.height, 0);
+  await expect.poll(async () => (await from()).x).toBeCloseTo(mark.x + mark.width, 0);
+  await expect.poll(async () => (await from()).y).toBeCloseTo(mark.y + mark.height / 2, 0);
   await scroll.evaluate((element) => {
     element.scrollTop = 350;
   });

@@ -3,7 +3,7 @@ import { dockRevealViewport } from '../../core/placement';
 import { allocatePinColor, defaultReadingView } from '../../core/reading';
 import { store } from '../../core/store';
 import {
-  NODE_SIZES,
+  questionDefaultSize,
   type Canvas,
   type GraphNode,
   type InputSource,
@@ -119,12 +119,14 @@ export function readingActions(canvas: Canvas, doc: GraphNode, reading: ReadingV
     if (!Object.hasOwn(nextPins, id)) close(open.filter((key) => key !== id && !Object.hasOwn(pins, key)));
   };
   const ask = (source: InputSource, relativeY: number) => {
+    const sources = [source];
+    const size = questionDefaultSize(sources);
     const at = vacantPositionNear(
       canvas,
       { x: doc.x + doc.width + 80, y: doc.y + relativeY * doc.height },
-      NODE_SIZES.M,
+      size,
     );
-    const dialog = createQuestion(canvas, [source], at);
+    const dialog = createQuestion(canvas, sources, at, size);
     store.canvas(canvas.id, (current) => ({ ...current, nodes: [...current.nodes, dialog] }), '引出提问');
     created.add(store.get().document.nodesById[dialog.id]);
     toggle(dialog.id);

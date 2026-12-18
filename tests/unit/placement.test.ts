@@ -25,13 +25,14 @@ it('avoids visible floating windows and keeps the camera when there is room', ()
   canvas.nodes = [source, right, obstacle];
   const area = { x: 265, y: 90, width: 970, height: 800 };
   const before = structuredClone(canvas);
-  const { at, viewport } = referenceQuestionPlacement(canvas, [wholeSource(source)], area, [
+  const { at, width, height, viewport } = referenceQuestionPlacement(canvas, [wholeSource(source)], area, [
     { x: 230, y: 170 },
   ]);
   expect(viewport).toEqual(before.view.viewport);
-  expect(intersects({ ...at, ...NODE_SIZES.M }, obstacle)).toBe(false);
+  expect({ width, height }).toEqual(NODE_SIZES.S);
+  expect(intersects({ ...at, width, height }, obstacle)).toBe(false);
   expect(at.x).toBeGreaterThanOrEqual(area.x);
-  expect(at.x + NODE_SIZES.M.width).toBeLessThanOrEqual(area.x + area.width);
+  expect(at.x + width).toBeLessThanOrEqual(area.x + area.width);
   expect(canvas).toEqual(before);
 });
 
@@ -43,7 +44,7 @@ it('pans to a vacancy at the existing zoom when the center is too narrow', () =>
     { x: 240, y: 400 },
   ]);
   expect(viewport.zoom).toBe(1);
-  expect(viewport.x + (at.x + NODE_SIZES.M.width / 2) * viewport.zoom).toBe(370);
+  expect(viewport.x + (at.x + NODE_SIZES.S.width / 2) * viewport.zoom).toBe(370);
 });
 
 it('locates a gap to the right of a floating source without changing zoom', () => {
@@ -67,11 +68,11 @@ it.each(['left', 'right'] as const)('114%% 缩放下 %s 停靠选区在窄分屏
   const source = canvas.nodes[0];
   canvas.view.dock = { [side]: source.id };
   canvas.view.viewport = { x: -91, y: 23, zoom: 1.14 };
-  const area = { x: 390, y: 130, width: 610, height: 680 };
+  const area = { x: 390, y: 130, width: 450, height: 680 };
   const obstacle = { ...createQuestion(canvas, [], { x: 400, y: 50 }), width: 600, height: 700 };
   for (const blocked of [false, true]) {
     canvas.nodes = blocked ? [source, obstacle] : [source];
-    const { at, width, viewport } = referenceQuestionPlacement(
+    const { at, width, height, viewport } = referenceQuestionPlacement(
       canvas,
       [{ sourceId: source.id, selection: { kind: 'rect', quote: '', pageIndex: 0 } }],
       area,
@@ -79,13 +80,14 @@ it.each(['left', 'right'] as const)('114%% 缩放下 %s 停靠选区在窄分屏
     );
     const left = at.x * viewport.zoom + viewport.x;
     const right = left + width * viewport.zoom;
+    expect({ width, height }).toEqual({ width: 338, height: 260 });
     expect(viewport.zoom).toBe(1.14);
     expect(side === 'left' ? left - area.x : area.x + area.width - right).toBeCloseTo(64);
     expect(left).toBeGreaterThanOrEqual(area.x - 0.01);
     expect(right).toBeLessThanOrEqual(area.x + area.width + 0.01);
     if (blocked) {
       expect(viewport).not.toEqual(canvas.view.viewport);
-      expect(intersects({ ...at, width, height: NODE_SIZES.M.height }, obstacle)).toBe(false);
+      expect(intersects({ ...at, width, height }, obstacle)).toBe(false);
     } else expect(viewport).toEqual(canvas.view.viewport);
   }
 });
@@ -100,16 +102,40 @@ function dockFixture(side?: DockSide) {
   return { records, doc, card, view, id: doc.canvasId };
 }
 
+it('分屏连续引出两张单来源 S 卡片时，视口不动且两张都完整可见', () => {
+  const { records, doc, view, id } = dockFixture('left');
+  records.nodes = [doc];
+  const canvas = new WorkspaceStore(records).getCanvas(id)!;
+  const area = { x: 256, y: 130, width: 550, height: 680 };
+  const sources = [wholeSource(doc)];
+  for (let i = 0; i < 2; i++) {
+    const { at, viewport, ...size } = referenceQuestionPlacement(canvas, sources, area, [{ x: 200, y: 150 }]);
+    expect(viewport).toEqual(view.viewport);
+    expect(size).toEqual({ width: 360, height: 260 });
+    canvas.nodes.push(createQuestion(canvas, sources, at, size));
+  }
+  const cards = floatingRects(canvas);
+  expect(cards).toHaveLength(2);
+  expect(intersects(cards[0], cards[1])).toBe(false);
+  const { x, y, zoom } = canvas.view.viewport;
+  for (const card of cards) {
+    expect(card.x * zoom + x).toBeGreaterThanOrEqual(area.x);
+    expect(card.y * zoom + y).toBeGreaterThanOrEqual(area.y);
+    expect((card.x + card.width) * zoom + x).toBeLessThanOrEqual(area.x + area.width);
+    expect((card.y + card.height) * zoom + y).toBeLessThanOrEqual(area.y + area.height);
+  }
+});
+
 it('下方新卡片部分可见时只平移溢出的距离，保留上方对话', () => {
   const { records, doc, card, view, id } = dockFixture('left');
-  const area = { x: 256, y: 130, width: 714, height: 800 };
+  const area = { x: 256, y: 130, width: 714, height: 590 };
   Object.assign(card, { x: 272, y: 96, width: 520, height: 240 });
   const canvas = new WorkspaceStore(records).getCanvas(id)!;
   const { at, viewport } = referenceQuestionPlacement(canvas, [wholeSource(doc)], area, [{ x: 200, y: 444 }]);
   expect(at.y).toBeGreaterThan(card.y + card.height);
   expect(viewport.x).toBe(view.viewport.x);
   expect(viewport.zoom).toBe(view.viewport.zoom);
-  expect((at.y + NODE_SIZES.M.height) * viewport.zoom + viewport.y).toBeCloseTo(area.y + area.height);
+  expect((at.y + NODE_SIZES.S.height) * viewport.zoom + viewport.y).toBeCloseTo(area.y + area.height);
   expect((card.y + card.height) * viewport.zoom + viewport.y).toBeGreaterThan(area.y);
 });
 
@@ -127,7 +153,7 @@ it.each([
   function Harness() {
     const docking = useDockingView(store.getCanvas(id)!, { current: null }, { current: null });
     placement = usePlacement(
-      { ...docking, toolbarHeight, size: { width: 1200, height: 270 } },
+      { ...docking, toolbarHeight, size: { width: 720, height: 270 } },
       focus,
       vi.fn(),
     );
@@ -141,6 +167,7 @@ it.each([
     const canvas = store.getCanvas(id)!;
     const { zoom, y } = canvas.view.viewport;
     expect(zoom).toBe(1.14);
+    expect(canvas.nodes[1]).toMatchObject({ width: 336, height: 260 });
     expect(canvas.nodes[1].y * zoom + y).toBeGreaterThan(barBottom);
   } finally {
     vi.unstubAllGlobals();

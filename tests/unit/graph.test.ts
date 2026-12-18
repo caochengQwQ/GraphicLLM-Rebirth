@@ -11,7 +11,7 @@ import {
 } from '../../src/core/graph';
 import { WorkspaceStore } from '../../src/core/store';
 import { buildContext } from '../../src/core/context';
-import { wholeSource } from '../../src/core/types';
+import { makeNode, wholeSource } from '../../src/core/types';
 import { readingWorkspace } from '../fixtures/reading';
 
 function fixture() {
@@ -22,13 +22,20 @@ function fixture() {
 }
 
 describe('arrow destination semantics', () => {
-  it('creates an empty dialog at the release point', () => {
+  it('空白新建对话保持 M 尺寸', () => {
+    const { canvas } = fixture();
+    const at = { x: 0, y: 0 };
+    expect(makeNode('dialog', at)).toMatchObject({ width: 520, height: 480 });
+    expect(createQuestion(canvas, [], at)).toMatchObject({ width: 520, height: 480 });
+  });
+
+  it('单来源拖拽在释放位置创建 S 尺寸的对话', () => {
     const { canvas, left } = fixture();
     const at = { x: 850, y: 740 };
     const result = resolveArrow(canvas, [wholeSource(left)], at);
     expect(result).toMatchObject({
       kind: 'created',
-      node: { ...at, turns: [], references: [{ sourceId: left.id }] },
+      node: { ...at, width: 360, height: 260, turns: [], references: [{ sourceId: left.id }] },
     });
   });
 
@@ -65,6 +72,7 @@ describe('arrow destination semantics', () => {
     if (result.kind !== 'placing') throw new Error('Expected joint placement');
     const placed = resolveArrow(canvas, result.sources, { x: 1100, y: 130 });
     if (placed.kind !== 'created') throw new Error('Expected a new dialog');
+    expect(placed.node).toMatchObject({ width: 520, height: 480 });
     const nodes = Object.fromEntries(canvas.nodes.map((node) => [node.id, node]));
     const context = buildContext(nodes, placed.node, 'Compare the sources');
     expect(context.ordered.filter(({ id }) => id === branch.turns[0].id)).toHaveLength(1);

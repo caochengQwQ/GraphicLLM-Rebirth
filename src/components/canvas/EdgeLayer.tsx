@@ -30,7 +30,7 @@ import type { VisibleEdge } from '../../core/graph';
 import { referenceColor, referenceColorSlot, REFERENCE_COLOR_COUNT } from '../../core/references';
 import { store } from '../../core/store';
 import {
-  NODE_SIZES,
+  questionDefaultSize,
   type ArrowState,
   type EdgePort,
   type InputSource,
@@ -713,7 +713,7 @@ function EdgeMarker({ id, color }: { id: string; color: string }) {
 export function ArrowPreview({ view, arrow }: { view: DockingView; arrow: ArrowState }) {
   if (arrow.kind === 'idle') return null;
   const v = view.canvas.view.viewport;
-  const size: Rect = { ...arrow.to, ...NODE_SIZES.M };
+  const size: Rect = { ...arrow.to, ...questionDefaultSize(arrow.sources) };
   const ghostCenter = { x: size.x + size.width / 2, y: size.y + size.height / 2 };
   const segments =
     arrow.kind === 'dragging' && arrow.sources.length === 1 && arrow.fromDir !== undefined

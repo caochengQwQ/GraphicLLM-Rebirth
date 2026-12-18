@@ -84,6 +84,10 @@ export interface Reference {
 
 export type InputSource = Pick<Reference, 'sourceId' | 'selection'>;
 
+export function questionDefaultSize(sources: readonly InputSource[]) {
+  return sources.length === 1 ? NODE_SIZES.S : NODE_SIZES.M;
+}
+
 export interface FrozenContextBlock {
   id: string;
   seq: number;
