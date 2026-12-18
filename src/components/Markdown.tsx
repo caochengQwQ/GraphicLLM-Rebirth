@@ -1,4 +1,4 @@
-import { memo, useState, type MouseEvent } from 'react';
+import { memo, useEffect, useState, useSyncExternalStore, type MouseEvent } from 'react';
 import ReactMarkdown, { defaultUrlTransform, type Components, type Options } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
@@ -7,8 +7,62 @@ import rehypeHighlight from 'rehype-highlight';
 import rehypeSlug from 'rehype-slug';
 import 'katex/dist/katex.min.css';
 
+export type MathEngine = 'katex' | 'mathjax';
+const MATH_ENGINE_KEY = 'graphicllm.mathEngine';
+const mathEngineListeners = new Set<() => void>();
+let cachedMathEngine: MathEngine = (() => {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(MATH_ENGINE_KEY) === 'mathjax'
+      ? 'mathjax'
+      : 'katex';
+  } catch {
+    return 'katex';
+  }
+})();
+
+export function getMathEngine(): MathEngine {
+  return cachedMathEngine;
+}
+
+export function setMathEngine(next: MathEngine) {
+  if (cachedMathEngine === next) return;
+  cachedMathEngine = next;
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(MATH_ENGINE_KEY, next);
+  } catch {
+    /* ignore storage failures */
+  }
+  for (const listener of mathEngineListeners) listener();
+}
+
+export function useMathEngine(): MathEngine {
+  return useSyncExternalStore(
+    (cb) => {
+      mathEngineListeners.add(cb);
+      return () => mathEngineListeners.delete(cb);
+    },
+    () => cachedMathEngine,
+    () => cachedMathEngine,
+  );
+}
+
+type Pluggable = NonNullable<Options['rehypePlugins']>[number];
+let cachedMathjaxPlugin: Pluggable | undefined;
+let mathjaxLoadPromise: Promise<Pluggable> | undefined;
+
+export function loadMathjaxPlugin(): Promise<Pluggable> {
+  if (cachedMathjaxPlugin) return Promise.resolve(cachedMathjaxPlugin);
+  if (!mathjaxLoadPromise) {
+    mathjaxLoadPromise = import('rehype-mathjax').then((mod) => {
+      cachedMathjaxPlugin = mod.default as Pluggable;
+      return cachedMathjaxPlugin;
+    });
+  }
+  return mathjaxLoadPromise;
+}
+
 const remarkPlugins: Options['remarkPlugins'] = [remarkGfm, remarkMath];
-const rehypePlugins: Options['rehypePlugins'] = [
+const katexRehypePlugins: Options['rehypePlugins'] = [
   [rehypeKatex, { trust: false, strict: 'ignore', maxExpand: 1000, maxSize: 20 }],
   [rehypeHighlight, { detect: false }],
   [rehypeSlug, { prefix: 'markdown-' }],
@@ -96,11 +150,30 @@ export const Markdown = memo(function Markdown({
   children: string;
   plainText?: boolean;
 }) {
+  const engine = useMathEngine();
+  const [mjxPlugin, setMjxPlugin] = useState<Pluggable | undefined>(() => cachedMathjaxPlugin);
+
+  useEffect(() => {
+    if (engine !== 'mathjax' || mjxPlugin) return;
+    let alive = true;
+    void loadMathjaxPlugin().then((plugin) => {
+      if (alive) setMjxPlugin(() => plugin);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [engine, mjxPlugin]);
+
   if (plainText) return <div className="plain-text-content">{children}</div>;
+  const activeRehypePlugins: Options['rehypePlugins'] =
+    engine === 'mathjax' && mjxPlugin
+      ? [mjxPlugin, [rehypeHighlight, { detect: false }], [rehypeSlug, { prefix: 'markdown-' }]]
+      : katexRehypePlugins;
+
   return (
     <ReactMarkdown
       remarkPlugins={remarkPlugins}
-      rehypePlugins={rehypePlugins}
+      rehypePlugins={activeRehypePlugins}
       components={components}
       urlTransform={(url, key) => (key === 'src' && embeddedImage.test(url) ? url : defaultUrlTransform(url))}
     >

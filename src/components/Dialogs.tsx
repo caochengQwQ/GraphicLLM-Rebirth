@@ -12,6 +12,7 @@ import {
 import { contextBranches } from '../core/context';
 import { DEFAULT_CONTEXT_WINDOW } from '../core/compression';
 import { AssetImage } from './AssetImage';
+import { setMathEngine, useMathEngine, type MathEngine } from './Markdown';
 import type { ImportMode } from '../services/workspaceFile';
 import type { Canvas, DocumentFormat, InputSource, ProviderSettings } from '../core/types';
 import { MODEL_REQUIRED } from '../core/types';
@@ -231,6 +232,7 @@ export function CanvasSettingsDialog({
   close: () => void;
 }) {
   const percent = Math.round(opacity * 100);
+  const mathEngine = useMathEngine();
   return (
     <Dialog title="设置" close={close}>
       <div className="reference-opacity">
@@ -245,6 +247,17 @@ export function CanvasSettingsDialog({
           value={percent}
           onChange={(event) => onChange(event.target.valueAsNumber / 100)}
         />
+      </div>
+      <div className="reference-opacity" style={{ marginTop: 14 }}>
+        <label htmlFor="math-engine-select">公式渲染引擎</label>
+        <select
+          id="math-engine-select"
+          value={mathEngine}
+          onChange={(event) => setMathEngine(event.target.value as MathEngine)}
+        >
+          <option value="katex">KaTeX（极速，默认）</option>
+          <option value="mathjax">MathJax（Typora 同款，高兼容）</option>
+        </select>
       </div>
       <div className="dialog-footer">
         <button className="ghost-button" onClick={onShortcuts}>

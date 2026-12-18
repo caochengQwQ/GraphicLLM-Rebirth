@@ -2864,3 +2864,19 @@ dialog.export-dialog {
     white-space: pre-wrap;
   }
 }
+
+/* MathJax SVG formula alignment */
+.prose mjx-container {
+  display: inline-block;
+  vertical-align: middle;
+}
+.prose mjx-container[display='true'] {
+  display: block;
+  text-align: center;
+  margin: 0.7em 0;
+  overflow-x: auto;
+}
+.prose mjx-container svg {
+  max-width: 100%;
+  height: auto;
+}

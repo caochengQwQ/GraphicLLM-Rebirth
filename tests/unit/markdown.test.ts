@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { Markdown } from '../../src/components/Markdown';
+import { loadMathjaxPlugin, Markdown, setMathEngine } from '../../src/components/Markdown';
 import { markdownDocument } from '../fixtures/markdown';
 import { workspaceFixture } from '../fixtures/workspace';
 import { validateRecords } from '../../src/services/workspaceRecords';
@@ -77,5 +77,17 @@ T'' + (\lambda + 1)T = 0
     expect(html).toContain('<span class="mord mathnormal">λ</span>');
     expect(html).not.toContain('(X&#x27;&#x27;+\\lambda');
     expect(html).toContain('<code>\\(x\\)</code>');
+  });
+
+  it('supports switching to MathJax SVG renderer cleanly', async () => {
+    await loadMathjaxPlugin();
+    setMathEngine('mathjax');
+    try {
+      const html = render(String.raw`令 \(u=XT\)，满足 $X''+\lambda X=0$`);
+      expect(html).toContain('<svg');
+      expect(html).not.toContain('(X&#x27;&#x27;+\\lambda');
+    } finally {
+      setMathEngine('katex');
+    }
   });
 });
