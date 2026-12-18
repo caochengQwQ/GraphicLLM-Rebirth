@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from 'react';
 import { displayOffset, dockSide } from '../../core/docking';
 import {
   autoDetourRoute,
@@ -114,13 +114,18 @@ function measureEdge(view: DockingView, edge: VisibleEdge) {
   const to = view.toWorld(toPort ? edgePortPoint(rect, toPort) : edgeAnchor(rect, body, inlet, toRight));
   const toDir = edgeSideNormal(toPort?.side ?? (toRight ? 'right' : 'left'));
   const offset = displayOffset(view.canvas.view, view.bindings, edge.to.id);
-  const manualRoute = edge.reference.route && { ...edge.reference.route, y: edge.reference.route.y + offset };
+  const rawWaypoints = edge.reference.routes?.length
+    ? edge.reference.routes
+    : edge.reference.route
+      ? [edge.reference.route]
+      : [];
+  const manualWaypoints = rawWaypoints.map((pt) => ({ x: pt.x, y: pt.y + offset }));
   const fromWorldTL = view.toWorld({ x: fromRect.left, y: fromRect.top });
   const fromWorldBR = view.toWorld({ x: fromRect.right, y: fromRect.bottom });
   const toWorldTL = view.toWorld({ x: rect.left, y: rect.top });
   const toWorldBR = view.toWorld({ x: rect.right, y: rect.bottom });
   const autoRoute =
-    !manualRoute && (fromPort || toPort)
+    !manualWaypoints.length && (fromPort || toPort)
       ? autoDetourRoute(
           from,
           to,
@@ -140,15 +145,16 @@ function measureEdge(view: DockingView, edge: VisibleEdge) {
           },
         )
       : undefined;
-  const route = manualRoute ?? autoRoute;
+  const route = manualWaypoints.length ? manualWaypoints : autoRoute;
   const area = view.root.current?.getBoundingClientRect();
   const inViewport = (r: DOMRect) =>
     !area || (r.right > area.left && r.left < area.right && r.bottom > area.top && r.top < area.bottom);
   const offscreen = !inViewport(fromRect) || !inViewport(rect);
-  const minX = Math.min(from.x, to.x, route?.x ?? from.x) - 140;
-  const minY = Math.min(from.y, to.y, route?.y ?? from.y) - 140;
-  const maxX = Math.max(from.x, to.x, route?.x ?? from.x) + 140;
-  const maxY = Math.max(from.y, to.y, route?.y ?? from.y) + 140;
+  const allPts = [from, to, ...manualWaypoints, ...(autoRoute ? [autoRoute] : [])];
+  const minX = Math.min(...allPts.map((p) => p.x)) - 140;
+  const minY = Math.min(...allPts.map((p) => p.y)) - 140;
+  const maxX = Math.max(...allPts.map((p) => p.x)) + 140;
+  const maxY = Math.max(...allPts.map((p) => p.y)) + 140;
   const edgeBounds: Rect = { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
   const occluders: Rect[] = [];
   for (const node of view.canvas.nodes) {
@@ -164,7 +170,11 @@ function measureEdge(view: DockingView, edge: VisibleEdge) {
     to,
     toDir,
     route,
-    mid: route ?? curveMidpoint(from, to, from.dir, toDir),
+    offset,
+    manualWaypoints,
+    mid: manualWaypoints.length
+      ? curvePointAt(from, to, 0.5, manualWaypoints, from.dir, toDir)
+      : (autoRoute ?? curveMidpoint(from, to, from.dir, toDir)),
     offscreen,
     edgeBounds,
     occluders,
@@ -226,7 +236,7 @@ export function EdgeLayer({
   const updateReference = (
     targetId: string,
     referenceId: string,
-    patch: Partial<Pick<Reference, 'color' | 'opacity' | 'label' | 'labelT'>>,
+    patch: Partial<Pick<Reference, 'color' | 'opacity' | 'label' | 'labelT' | 'route' | 'routes'>>,
   ) =>
     store.canvas(canvas.id, (current) => ({
       ...current,
@@ -234,11 +244,65 @@ export function EdgeLayer({
         node.id === targetId
           ? {
               ...node,
-              references: node.references.map((ref) => (ref.id === referenceId ? { ...ref, ...patch } : ref)),
+              references: node.references.map((ref) =>
+                ref.id === referenceId ? { ...ref, ...patch } : ref,
+              ),
             }
           : node,
       ),
     }));
+  const addWaypointAt = (event: MouseEvent, item: NonNullable<ReturnType<typeof measureEdge>>) => {
+    event.stopPropagation();
+    const world = view.toWorld({ x: event.clientX, y: event.clientY });
+    const pt = { x: world.x, y: world.y - item.offset };
+    const base = item.edge.reference.routes?.length
+      ? [...item.edge.reference.routes]
+      : item.edge.reference.route
+        ? [item.edge.reference.route]
+        : [];
+    const t = nearestCurveT(item.from, item.to, world, item.route, item.from.dir, item.toDir);
+    const insertIdx = Math.min(base.length, Math.max(0, Math.floor(t * (base.length + 1))));
+    base.splice(insertIdx, 0, pt);
+    updateReference(item.edge.to.id, item.edge.reference.id, { routes: base, route: undefined });
+  };
+  const deleteWaypoint = (item: NonNullable<ReturnType<typeof measureEdge>>, idx: number) => {
+    const base = item.edge.reference.routes?.length
+      ? [...item.edge.reference.routes]
+      : item.edge.reference.route
+        ? [item.edge.reference.route]
+        : [];
+    base.splice(idx, 1);
+    updateReference(item.edge.to.id, item.edge.reference.id, {
+      routes: base.length ? base : undefined,
+      route: undefined,
+    });
+  };
+  const startWaypointDrag = (
+    event: PointerEvent,
+    item: NonNullable<ReturnType<typeof measureEdge>>,
+    idx: number,
+  ) => {
+    if (readOnly || event.button !== 0) return;
+    event.stopPropagation();
+    const onMove = (e: globalThis.PointerEvent) => {
+      const world = view.toWorld({ x: e.clientX, y: e.clientY });
+      const base = item.edge.reference.routes?.length
+        ? [...item.edge.reference.routes]
+        : item.edge.reference.route
+          ? [item.edge.reference.route]
+          : [];
+      if (idx >= 0 && idx < base.length) {
+        base[idx] = { x: world.x, y: world.y - item.offset };
+        updateReference(item.edge.to.id, item.edge.reference.id, { routes: base, route: undefined });
+      }
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
   const startLabelDrag = (event: PointerEvent, item: NonNullable<ReturnType<typeof measureEdge>>) => {
     if (readOnly || event.button !== 0) return;
     event.stopPropagation();
@@ -374,28 +438,51 @@ export function EdgeLayer({
                     e.stopPropagation();
                     setEditingEdgeId((prev) => (prev === edge.id ? undefined : edge.id));
                   }}
+                  onDoubleClick={(e) => addWaypointAt(e, item)}
                 />
               )}
-              {!readOnly && (
-                <>
-                  <circle
-                    className="route-touch-target"
-                    data-controls
-                    cx={mid.x}
-                    cy={mid.y}
-                    r="0"
-                    onPointerDown={onRoute}
-                  />
-                  <circle
-                    className="route-handle"
-                    aria-label="调整连线"
-                    cx={mid.x}
-                    cy={mid.y}
-                    r="5"
-                    onPointerDown={onRoute}
-                  />
-                </>
-              )}
+              {!readOnly &&
+                (item.manualWaypoints.length > 0 ? (
+                  item.manualWaypoints.map((wp, idx) => (
+                    <circle
+                      key={`wp-${idx}`}
+                      className="route-handle"
+                      data-controls
+                      aria-label="拖动调整控制点，双击删除"
+                      cx={wp.x}
+                      cy={wp.y}
+                      r="5.5"
+                      onPointerDown={(e) => startWaypointDrag(e, item, idx)}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        deleteWaypoint(item, idx);
+                      }}
+                    >
+                      <title>拖动调整曲线，双击删除控制点</title>
+                    </circle>
+                  ))
+                ) : (
+                  <>
+                    <circle
+                      className="route-touch-target"
+                      data-controls
+                      cx={mid.x}
+                      cy={mid.y}
+                      r="0"
+                      onPointerDown={onRoute}
+                    />
+                    <circle
+                      className="route-handle"
+                      aria-label="调整连线"
+                      cx={mid.x}
+                      cy={mid.y}
+                      r="5"
+                      onPointerDown={onRoute}
+                    >
+                      <title>拖动塑形，双击连线任意处新增控制点</title>
+                    </circle>
+                  </>
+                ))}
               {edgeText && (
                 <g className="edge-label-pill" data-controls onPointerDown={(e) => startLabelDrag(e, item)}>
                   <rect x={labelPos.x - pillW / 2} y={labelPos.y - 12} width={pillW} height="24" rx="12" />
