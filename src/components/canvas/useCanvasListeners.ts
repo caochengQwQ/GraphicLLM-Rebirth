@@ -168,11 +168,16 @@ export function useCanvasListeners(handlers: {
         event.preventDefault();
         router.space.current = true;
       }
+      const switchTool = (next: CanvasTool) => {
+        const activeKind = router.action.current?.kind;
+        if (activeKind === 'ink' || activeKind === 'erase') router.reset();
+        setTool(next);
+      };
       const key = event.key.toLowerCase();
-      if (key === 'v') setTool('select');
-      if (key === 'h') setTool('hand');
-      if (!state.readOnly && key === 'p') setTool('pen');
-      if (!state.readOnly && key === 'e') setTool('eraser');
+      if (key === 'v') switchTool('select');
+      if (key === 'h') switchTool('hand');
+      if (!state.readOnly && key === 'p') switchTool('pen');
+      if (!state.readOnly && key === 'e') switchTool('eraser');
       if (key === 'f') view.fit();
     };
     const keyup = (event: KeyboardEvent) => {

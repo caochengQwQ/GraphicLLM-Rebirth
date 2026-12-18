@@ -186,9 +186,11 @@ export function useSources({
     const active = store.getCanvas(canvasId);
     if (!active) return false;
     const v = active.view.viewport;
+    const leftInset = active.view.dock.left ? active.view.dockSize.left : 0;
+    const preferred = { x: (leftInset + 75 - v.x) / v.zoom, y: (130 - v.y) / v.zoom };
     const node = makeNode(
       item.mode === 'image' ? 'document' : 'dialog',
-      { x: (75 - v.x) / v.zoom, y: (130 - v.y) / v.zoom },
+      vacantPositionNear(active, preferred, NODE_SIZES.M),
       item.mode === 'image' ? '摘录窗口' : '新建对话',
     );
     const asset = await makeAsset(parseDataUrl(item.image), '');

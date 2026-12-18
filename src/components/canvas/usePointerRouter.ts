@@ -360,37 +360,37 @@ export function usePointerRouter({
       return;
     }
 
+    const tryMoveInk = () =>
+      !state.readOnly &&
+      !event.shiftKey &&
+      ink.beginMove(view.toWorld(client), selectedPositions(false), true);
     if (article) {
+      const moveInk = state.selectedInkIds.length ? tryMoveInk() : undefined;
+      if (moveInk) return (event.preventDefault(), begin(event, moveInk));
       if (!scroll) return;
       const currentPage = id ? (view.view().nodes[id]?.pageIndex ?? 0) : 0;
+      const sel = scroll.matches('.pdf-scroll')
+        ? `[data-source-surface][data-page-index="${currentPage}"]`
+        : '[data-source-surface]';
       const regionSurface =
         surface ??
         target.closest('.pdf-page-frame,.dialog-turn')?.querySelector<HTMLElement>('[data-source-surface]') ??
-        scroll.querySelector<HTMLElement>(
-          scroll.matches('.pdf-scroll')
-            ? `[data-source-surface][data-page-index="${currentPage}"]`
-            : '[data-source-surface]',
-        ) ??
+        scroll.querySelector<HTMLElement>(sel) ??
         undefined;
       if (
         regionSurface &&
         (event.altKey ||
           (regionSurface.dataset.pageIndex !== undefined && !textAtPoint(regionSurface, client)))
-      ) {
+      )
         begin(event, selection.startRegion(client, regionSurface));
-      } else if (surface) {
+      else if (surface) {
         selection.clear();
         owner.current = { id: event.pointerId, type: event.pointerType };
         action.current = { kind: 'text' };
       }
       return;
     }
-
-    const moveInk =
-      !state.readOnly &&
-      !event.shiftKey &&
-      ink.beginMove(view.toWorld(client), selectedPositions(false), true);
-    begin(event, moveInk || selection.startRegion(client));
+    begin(event, tryMoveInk() || selection.startRegion(client));
   };
 
   const armPause = (stroke: PenStroke) =>

@@ -134,7 +134,7 @@ export function useInkGestures(
   const showCorrection = (id: string, point: Point) => {
     clearTimeout(expiry.current);
     setCorrection({ id, point });
-    expiry.current = setTimeout(() => setCorrection(undefined), 4000);
+    expiry.current = setTimeout(() => setCorrection(undefined), 10000);
   };
 
   const commit = (stroke: PenStroke, mergeWith?: string) => {

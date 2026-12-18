@@ -122,7 +122,10 @@ test('适应宽度锁定横向，手动缩放保持中线，分屏与侧栏返�
   await setup(page);
   await page.setViewportSize({ width: 760, height: 800 });
   await expect.poll(() => scroll(page).evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
-  await scroll(page).evaluate((el) => (el.scrollTop = 950));
+  await scroll(page).evaluate((el) => {
+    el.scrollTop = 950;
+    el.dispatchEvent(new Event('scroll'));
+  });
   const middle = () =>
     page.locator('.reading-paper').evaluate((el) => {
       const base = el.getBoundingClientRect();

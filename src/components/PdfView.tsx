@@ -75,7 +75,7 @@ export const PdfPage = memo(
       }
       let cancelled = false;
       const aborters: ((reason: PdfErrorReason) => void)[] = [];
-      setLoading(true);
+      if (!canvas.width) setLoading(true);
       setError('');
       const timer = setTimeout(() => {
         void (async () => {
@@ -277,9 +277,19 @@ export function PdfView({
   const renderWidth = width ?? node.width;
   const zoomRatio = Math.max(1, renderWidth - 44) / Math.max(1, node.width - 44);
   const pageView = zoomRatio === 1 ? view : { ...view, pdfZoom: view.pdfZoom * zoomRatio };
+  const prevScale = useRef(renderWidth * view.pdfZoom);
   useLayoutEffect(() => {
     const element = scroll.current;
     if (!element || !doc) return;
+    const nextScale = renderWidth * view.pdfZoom;
+    if (
+      element.dataset.readingReady === 'true' &&
+      prevScale.current > 0 &&
+      Math.abs(nextScale - prevScale.current) > 0.5
+    ) {
+      element.scrollTop = Math.round(element.scrollTop * (nextScale / prevScale.current));
+    }
+    prevScale.current = nextScale;
     const cache = () => {
       pageTops.current = [...element.querySelectorAll<HTMLElement>('[data-page-frame]')].map(
         (frame) => frame.offsetTop,
@@ -292,9 +302,15 @@ export function PdfView({
     observer.observe(element);
     return () => observer.disconnect();
   }, [doc, node.width, renderWidth, view.pdfZoom, view.rotation]);
-  useReadingPosition(scroll, view, !!doc, () =>
-    view.scrollTop === 0 && view.pageIndex > 0 ? pageTops.current[view.pageIndex] : undefined,
-  );
+  useReadingPosition(scroll, view, !!doc, () => {
+    if (view.pageIndex <= 0) return undefined;
+    const pageTop = pageTops.current[view.pageIndex];
+    if (pageTop === undefined) return undefined;
+    const pageHeight = (pageTops.current[view.pageIndex + 1] ?? pageTop + 800) - pageTop;
+    if (view.scrollTop === 0 || Math.abs(view.scrollTop - pageTop) > Math.max(pageHeight, 240))
+      return pageTop;
+    return undefined;
+  });
   const currentPage = Math.min(view.pageIndex + 1, doc?.pageCount ?? node.pageCount ?? 1);
   return (
     <div className="pdf-view">
