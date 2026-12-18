@@ -49,7 +49,9 @@ export function sourceAnchor(
   const selectionBox =
     selection.kind === 'whole'
       ? isPdf
-        ? surface?.closest('.pdf-page-frame')?.getBoundingClientRect()
+        ? selection.pageIndex !== undefined
+          ? surface?.closest('.pdf-page-frame')?.getBoundingClientRect()
+          : rect
         : selection.turnId
           ? surface?.getBoundingClientRect()
           : rect
