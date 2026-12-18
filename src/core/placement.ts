@@ -30,20 +30,25 @@ export function referenceQuestionPlacement(
     .filter((node) => !node.archivedAt && !node.collapsed && !dockSide(canvas.view, node.id))
     .map((node) => ({ id: node.id, ...displayRect(node, canvas.view, bindings) }));
   const inputs = floating.filter((node) => ids.has(node.id));
+  const dockGap = side ? Math.min(64 / zoom, Math.max(0, (visible.width - width) / 2)) : 0;
   const preferred = {
     x:
       side === 'right'
-        ? visible.x + visible.width - width
+        ? visible.x + visible.width - width - dockGap
         : side === 'left'
-          ? visible.x
+          ? visible.x + dockGap
           : inputs.reduce((right, node) => Math.max(right, node.x + node.width + 24 / zoom), anchor.x),
     y: anchor.y - 92,
   };
-  const left = side ? visible.x : Math.max(visible.x, preferred.x);
+  const left = side === 'left' ? visible.x + dockGap : side ? visible.x : Math.max(visible.x, preferred.x);
+  const availWidth =
+    side === 'right'
+      ? Math.max(width, visible.x + visible.width - dockGap - left)
+      : Math.max(width, visible.x + visible.width - left);
   const vacancy = vacantQuestionPosition(
     canvas,
     sources,
-    { ...visible, x: left, width: visible.x + visible.width - left },
+    { ...visible, x: left, width: availWidth },
     preferred,
   );
   if (vacancy) return { at: vacancy, viewport };
