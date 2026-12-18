@@ -222,6 +222,7 @@ export function CanvasView(props: Props) {
   }, [edges]);
 
   const currentActions: NodeActions = {
+    onDock: view.changeDock,
     onResize: router.startResize,
     onArrow: router.startArrow,
     onReference: placement.referenceQuestion,
@@ -240,6 +241,7 @@ export function CanvasView(props: Props) {
   latestActions.current = currentActions;
   const actions = useMemo<NodeActions>(
     () => ({
+      onDock: (...args) => latestActions.current.onDock(...args),
       onResize: (...args) => latestActions.current.onResize(...args),
       onArrow: (...args) => latestActions.current.onArrow(...args),
       onReference: (...args) => latestActions.current.onReference(...args),

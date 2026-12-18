@@ -1,9 +1,19 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
-import { referenceQuestionPlacement } from '../../src/core/placement';
+import { useDockingView, type DockingView } from '../../src/components/canvas/useDockingView';
+import {
+  dockRevealViewport,
+  referenceQuestionPlacement,
+  revealInViewport,
+  undockPosition,
+  undockRevealViewport,
+} from '../../src/core/placement';
+import { enterReading, leaveReading } from '../../src/components/reading/readingActions';
 import { intersects } from '../../src/core/geometry';
-import { WorkspaceStore } from '../../src/core/store';
-import { createQuestion } from '../../src/core/graph';
-import { NODE_SIZES, wholeSource } from '../../src/core/types';
+import { initializeStore, WorkspaceStore } from '../../src/core/store';
+import { createQuestion, floatingRects } from '../../src/core/graph';
+import { NODE_SIZES, wholeSource, type DockSide } from '../../src/core/types';
 import { readingWorkspace } from '../fixtures/reading';
 
 it('avoids visible floating windows and keeps the camera when there is room', () => {
@@ -77,4 +87,165 @@ it.each(['left', 'right'] as const)('114%% 缩放下 %s 停靠选区在窄分屏
       expect(intersects({ ...at, width, height: NODE_SIZES.M.height }, obstacle)).toBe(false);
     } else expect(viewport).toEqual(canvas.view.viewport);
   }
+});
+
+function dockFixture(side?: DockSide) {
+  const records = readingWorkspace();
+  const [doc, , card] = records.nodes;
+  records.nodes = [doc, card];
+  const view = records.viewStates[0];
+  view.dock = side ? { [side]: doc.id } : {};
+  view.viewport = { x: -20, y: 10, zoom: 1.25 };
+  return { records, doc, card, view, id: doc.canvasId };
+}
+
+function dockMenu(store: WorkspaceStore, id: string) {
+  initializeStore(store);
+  let changeDock!: DockingView['changeDock'];
+  function Harness() {
+    changeDock = useDockingView(store.getCanvas(id)!, { current: null }, { current: null }).changeDock;
+    return null;
+  }
+  renderToStaticMarkup(createElement(Harness));
+  return changeDock;
+}
+
+it.each(['left', 'right'] as const)('从 %s 取消停靠时把文档放在冲突对话外侧，保留 64px', (side) => {
+  const { records, doc, card, view, id } = dockFixture(side);
+  const store = new WorkspaceStore(records);
+  store.dock(id, doc.id);
+  const after = store.getCanvas(id)!;
+  expect(intersects(doc, card)).toBe(true);
+  const at = undockPosition(after, doc.id, side)!;
+  const gap = side === 'left' ? card.x - at.x - doc.width : at.x - card.x - card.width;
+  expect(gap * view.viewport.zoom).toBeCloseTo(64);
+  expect(at.y).toBe(doc.y);
+  expect(intersects({ ...doc, ...at }, card)).toBe(false);
+});
+
+it('原位仅贴边时直接恢复，折叠和归档卡片不触发避让或新增历史', () => {
+  const { records, doc, card, id } = dockFixture('left');
+  card.x = doc.x + doc.width;
+  records.nodes.push(
+    { ...doc, id: 'collapsed', collapsed: true },
+    { ...doc, id: 'archived', archivedAt: '2026-12-01' },
+  );
+  const store = new WorkspaceStore(records);
+  dockMenu(store, id)(doc.id);
+  const after = store.getCanvas(id)!;
+  expect(after.view.dock.left).toBeUndefined();
+  expect(undockPosition(after, doc.id, 'left')).toBeUndefined();
+  expect(after.nodes[0]).toEqual(doc);
+  expect(store.canUndo()).toBe(false);
+});
+
+it.each([130, 700])('按解除滚动绑定后的对话位置判定碰撞，原始纵坐标为 %i', (y) => {
+  const { records, doc, card, id, view } = dockFixture('left');
+  card.y = y;
+  view.dockOffsets.left = -560;
+  view.dockFollowPaused.left = true;
+  view.dockBaselines[card.id] = 0;
+  const store = new WorkspaceStore(records);
+  const changeDock = dockMenu(store, id);
+  changeDock(doc.id, 'left');
+  expect(store.getCanvas(id)!.view.dockFollowPaused.left).toBe(true);
+  const [displayed] = floatingRects(store.getCanvas(id)!);
+  expect(displayed.y).toBe(y - 560);
+  expect(intersects(doc, displayed)).toBe(!intersects(doc, card));
+  changeDock(doc.id);
+  const after = store.getCanvas(id)!;
+  expect(after.view.dockOffsets.left).toBe(0);
+  expect(intersects(after.nodes[0], card)).toBe(false);
+  expect(after.nodes[1]).toEqual(card);
+  expect(store.canUndo()).toBe(intersects(doc, card));
+  if (store.canUndo()) {
+    store.executeHistoryCommand('undo');
+    expect(store.getCanvas(id)!.nodes[0]).toEqual(doc);
+    expect(store.canUndo()).toBe(false);
+  }
+});
+
+it('左右均有障碍时继续搜索，避开全部浮动节点', () => {
+  const { records, doc, card, id } = dockFixture('left');
+  records.nodes.push(
+    { ...doc, id: 'west', x: card.x - doc.width - 50 },
+    { ...doc, id: 'east', x: card.x + card.width + 50 },
+  );
+  const store = new WorkspaceStore(records);
+  store.dock(id, doc.id);
+  const after = store.getCanvas(id)!;
+  const at = undockPosition(after, doc.id, 'left');
+  expect(at).toBeDefined();
+  for (const other of floatingRects(after, doc.id)) expect(intersects({ ...doc, ...at }, other)).toBe(false);
+});
+
+it('在剩余屏幕区域内只做必要平移，过大的目标优先露出左上角', () => {
+  const viewport = { x: 10, y: -40, zoom: 2 };
+  const area = { x: 200, y: 60, width: 800, height: 500 };
+  const target = { x: 100, y: 60, width: 200, height: 200 };
+  expect(revealInViewport(viewport, area, target)).toBe(viewport);
+  expect(revealInViewport(viewport, area, { ...target, x: 50, y: 150 })).toEqual({
+    x: 100,
+    y: -140,
+    zoom: 2,
+  });
+  expect(revealInViewport(viewport, area, { ...target, width: 600, height: 600 })).toEqual({
+    x: 0,
+    y: -60,
+    zoom: 2,
+  });
+});
+
+it('浮动时可容纳文档和直接引用就一并显示，空间不足时优先文档', () => {
+  const { records, doc, card, id, view } = dockFixture();
+  card.x = 560;
+  const canvas = new WorkspaceStore(records).getCanvas(id)!;
+  const area = { x: 0, y: 0, width: 1050, height: 800 };
+  const both = undockRevealViewport(canvas, doc.id, area);
+  expect(both.x + (card.x + card.width) * both.zoom).toBe(area.width);
+  expect(both.x + doc.x * both.zoom).toBeGreaterThanOrEqual(0);
+  expect(undockRevealViewport(canvas, doc.id, { ...area, width: 620 })).toEqual(view.viewport);
+});
+
+it.each(['left', 'right'] as const)('进入 %s 分屏只水平推开新遮挡的直接引用', (side) => {
+  const { records, doc, card, id } = dockFixture();
+  card.x = side === 'left' ? 120 : 600;
+  const store = new WorkspaceStore(records);
+  const before = store.getCanvas(id)!;
+  dockMenu(store, id)(doc.id, side);
+  const after = store.getCanvas(id)!;
+  const size = { width: 1200, height: 800 };
+  const viewport = after.view.viewport;
+  const edge = side === 'left' ? card.x : card.x + card.width;
+  expect(viewport.x + edge * viewport.zoom).toBe(side === 'left' ? 256 : 944);
+  expect(viewport).toMatchObject({ y: before.view.viewport.y, zoom: before.view.viewport.zoom });
+  expect(after.nodes).toEqual(before.nodes);
+  expect(store.canUndo()).toBe(false);
+  expect(dockRevealViewport(after, after, doc.id, side, size)).toBeUndefined();
+});
+
+it('未被盖住的引用、屏外引用和无关卡片均不触发轻推', () => {
+  const { records, doc, card, id } = dockFixture();
+  records.nodes.push({ ...doc, id: 'other' }, { ...card, id: 'offscreen', x: 80, y: 900 });
+  const store = new WorkspaceStore(records);
+  const before = store.getCanvas(id)!;
+  store.dock(id, doc.id, 'left');
+  expect(
+    dockRevealViewport(before, store.getCanvas(id)!, doc.id, 'left', { width: 1200, height: 800 }),
+  ).toBeUndefined();
+});
+
+it('阅读返回画布保留视口，切到分屏则移出被盖住的对话', () => {
+  const { records, doc, card, id, view } = dockFixture();
+  const store = new WorkspaceStore(records);
+  initializeStore(store);
+  enterReading(id, doc.id);
+  leaveReading(id);
+  expect(store.getCanvas(id)!.view.viewport).toEqual(view.viewport);
+  enterReading(id, doc.id);
+  leaveReading(id, 600, 800);
+  const after = store.getCanvas(id)!;
+  expect(after.view.viewport).toEqual({ ...view.viewport, x: 616 - card.x * view.viewport.zoom });
+  expect(after.nodes).toEqual(records.nodes);
+  expect(store.canUndo()).toBe(false);
 });

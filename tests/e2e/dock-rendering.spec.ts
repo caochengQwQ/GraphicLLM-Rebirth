@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { multipagePdf } from '../fixtures/pdf';
 import { readingWorkspace } from '../fixtures/reading';
 import { loadReadingWorkspace } from '../helpers/reading';
@@ -51,8 +51,7 @@ test('停靠选区连线跨过第三张卡片时仅重合段淡化', async ({ pa
   await expect(page.locator('.edge-handles-layer')).toHaveCSS('z-index', '0');
 });
 
-test('114% 窄分屏下 PDF 框选贴边出线，滚出正文上边界才变虚线', async ({ page }) => {
-  await page.setViewportSize({ width: 1020, height: 940 });
+async function dockPdf(page: Page) {
   await page.goto('/');
   await page.getByRole('button', { name: '新建画布', exact: true }).click();
   await page.getByRole('button', { name: '导入文档', exact: true }).click();
@@ -62,19 +61,60 @@ test('114% 窄分屏下 PDF 框选贴边出线，滚出正文上边界才变虚�
     buffer: multipagePdf(6),
   });
   const pdf = page.locator('[data-kind=document]');
+  await expect(pdf).toBeVisible();
+  const original = (await pdf.boundingBox())!;
   await pdf.getByRole('button', { name: /^节点菜单：/ }).click();
   await page.getByRole('button', { name: '贴左', exact: true }).click();
   await expect(pdf.locator('.pdf-text-layer').first()).toContainText('Continuous page 1', { timeout: 25000 });
-  await page
-    .getByTestId('canvas')
-    .dispatchEvent('wheel', { ctrlKey: true, deltaY: -Math.log(1.14) / 0.006, clientX: 800, clientY: 400 });
-  await expect(page.locator('.zoom-controls')).toContainText('114%');
-  const surface = (await pdf.locator('.pdf-page').first().boundingBox())!;
+  return { pdf, original };
+}
+
+async function selectPdfRegion(page: Page) {
+  const surface = (await page.locator('.pdf-page').first().boundingBox())!;
   await page.mouse.move(surface.x + 40, surface.y + 130);
   await page.mouse.down();
   await page.mouse.move(surface.x + 260, surface.y + 210, { steps: 10 });
   await page.mouse.up();
   await expect(page.locator('.selection-popover')).toBeVisible();
+}
+
+test('左侧 PDF 引出对话后从菜单浮动，避开对话并保留可操作的标题栏', async ({ page }) => {
+  await page.setViewportSize({ width: 1680, height: 1080 });
+  const { pdf, original } = await dockPdf(page);
+  await selectPdfRegion(page);
+  await page.locator('.selection-popover button').click();
+  const card = page.locator('.question-node');
+  await expect(card).toBeVisible();
+  const initial = (await card.boundingBox())!;
+  expect(initial.x).toBeLessThan(original.x + original.width);
+  expect(initial.x + initial.width).toBeGreaterThan(original.x);
+  expect(initial.y).toBeLessThan(original.y + original.height);
+  expect(initial.y + initial.height).toBeGreaterThan(original.y);
+
+  const menu = pdf.locator('.node-header').getByRole('button', { name: /^节点菜单：/ });
+  await menu.click();
+  await page.getByRole('button', { name: '浮动', exact: true }).click();
+  await expect(pdf).not.toHaveClass(/docked-node/);
+  await expect(pdf).toBeInViewport({ ratio: 1 });
+  await expect(card).toBeInViewport({ ratio: 1 });
+  const restored = (await pdf.boundingBox())!;
+  const dialog = (await card.boundingBox())!;
+  expect(restored.x + restored.width).toBeLessThanOrEqual(dialog.x);
+  await menu.click();
+  await expect(page.getByRole('button', { name: '浮动', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+});
+
+test('114% 窄分屏下 PDF 框选贴边出线，滚出正文上边界才变虚线', async ({ page }) => {
+  await page.setViewportSize({ width: 1020, height: 940 });
+  const { pdf } = await dockPdf(page);
+  await page
+    .getByTestId('canvas')
+    .dispatchEvent('wheel', { ctrlKey: true, deltaY: -Math.log(1.14) / 0.006, clientX: 800, clientY: 400 });
+  await expect(page.locator('.zoom-controls')).toContainText('114%');
+  await selectPdfRegion(page);
   const layers = await page.evaluate(() =>
     [
       '.canvas-world',

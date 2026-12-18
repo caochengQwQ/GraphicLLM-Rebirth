@@ -52,6 +52,7 @@ import { makeAsset, parseDataUrl } from '../services/assets';
 import { putAsset } from '../services/persistence';
 
 export interface NodeActions {
+  onDock: (nodeId: string, side?: DockSide) => void;
   onResize: (event: PointerEvent, node: GraphNode) => void;
   onArrow: (event: PointerEvent, sources: InputSource[]) => void;
   onArchive: (ids: string[], branch?: boolean) => void;
@@ -341,7 +342,7 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
                     key={label}
                     aria-pressed={dock === side}
                     disabled={dialog && !!side}
-                    onClick={() => (store.dock(canvasId, nodeId, side), setMenu(false))}
+                    onClick={() => (actions.onDock(nodeId, side), setMenu(false))}
                   >
                     {label}
                   </button>

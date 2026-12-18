@@ -29,6 +29,16 @@ export function deleteNodes(canvas: Canvas, nodeIds: string[]): Canvas {
   };
 }
 
+export function floatingRects(canvas: Canvas, excludeId?: string): Array<Rect & { id: string }> {
+  const bindings = scrollBindings(canvas);
+  return canvas.nodes
+    .filter(
+      (node) =>
+        node.id !== excludeId && !node.archivedAt && !node.collapsed && !dockSide(canvas.view, node.id),
+    )
+    .map((node) => ({ id: node.id, ...displayRect(node, canvas.view, bindings) }));
+}
+
 /** Place a question near its inputs without rearranging existing windows. */
 export function vacantQuestionPosition(canvas: Canvas, sources: InputSource[]): Point;
 export function vacantQuestionPosition(
@@ -45,10 +55,7 @@ export function vacantQuestionPosition(
   preferred?: Point,
   width = NODE_SIZES.M.width,
 ): Point | undefined {
-  const bindings = scrollBindings(canvas);
-  const nodes = canvas.nodes
-    .filter((node) => !node.archivedAt && !node.collapsed && !dockSide(canvas.view, node.id))
-    .map((node) => ({ ...node, ...displayRect(node, canvas.view, bindings) }));
+  const nodes = floatingRects(canvas);
   const { height } = NODE_SIZES.M;
   if (visible) {
     if (visible.width < width || visible.height < height) return;
@@ -171,11 +178,9 @@ export function vacantPositionNear(
   canvas: Canvas,
   preferred: Point,
   size: { width: number; height: number } = NODE_SIZES.M,
+  excludeId?: string,
 ): Point {
-  const bindings = scrollBindings(canvas);
-  const nodes = canvas.nodes
-    .filter((node) => !node.archivedAt && !node.collapsed && !dockSide(canvas.view, node.id))
-    .map((node) => ({ ...node, ...displayRect(node, canvas.view, bindings) }));
+  const nodes = floatingRects(canvas, excludeId);
   const gap = 24;
   const clear = (at: Point) =>
     !nodes.some((node) =>

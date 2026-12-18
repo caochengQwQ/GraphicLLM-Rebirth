@@ -8,8 +8,16 @@ import {
   scrollBindings,
 } from '../../core/docking';
 import { bounds } from '../../core/geometry';
+import { dockRevealViewport, undockPosition, undockRevealViewport } from '../../core/placement';
 import { store } from '../../core/store';
-import { defaultNodeView, type Canvas, type InputSource, type Point, type Viewport } from '../../core/types';
+import {
+  defaultNodeView,
+  type Canvas,
+  type DockSide,
+  type InputSource,
+  type Point,
+  type Viewport,
+} from '../../core/types';
 import { readingPosition } from '../../services/readingPosition';
 import { findSurface, selectionRect } from '../../services/selection';
 
@@ -46,6 +54,33 @@ export function useDockingView(
   );
   const view = () => store.get().viewStateByCanvasId[canvas.id] ?? canvas.view;
   const updateViewport = (viewport: Viewport) => store.view(canvas.id, (state) => ({ ...state, viewport }));
+
+  const changeDock = (nodeId: string, side?: DockSide): void => {
+    const before = store.getCanvas(canvas.id);
+    if (!before || store.get().interaction.readOnly) return;
+    const previousSide = dockSide(before.view, nodeId);
+    if (previousSide === side) return;
+
+    store.dock(canvas.id, nodeId, side);
+    const after = store.getCanvas(canvas.id);
+    if (!after || dockSide(after.view, nodeId) !== side) return;
+    if (side) {
+      const viewport = dockRevealViewport(before, after, nodeId, side, size);
+      if (viewport) updateViewport(viewport);
+    } else if (previousSide) {
+      const at = undockPosition(after, nodeId, previousSide);
+      if (at) store.node(canvas.id, nodeId, at, '浮动文档避让');
+      const { insets } = dockLayout(after, size.width, size.height);
+      const top = insets.top + 24 + toolbarHeight + 8;
+      const viewport = undockRevealViewport(store.getCanvas(canvas.id)!, nodeId, {
+        x: insets.left,
+        y: top,
+        width: size.width - insets.left - insets.right,
+        height: Math.max(1, size.height - top - insets.bottom),
+      });
+      if (viewport !== after.view.viewport) updateViewport(viewport);
+    }
+  };
 
   useLayoutEffect(() => {
     const element = root.current;
@@ -261,6 +296,7 @@ export function useDockingView(
     revision,
     centerX,
     toolbarHeight,
+    changeDock,
     updateViewport,
     toWorld,
     toClient,

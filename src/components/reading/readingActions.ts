@@ -1,4 +1,5 @@
 import { createQuestion, vacantPositionNear } from '../../core/graph';
+import { dockRevealViewport } from '../../core/placement';
 import { allocatePinColor, defaultReadingView } from '../../core/reading';
 import { store } from '../../core/store';
 import {
@@ -50,7 +51,11 @@ function discardEmpty(canvasId: string, ids: string[]) {
   }
 }
 
-export function leaveReading(canvasId: string, splitWidth?: number) {
+export function leaveReading(
+  canvasId: string,
+  splitWidth?: number,
+  height = globalThis.innerHeight ?? Infinity,
+) {
   const reading = store.getCanvas(canvasId)?.view.reading;
   if (!reading) return;
   discardEmpty(canvasId, reading.open);
@@ -69,12 +74,21 @@ export function leaveReading(canvasId: string, splitWidth?: number) {
     fit: reading.fit,
     scrollTop: reading.scrollTop,
   });
+  const before = splitWidth === undefined ? undefined : store.getCanvas(canvasId);
   store.view(canvasId, (view) => ({
     ...view,
     reading: undefined,
     dockSize: splitWidth === undefined ? view.dockSize : { ...view.dockSize, left: splitWidth },
   }));
-  if (splitWidth !== undefined) store.dock(canvasId, reading.nodeId, 'left');
+  if (splitWidth !== undefined && before) {
+    store.dock(canvasId, reading.nodeId, 'left');
+    const after = store.getCanvas(canvasId)!;
+    const viewport = dockRevealViewport(before, after, reading.nodeId, 'left', {
+      width: splitWidth * 2,
+      height,
+    });
+    if (viewport) store.view(canvasId, (view) => ({ ...view, viewport }));
+  }
 }
 
 export function readingActions(canvas: Canvas, doc: GraphNode, reading: ReadingViewState) {

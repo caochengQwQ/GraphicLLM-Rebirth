@@ -35,6 +35,7 @@ export function ReadingView({
   onError: (message: string) => void;
 }) {
   const { readOnly } = options;
+  const container = useRef<HTMLDivElement>(null);
   const [brush, setBrush] = useState(false);
   const [hover, setHover] = useState<string>();
   const [focus, setFocus] = useState<string>();
@@ -116,14 +117,15 @@ export function ReadingView({
     return () => window.removeEventListener('keydown', keydown);
   }, []);
   return (
-    <div className="reading-view">
+    <div className="reading-view" ref={container}>
       <header className="reading-toolbar">
         <div className="dock-options">
           <button aria-pressed="true">阅读</button>
           <button
             disabled={readOnly}
             onClick={() => {
-              if (scroll.current) leaveReading(canvas.id, scroll.current.offsetWidth / 2);
+              const area = container.current;
+              if (area) leaveReading(canvas.id, area.clientWidth / 2, area.clientHeight);
             }}
           >
             分屏
