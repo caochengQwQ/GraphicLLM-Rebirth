@@ -128,3 +128,29 @@
 .edge-label-input:focus {
   border-color: var(--accent-primary, #0f766e);
 }
+
+.edge-inspector-divider {
+  height: 1px;
+  background: var(--border-subtle, #e5e7eb);
+  margin: 2px 0;
+}
+
+.edge-inspector-toggles {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.edge-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-secondary, #57534e);
+  cursor: pointer;
+  user-select: none;
+}
+
+.edge-toggle input[type='checkbox'] {
+  accent-color: var(--accent-primary, #0f766e);
+}

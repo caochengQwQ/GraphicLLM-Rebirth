@@ -68,6 +68,8 @@ export interface Reference {
   sourceId: string;
   selection: SourceSelection;
   route?: Point;
+  /** 可选多控制点路径（支持自由添加与双击删除控制点）。 */
+  routes?: Point[];
   fromAnchor?: EdgePort;
   toAnchor?: EdgePort;
   /** 可选自定义连线颜色（CSS 色值）。 */

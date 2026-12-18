@@ -25,7 +25,12 @@ import {
   type Reference,
 } from '../../core/types';
 import { findSurface, selectionRect } from '../../services/selection';
-import { EdgeInspector } from './EdgeInspector';
+import {
+  EdgeInspector,
+  loadEdgeDisplayPrefs,
+  saveEdgeDisplayPrefs,
+  type EdgeDisplayPrefs,
+} from './EdgeInspector';
 import type { DockingView } from './useDockingView';
 import type { AnchorField } from './useLayoutDrag';
 import type { PointerRouter } from './usePointerRouter';
@@ -187,6 +192,11 @@ export function EdgeLayer({
   const { canvas } = view;
   const [hovered, setHovered] = useState<string>();
   const [editingEdgeId, setEditingEdgeId] = useState<string>();
+  const [edgePrefs, setEdgePrefsState] = useState<EdgeDisplayPrefs>(loadEdgeDisplayPrefs);
+  const updateEdgePrefs = (next: EdgeDisplayPrefs) => {
+    setEdgePrefsState(next);
+    saveEdgeDisplayPrefs(next);
+  };
   const hideTimer = useRef<number | undefined>(undefined);
   useLayoutEffect(() => () => window.clearTimeout(hideTimer.current), []);
   // 连线和圆点分属两个图层，给指针从细线移到手柄留出时间。
@@ -259,7 +269,7 @@ export function EdgeLayer({
         style={{
           transform: `translate(${v.x}px, ${v.y}px) scale(${v.zoom})`,
           transformOrigin: '0 0',
-          zIndex: 0,
+          zIndex: edgePrefs.edgeOnTop ? 4 : 0,
         }}
         width="1"
         height="1"
@@ -316,7 +326,15 @@ export function EdgeLayer({
           const { edge, from, to, toDir, route, mid, offscreen, occluders, labelPos } = item;
           const slot = referenceColorSlot(edge.referenceIndex);
           const strokeColor = edge.reference.color ?? referenceColor(slot);
-          const customOpacity = edge.reference.opacity;
+          const spanLen = Math.hypot(to.x - from.x, to.y - from.y);
+          const autoLenOpacity =
+            edgePrefs.lengthFade && spanLen > 420
+              ? Math.max(
+                  edgePrefs.lengthFadeMin,
+                  1 - ((spanLen - 420) / 1380) * (1 - edgePrefs.lengthFadeMin),
+                )
+              : 1;
+          const effectiveOpacity = edge.reference.opacity ?? autoLenOpacity;
           const dashed = from.clipped || offscreen;
           const collapseLabel = `已折叠 ${edge.collapsedIds.length} 个节点`;
           const onRoute = (event: PointerEvent) => startRoute(event, edge.to.id, edge.reference.id);
@@ -335,7 +353,7 @@ export function EdgeLayer({
                 {
                   '--reference-color': strokeColor,
                   '--route-hit-radius': `${22 / v.zoom}px`,
-                  opacity: customOpacity,
+                  opacity: effectiveOpacity,
                 } as CSSProperties
               }
             >
@@ -344,7 +362,7 @@ export function EdgeLayer({
                 className={dashed ? 'edge-clipped' : undefined}
                 vectorEffect="non-scaling-stroke"
                 strokeDasharray={dashed ? '5 5' : undefined}
-                mask={occluders.length > 0 ? `url(#edge-mask-${edge.id})` : undefined}
+                mask={edgePrefs.edgeOnTop && occluders.length > 0 ? `url(#edge-mask-${edge.id})` : undefined}
                 markerEnd={`url(#${markerId})`}
               />
               {!readOnly && (
@@ -413,9 +431,11 @@ export function EdgeLayer({
             12,
             Math.min((view.root.current?.clientWidth ?? 1200) - 260, editingItem.mid.x * v.zoom + v.x - 120),
           )}
-          y={Math.max(56, editingItem.mid.y * v.zoom + v.y - 84)}
+          y={Math.max(56, editingItem.mid.y * v.zoom + v.y - 110)}
           reference={editingItem.edge.reference}
           defaultColor={referenceColor(referenceColorSlot(editingItem.edge.referenceIndex))}
+          prefs={edgePrefs}
+          onPrefsChange={updateEdgePrefs}
           onUpdate={(patch) => updateReference(editingItem.edge.to.id, editingItem.edge.reference.id, patch)}
           onClose={() => setEditingEdgeId(undefined)}
         />

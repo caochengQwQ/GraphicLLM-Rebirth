@@ -342,11 +342,12 @@ export function validateRecords(value: unknown): WorkspaceRecords {
     for (const ref of node.references) {
       assert(
         ref &&
-          only(ref, 'id sourceId selection route fromAnchor toAnchor color opacity label labelT') &&
+          only(ref, 'id sourceId selection route routes fromAnchor toAnchor color opacity label labelT') &&
           stableId(ref.id) &&
           !refs.has(ref.id) &&
           stableId(ref.sourceId) &&
           optional(ref.route, point) &&
+          optional(ref.routes, (pts) => list(pts) && pts.length <= 24 && pts.every(point)) &&
           optional(ref.fromAnchor, edgePort) &&
           optional(ref.toAnchor, edgePort) &&
           optional(ref.color, (c) => string(c) && c.length <= 40) &&

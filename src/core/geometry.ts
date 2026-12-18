@@ -277,37 +277,67 @@ export function autoDetourRoute(
   return { x, y };
 }
 
+export type CurveRoute = Point | Point[];
+
 export function curveSegments(
   from: Point,
   to: Point,
-  route?: Point,
+  route?: CurveRoute,
   fromDir?: EdgeDirection,
   toDir?: EdgeDirection,
 ): Cubic[] {
   const [a, b] = normals(from, to, fromDir, toDir);
   const span = delta(from, to);
   const length = distance(from, to);
+  let waypoints: Point[] = Array.isArray(route) ? route : route ? [route] : [];
   // 两端沿同一直线向外时，单段曲线会原路折返，沿切向绕开。
   if (
-    !route &&
+    !waypoints.length &&
     length &&
     Math.abs(dot(a, b)) > parallelThreshold &&
     Math.abs(span.x * a.y - span.y * a.x) < 1 &&
     (dot(a, b) > 0 || dot(span, a) < 0)
   ) {
     const mid = along(from, span, 0.5);
-    route = along(mid, { x: -a.y, y: a.x }, Math.min(120, length * 0.4));
+    waypoints = [along(mid, { x: -a.y, y: a.x }, Math.min(120, length * 0.4))];
   }
-  const first = route && distance(from, route);
-  const last = route && distance(route, to);
-  if (!route || !first || !last) return [[...curveControls(from, to, a, b), to]];
-  // 两段在途经点共用等长、同向的导数，端点控制柄按各段长度缩放。
-  const tangent = length ? { x: span.x / length, y: span.y / length } : { x: -a.y, y: a.x };
-  const reach = Math.min(120, first * 0.3, last * 0.3);
-  return [
-    [along(from, a, Math.min(180, first * 0.4)), along(route, tangent, -reach), route],
-    [along(route, tangent, reach), along(to, b, Math.min(180, last * 0.4)), to],
-  ];
+  if (!waypoints.length) return [[...curveControls(from, to, a, b), to]];
+  if (waypoints.length === 1) {
+    const wp = waypoints[0];
+    const first = distance(from, wp);
+    const last = distance(wp, to);
+    if (!first || !last) return [[...curveControls(from, to, a, b), to]];
+    const tangent = length ? { x: span.x / length, y: span.y / length } : { x: -a.y, y: a.x };
+    const reach = Math.min(120, first * 0.3, last * 0.3);
+    return [
+      [along(from, a, Math.min(180, first * 0.4)), along(wp, tangent, -reach), wp],
+      [along(wp, tangent, reach), along(to, b, Math.min(180, last * 0.4)), to],
+    ];
+  }
+  // 多控制点：Catmull-Rom 切向连续多段三次贝塞尔曲线。
+  const pts = [from, ...waypoints, to];
+  const tangents: Point[] = pts.map((_, i) => {
+    if (i === 0) return a;
+    if (i === pts.length - 1) return b;
+    const d = delta(pts[i - 1], pts[i + 1]);
+    const len = distance(pts[i - 1], pts[i + 1]);
+    return len ? { x: d.x / len, y: d.y / len } : { x: 1, y: 0 };
+  });
+  const segs: Cubic[] = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[i];
+    const p1 = pts[i + 1];
+    const segLen = distance(p0, p1);
+    const r0 = i === 0 ? Math.min(180, segLen * 0.4) : Math.min(120, segLen * 0.3, distance(pts[i - 1], p0) * 0.3);
+    const r1 =
+      i === pts.length - 2
+        ? Math.min(180, segLen * 0.4)
+        : Math.min(120, segLen * 0.3, distance(p1, pts[i + 2]) * 0.3);
+    const c1 = along(p0, tangents[i], r0);
+    const c2 = i === pts.length - 2 ? along(p1, b, r1) : along(p1, tangents[i + 1], -r1);
+    segs.push([c1, c2, p1]);
+  }
+  return segs;
 }
 
 export function curveMidpoint(from: Point, to: Point, fromDir?: EdgeDirection, toDir?: EdgeDirection): Point {
@@ -324,7 +354,7 @@ export function curvePointAt(
   from: Point,
   to: Point,
   t: number,
-  route?: Point,
+  route?: CurveRoute,
   fromDir?: EdgeDirection,
   toDir?: EdgeDirection,
 ): Point {
@@ -347,7 +377,7 @@ export function nearestCurveT(
   from: Point,
   to: Point,
   target: Point,
-  route?: Point,
+  route?: CurveRoute,
   fromDir?: EdgeDirection,
   toDir?: EdgeDirection,
 ): number {
@@ -373,7 +403,7 @@ export function rectsOverlap(a: Rect, b: Rect): boolean {
 export function curve(
   from: Point,
   to: Point,
-  route?: Point,
+  route?: CurveRoute,
   fromDir?: EdgeDirection,
   toDir?: EdgeDirection,
 ): string {

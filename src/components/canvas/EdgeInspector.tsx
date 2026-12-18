@@ -4,16 +4,65 @@ import type { Reference } from '../../core/types';
 
 const EDGE_PRESET_COLORS = ['#0F766E', '#2563EB', '#D97706', '#E11D48', '#7C3AED', '#475569'];
 
+export interface EdgeDisplayPrefs {
+  edgeOnTop: boolean;
+  lengthFade: boolean;
+  lengthFadeMin: number;
+}
+
+export const DEFAULT_EDGE_PREFS: EdgeDisplayPrefs = {
+  edgeOnTop: true,
+  lengthFade: true,
+  lengthFadeMin: 0.35,
+};
+
+export function loadEdgeDisplayPrefs(): EdgeDisplayPrefs {
+  try {
+    const raw = localStorage.getItem('graphicllm:edgeDisplayPrefs');
+    if (!raw) return DEFAULT_EDGE_PREFS;
+    const parsed = JSON.parse(raw) as Partial<EdgeDisplayPrefs>;
+    return {
+      edgeOnTop: typeof parsed.edgeOnTop === 'boolean' ? parsed.edgeOnTop : DEFAULT_EDGE_PREFS.edgeOnTop,
+      lengthFade: typeof parsed.lengthFade === 'boolean' ? parsed.lengthFade : DEFAULT_EDGE_PREFS.lengthFade,
+      lengthFadeMin:
+        typeof parsed.lengthFadeMin === 'number' && Number.isFinite(parsed.lengthFadeMin)
+          ? Math.max(0.15, Math.min(0.9, parsed.lengthFadeMin))
+          : DEFAULT_EDGE_PREFS.lengthFadeMin,
+    };
+  } catch {
+    return DEFAULT_EDGE_PREFS;
+  }
+}
+
+export function saveEdgeDisplayPrefs(prefs: EdgeDisplayPrefs) {
+  try {
+    localStorage.setItem('graphicllm:edgeDisplayPrefs', JSON.stringify(prefs));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export interface EdgeInspectorProps {
   x: number;
   y: number;
   reference: Reference;
   defaultColor: string;
+  prefs: EdgeDisplayPrefs;
+  onPrefsChange: (next: EdgeDisplayPrefs) => void;
   onUpdate: (patch: Partial<Pick<Reference, 'color' | 'opacity' | 'label' | 'labelT'>>) => void;
   onClose: () => void;
 }
 
-export function EdgeInspector({ x, y, reference, defaultColor, onUpdate, onClose }: EdgeInspectorProps) {
+export function EdgeInspector({
+  x,
+  y,
+  reference,
+  defaultColor,
+  prefs,
+  onPrefsChange,
+  onUpdate,
+  onClose,
+}: EdgeInspectorProps) {
   const [label, setLabel] = useState(reference.label ?? '');
   const opacity = reference.opacity ?? 1;
   const activeColor = reference.color ?? defaultColor;
@@ -81,6 +130,41 @@ export function EdgeInspector({ x, y, reference, defaultColor, onUpdate, onClose
             }
           }}
         />
+      </div>
+      <div className="edge-inspector-divider" />
+      <div className="edge-inspector-toggles">
+        <label className="edge-toggle">
+          <input
+            type="checkbox"
+            checked={prefs.edgeOnTop}
+            onChange={(e) => onPrefsChange({ ...prefs, edgeOnTop: e.target.checked })}
+          />
+          <span>箭头置顶（跨节点淡化）</span>
+        </label>
+        <div className="edge-inspector-row">
+          <label className="edge-toggle">
+            <input
+              type="checkbox"
+              checked={prefs.lengthFade}
+              onChange={(e) => onPrefsChange({ ...prefs, lengthFade: e.target.checked })}
+            />
+            <span>长箭头渐隐</span>
+          </label>
+          {prefs.lengthFade && (
+            <label className="edge-inspector-opacity" title="长箭头最低透明度">
+              <span>≥{Math.round(prefs.lengthFadeMin * 100)}%</span>
+              <input
+                type="range"
+                min={0.15}
+                max={0.9}
+                step={0.05}
+                value={prefs.lengthFadeMin}
+                aria-label="长箭头透明度下限"
+                onChange={(e) => onPrefsChange({ ...prefs, lengthFadeMin: Number(e.target.value) })}
+              />
+            </label>
+          )}
+        </div>
       </div>
     </div>
   );
