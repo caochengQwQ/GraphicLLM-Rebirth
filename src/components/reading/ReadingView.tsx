@@ -3,7 +3,8 @@ import { Minus, PenLine, Plus, Undo2 } from 'lucide-react';
 import { modalOpen, resolveFocusScope } from '../../core/shortcuts';
 import { executeHistoryCommand, store } from '../../core/store';
 import { READING_PAGE_WIDTH } from '../../core/reading';
-import type { Canvas, GraphNode, ReadingViewState } from '../../core/types';
+import type { Canvas, GraphNode, Point, ReadingViewState } from '../../core/types';
+import { persistSelectionSources, regionSource, textAtPoint } from '../../services/selection';
 import { NodeSearch } from '../NodeSearch';
 import type { PenSettings } from '../canvas/useInkGestures';
 import { ReadingInkLayer, useReadingInk } from './ReadingInkLayer';
@@ -37,6 +38,15 @@ export function ReadingView({
   const [brush, setBrush] = useState(false);
   const [hover, setHover] = useState<string>();
   const [focus, setFocus] = useState<string>();
+  const [region, setRegion] = useState<{
+    pointerId: number;
+    surface: HTMLElement;
+    startClient: Point;
+    endClient: Point;
+    startPaper: Point;
+    endPaper: Point;
+    active: boolean;
+  }>();
   const tap = useRef<{ id: number; x: number; y: number }>(undefined);
   const view = useReadingViewport(canvas.id, reading);
   const { zoom, scroll, paper } = view;
@@ -193,15 +203,66 @@ export function ReadingView({
                   tap.current = undefined;
                   const point = { x: event.clientX, y: event.clientY };
                   if (ink.start(event, point)) return;
+                  if (!readOnly && !brush && event.button === 0 && paper.current) {
+                    const surface = (event.target as Element)?.closest<HTMLElement>('[data-source-surface]');
+                    if (surface && (event.altKey || !textAtPoint(surface, point))) {
+                      event.preventDefault();
+                      window.getSelection()?.removeAllRanges();
+                      const base = paper.current.getBoundingClientRect();
+                      const p = { x: (point.x - base.left) / zoom, y: (point.y - base.top) / zoom };
+                      paper.current.setPointerCapture(event.pointerId);
+                      setRegion({
+                        pointerId: event.pointerId,
+                        surface,
+                        startClient: point,
+                        endClient: point,
+                        startPaper: p,
+                        endPaper: p,
+                        active: true,
+                      });
+                      return;
+                    }
+                  }
+                  if (region) setRegion(undefined);
                   tap.current = event.isPrimary ? { id: event.pointerId, ...point } : undefined;
                 }}
-                onPointerMove={ink.move}
+                onPointerMove={(event) => {
+                  if (region?.active && region.pointerId === event.pointerId && paper.current) {
+                    const base = paper.current.getBoundingClientRect();
+                    const client = { x: event.clientX, y: event.clientY };
+                    const p = { x: (client.x - base.left) / zoom, y: (client.y - base.top) / zoom };
+                    setRegion((prev) => (prev?.active ? { ...prev, endClient: client, endPaper: p } : prev));
+                    return;
+                  }
+                  ink.move(event);
+                }}
                 onPointerCancel={(event) => {
                   tap.current = undefined;
+                  if (region?.active && region.pointerId === event.pointerId) setRegion(undefined);
                   ink.finish(event);
                 }}
-                onLostPointerCapture={ink.finish}
+                onLostPointerCapture={(event) => {
+                  if (region?.active && region.pointerId === event.pointerId) {
+                    setRegion((prev) =>
+                      prev && Math.hypot(prev.endPaper.x - prev.startPaper.x, prev.endPaper.y - prev.startPaper.y) >= 12
+                        ? { ...prev, active: false }
+                        : undefined,
+                    );
+                  }
+                  ink.finish(event);
+                }}
                 onPointerUp={(event) => {
+                  if (region?.active && region.pointerId === event.pointerId) {
+                    if (paper.current?.hasPointerCapture(event.pointerId)) {
+                      paper.current.releasePointerCapture(event.pointerId);
+                    }
+                    setRegion((prev) =>
+                      prev && Math.hypot(prev.endPaper.x - prev.startPaper.x, prev.endPaper.y - prev.startPaper.y) >= 12
+                        ? { ...prev, active: false }
+                        : undefined,
+                    );
+                    return;
+                  }
                   ink.finish(event);
                   const start = tap.current;
                   tap.current = undefined;
@@ -219,6 +280,23 @@ export function ReadingView({
                   hover={hover}
                   opacity={canvas.view.referenceOpacity}
                 />
+                {region && (
+                  <div
+                    className="reading-region-preview"
+                    style={{
+                      position: 'absolute',
+                      left: Math.min(region.startPaper.x, region.endPaper.x),
+                      top: Math.min(region.startPaper.y, region.endPaper.y),
+                      width: Math.abs(region.endPaper.x - region.startPaper.x),
+                      height: Math.abs(region.endPaper.y - region.startPaper.y),
+                      border: '2px dashed #0f766e',
+                      background: 'rgba(15, 118, 110, 0.14)',
+                      borderRadius: 6,
+                      pointerEvents: 'none',
+                      zIndex: 6,
+                    }}
+                  />
+                )}
               </div>
             </div>
           </div>
@@ -233,7 +311,40 @@ export function ReadingView({
           focus={focus}
           onHover={setHover}
         />
-        {!readOnly && !brush && (
+        {!readOnly && !brush && region && !region.active && (
+          <button
+            className="reading-ask primary-button"
+            style={{
+              left: Math.max(
+                56,
+                Math.min(view.width - 56, view.x + Math.max(region.startPaper.x, region.endPaper.x) * zoom),
+              ),
+              top: Math.min(
+                view.pageTop + Math.max(region.startPaper.y, region.endPaper.y) * zoom + 8,
+                view.height - 52,
+              ),
+            }}
+            onPointerDown={(event) => event.preventDefault()}
+            onClick={() => {
+              const source = regionSource(region.surface, [region.startClient, region.endClient], 'rect');
+              const anchorY =
+                ((region.startPaper.y + region.endPaper.y) / 2) / Math.max(1, view.paperHeight);
+              setRegion(undefined);
+              if (!source || source.sourceId !== doc.id) return;
+              if (source.selection.pageIndex === undefined) {
+                setFocus(actions.ask(source, anchorY));
+              } else {
+                void persistSelectionSources([source]).then(
+                  ([saved]) => setFocus(actions.ask(saved, anchorY)),
+                  (error: Error) => onError(error.message),
+                );
+              }
+            }}
+          >
+            引出提问
+          </button>
+        )}
+        {!readOnly && !brush && !region && (
           <ReadingSelection
             docId={doc.id}
             view={view}
