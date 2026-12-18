@@ -74,6 +74,21 @@ const components: Components = {
   },
 };
 
+const codeSegmentRe = /(```[\s\S]*?```|`[^`\n]+`)/g;
+
+export function normalizeLatexDelimiters(input: string): string {
+  if (!input.includes('\\(') && !input.includes('\\[')) return input;
+  return input
+    .split(codeSegmentRe)
+    .map((part, idx) => {
+      if (idx % 2 === 1) return part; // preserve fenced/inline code untouched
+      return part
+        .replace(/\\\[([\s\S]*?)\\\]/g, (_, body: string) => `\n$$\n${body.trim()}\n$$\n`)
+        .replace(/\\\(([^\n]*?)\\\)/g, (_, body: string) => `$${body.trim()}$`);
+    })
+    .join('');
+}
+
 export const Markdown = memo(function Markdown({
   children,
   plainText = false,
@@ -89,7 +104,7 @@ export const Markdown = memo(function Markdown({
       components={components}
       urlTransform={(url, key) => (key === 'src' && embeddedImage.test(url) ? url : defaultUrlTransform(url))}
     >
-      {children}
+      {normalizeLatexDelimiters(children)}
     </ReactMarkdown>
   );
 });
