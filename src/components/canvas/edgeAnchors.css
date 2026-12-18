@@ -1,7 +1,6 @@
 .edge-handles-layer {
   position: absolute;
   inset: 0;
-  z-index: 5;
   pointer-events: none;
 }
 

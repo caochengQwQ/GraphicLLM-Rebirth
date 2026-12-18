@@ -1434,11 +1434,11 @@ a {
   z-index: 9;
 }
 
-.reference-edge > path {
+.reference-edge > .edge-line {
   fill: none;
   stroke: var(--reference-color);
   stroke-width: 1.75px;
-  pointer-events: stroke;
+  pointer-events: none;
 }
 
 .reference-edge > .edge-clipped {
@@ -2423,7 +2423,7 @@ kbd {
     background: var(--accent-soft);
   }
 
-  .reference-edge:hover > path {
+  .reference-edge:hover > .edge-line {
     stroke-width: 2.5px;
   }
 

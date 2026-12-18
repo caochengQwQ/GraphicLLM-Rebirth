@@ -12,7 +12,7 @@ const scrollTop = (page: Page, id: string) =>
     .evaluate((element) => element.scrollTop);
 const root = (page: Page, id: string) =>
   page
-    .locator(`.reference-edge[data-reference-id="${id}"] > path`)
+    .locator(`.reference-edge[data-reference-id="${id}"] > .edge-line`)
     .getAttribute('d')
     .then((path) => {
       const [, x, y] = path!.split(' ');
@@ -150,7 +150,7 @@ test('reference overlays match their arrows, persist without active selection, a
   const highlight = source.locator('.reference-highlights [data-reference-id="left-text"]');
   await expect(highlight.locator('rect')).toHaveCount(1);
   await expect(highlight).toHaveAttribute('fill', 'color-mix(in srgb, var(--ref-1) 20%, transparent)');
-  await expect(page.locator('.reference-edge[data-reference-id="left-text"] > path')).toHaveCSS(
+  await expect(page.locator('.reference-edge[data-reference-id="left-text"] > .edge-line')).toHaveCSS(
     'stroke',
     'rgb(13, 148, 136)',
   );

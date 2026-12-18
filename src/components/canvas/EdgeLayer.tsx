@@ -1,17 +1,29 @@
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from 'react';
+import {
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type MouseEvent,
+  type PointerEvent,
+} from 'react';
 import { displayOffset, dockSide } from '../../core/docking';
 import {
   autoDetourRoute,
+  bounds,
   chooseEdgeSides,
   chooseSelectionSide,
   curve,
-  curveMidpoint,
+  curveSegments,
   curvePointAt,
   edgeAnchor,
   edgePortPoint,
   edgeSideNormal,
   nearestCurveT,
   rectsOverlap,
+  rotatePoint,
+  selectionPortPoint,
   type EdgeDir,
 } from '../../core/geometry';
 import type { VisibleEdge } from '../../core/graph';
@@ -26,16 +38,17 @@ import {
   type Rect,
   type Reference,
 } from '../../core/types';
-import { findSurface, selectionRect } from '../../services/selection';
+import { findSurface, selectionRects } from '../../services/selection';
 import { EdgeInspector, useEdgeDisplayPrefs } from './EdgeInspector';
 import type { DockingView } from './useDockingView';
 import type { AnchorField } from './useLayoutDrag';
 import type { PointerRouter } from './usePointerRouter';
 import './edgeAnchors.css';
 
-type Anchor = Point & { clipped: boolean; dir: Point | EdgeDir };
+type Anchor = Point & { clipped: boolean; dir: Point | EdgeDir; selectionBox?: Rect };
 const arrowhead = 'M 0 0 L 9 4.5 L 0 9 L 2.2 4.5 Z';
-const esc = (v: string) => (typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(v) : v);
+const esc = (v: string) =>
+  typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(v) : v;
 
 const nodeElement = (view: DockingView, id: string) =>
   view.root.current?.querySelector<HTMLElement>(`.node-window[data-node-id="${esc(id)}"]`);
@@ -44,39 +57,56 @@ export function selectionAnchorClientRect(
   view: Pick<DockingView, 'root'> & { pageIndexOf: (id: string) => number | undefined },
   source: InputSource,
   referenceId?: string,
-): { rect: Rect; body: Rect; clipped: boolean } | undefined {
+) {
   if (source.selection.kind === 'whole') return undefined;
   const rootEl = view.root.current;
   if (!rootEl || typeof rootEl.querySelector !== 'function') return undefined;
-  const element = rootEl.querySelector<HTMLElement>(
-    `.node-window[data-node-id="${esc(source.sourceId)}"]`,
-  );
+  const element = rootEl.querySelector<HTMLElement>(`.node-window[data-node-id="${esc(source.sourceId)}"]`);
   const nodeRect = element?.getBoundingClientRect();
   if (!element || !nodeRect) return undefined;
   const body = element.querySelector('.node-scroll,.pdf-scroll')?.getBoundingClientRect() ?? nodeRect;
   const isPdf = Boolean(element.querySelector('.pdf-scroll'));
   const pageIndex = source.selection.pageIndex ?? view.pageIndexOf(source.sourceId) ?? 0;
-  const surface = findSurface(source.sourceId, isPdf ? pageIndex : undefined, source.selection.turnId, element);
-  const highlight = referenceId && surface?.querySelector(`[data-reference-id="${esc(referenceId)}"]`);
-  const highlightRect = highlight ? highlight.getBoundingClientRect() : undefined;
-  const raw =
-    highlightRect?.width && highlightRect.height
-      ? highlightRect
-      : surface && selectionRect(surface, source.selection);
-  if (!raw || !raw.width || !raw.height) return undefined;
+  const surface = findSurface(
+    source.sourceId,
+    isPdf ? pageIndex : undefined,
+    source.selection.turnId,
+    element,
+  );
+  if (!surface) return;
+  const highlight = referenceId ? surface.querySelector(`[data-reference-id="${esc(referenceId)}"]`) : null;
+  const measured = Array.from(highlight?.querySelectorAll('rect') ?? [], (r) =>
+    r.getBoundingClientRect(),
+  ).filter((r) => r.width && r.height);
+  let polygon: Point[] | undefined;
+  if (source.selection.kind === 'lasso' && source.selection.polygon?.length) {
+    const page = surface.getBoundingClientRect();
+    const rotation = Number(surface.dataset.rotation ?? 0);
+    polygon = source.selection.polygon.map((p) => {
+      const { x, y } = rotatePoint(p, rotation);
+      return { x: page.x + x * page.width, y: page.y + y * page.height };
+    });
+  }
+  const raw = polygon
+    ? [bounds(polygon)]
+    : measured.length
+      ? measured
+      : selectionRects(surface, source.selection).filter((r) => r.width && r.height);
+  if (!raw.length) return;
   const bottom = body.y + body.height;
-  const rightEdge = body.x + body.width;
-  const clipped =
-    raw.y + raw.height <= body.y || raw.y >= bottom || raw.x + raw.width <= body.x || raw.x >= rightEdge;
-  const x1 = Math.max(body.x, raw.x);
-  const y1 = Math.max(body.y, raw.y);
-  const x2 = Math.min(rightEdge, raw.x + raw.width);
-  const y2 = Math.min(bottom, raw.y + raw.height);
-  return {
-    rect: { x: x1, y: y1, width: Math.max(1, x2 - x1), height: Math.max(1, y2 - y1) },
-    body,
-    clipped,
-  };
+  const right = body.x + body.width;
+  const visible = raw.filter((r) => r.y + r.height > body.y && r.y < bottom);
+  const clipped = !visible.length;
+  const clampX = (x: number) => Math.max(body.x, Math.min(right, x));
+  const clampY = (y: number) => Math.max(body.y, Math.min(bottom, y));
+  const lines = (clipped ? raw : visible).map((r) => ({
+    x: clampX(r.x),
+    y: clampY(r.y),
+    width: clampX(r.x + r.width) - clampX(r.x),
+    height: clampY(r.y + r.height) - clampY(r.y),
+  }));
+  const rect = bounds(lines.flatMap((r) => [r, { x: r.x + r.width, y: r.y + r.height }]));
+  return { rect, body, clipped, lines, polygon, isPdf };
 }
 
 export function sourceAnchor(
@@ -101,26 +131,24 @@ export function sourceAnchor(
       source,
       referenceId,
     );
-    if (sel && !sel.clipped) {
-      if (fromPort) {
-        return {
-          ...view.toWorld(edgePortPoint(sel.rect, fromPort, 2)),
-          clipped: false,
-          dir: edgeSideNormal(fromPort.side),
-        };
-      }
-      const towardClient = toward
-        ? view.toClient(toward)
-        : { x: right ? rect.x + rect.width + 200 : rect.x - 200, y: sel.rect.y + sel.rect.height / 2 };
-      const adaptiveSide = chooseSelectionSide(sel.rect, towardClient);
-      return {
-        ...view.toWorld(edgePortPoint(sel.rect, { side: adaptiveSide, offset: 0.5 }, 2)),
-        clipped: false,
-        dir: edgeSideNormal(adaptiveSide),
-      };
+    if (sel?.clipped && sel.isPdf) {
+      const point = edgePortPoint(sel.rect, fromPort ?? { side: right ? 'right' : 'left', offset: 0.5 }, 0);
+      return { ...view.toWorld(point), clipped: true, dir: right ? 1 : -1 };
     }
-    const anchor = edgeAnchor(rect, body, sel ? sel.rect : body, right);
-    return { ...view.toWorld(anchor), clipped: sel ? sel.clipped : anchor.clipped, dir: right ? 1 : -1 };
+    if (!sel || sel.clipped) {
+      const anchor = edgeAnchor(rect, body, sel?.rect ?? body, right);
+      return { ...view.toWorld(anchor), clipped: !!sel, dir: right ? 1 : -1 };
+    }
+    const port = fromPort ?? {
+      side: toward ? chooseSelectionSide(sel.rect, view.toClient(toward)) : right ? 'right' : 'left',
+      offset: 0.5,
+    };
+    return {
+      ...view.toWorld(selectionPortPoint(sel.rect, port, sel.lines, sel.polygon)),
+      clipped: false,
+      dir: edgeSideNormal(port.side),
+      selectionBox: sel.rect,
+    };
   }
   const isPdf = Boolean(element.querySelector('.pdf-scroll'));
   const pageIndex = selection.pageIndex ?? view.canvas.view.nodes[source.sourceId]?.pageIndex ?? 0;
@@ -136,11 +164,10 @@ export function sourceAnchor(
   return { ...view.toWorld(anchor), clipped: anchor.clipped, dir: right ? 1 : -1 };
 }
 
-function measureEdge(view: DockingView, edge: VisibleEdge) {
+export function measureEdge(view: DockingView, edge: VisibleEdge) {
   const fromElement = nodeElement(view, edge.from.id);
   const element = nodeElement(view, edge.to.id);
-  const target = view.display.get(edge.to.id);
-  if (!fromElement || !element || !target) return;
+  if (!fromElement || !element) return;
   const fromRect = fromElement.getBoundingClientRect();
   const rect = element.getBoundingClientRect();
   const body = element.querySelector('.node-scroll,.pdf-scroll')?.getBoundingClientRect() ?? rect;
@@ -149,7 +176,15 @@ function measureEdge(view: DockingView, edge: VisibleEdge) {
   const { fromRight, toRight } = chooseEdgeSides(fromRect, rect, fromDock, toDock);
   const fromPort = edge.collapsedIds.length ? undefined : edge.reference.fromAnchor;
   const toPort = edge.reference.toAnchor;
-  const from =
+  const targetScale = toDock ? 1 : view.canvas.view.viewport.zoom;
+  const inlet = {
+    ...body,
+    y: body.y + (22 + Math.min(2, edge.referenceIndex) * 42) * targetScale,
+    height: 0,
+  };
+  const to = view.toWorld(toPort ? edgePortPoint(rect, toPort) : edgeAnchor(rect, body, inlet, toRight));
+  const toDir = edgeSideNormal(toPort?.side ?? (toRight ? 'right' : 'left'));
+  const from: Anchor | undefined =
     fromPort && edge.reference.selection.kind === 'whole'
       ? {
           ...view.toWorld(edgePortPoint(fromRect, fromPort)),
@@ -159,20 +194,12 @@ function measureEdge(view: DockingView, edge: VisibleEdge) {
       : sourceAnchor(
           view,
           { sourceId: edge.from.id, selection: edge.reference.selection },
-          { x: target.x + target.width / 2, y: target.y + target.height / 2 },
+          to,
           edge.reference.id,
           fromRight,
           fromPort,
         );
   if (!from) return;
-  const targetScale = toDock ? 1 : view.canvas.view.viewport.zoom;
-  const inlet = {
-    ...body,
-    y: body.y + (22 + Math.min(2, edge.referenceIndex) * 42) * targetScale,
-    height: 0,
-  };
-  const to = view.toWorld(toPort ? edgePortPoint(rect, toPort) : edgeAnchor(rect, body, inlet, toRight));
-  const toDir = edgeSideNormal(toPort?.side ?? (toRight ? 'right' : 'left'));
   const offset = displayOffset(view.canvas.view, view.bindings, edge.to.id);
   const rawWaypoints = edge.reference.routes?.length
     ? edge.reference.routes
@@ -180,50 +207,54 @@ function measureEdge(view: DockingView, edge: VisibleEdge) {
       ? [edge.reference.route]
       : [];
   const manualWaypoints = rawWaypoints.map((pt) => ({ x: pt.x, y: pt.y + offset }));
-  const fromWorldTL = view.toWorld({ x: fromRect.left, y: fromRect.top });
-  const fromWorldBR = view.toWorld({ x: fromRect.right, y: fromRect.bottom });
-  const toWorldTL = view.toWorld({ x: rect.left, y: rect.top });
-  const toWorldBR = view.toWorld({ x: rect.right, y: rect.bottom });
+  // 自定义选区端点只需绕开高亮本身，绕开整个停靠面板会让路径跑到画布外。
+  const worldRect = (r: Rect): Rect => ({
+    ...view.toWorld(r),
+    width: r.width / view.canvas.view.viewport.zoom,
+    height: r.height / view.canvas.view.viewport.zoom,
+  });
   const autoRoute =
     !manualWaypoints.length && (fromPort || toPort)
-      ? autoDetourRoute(
-          from,
-          to,
-          from.dir,
-          toDir,
-          {
-            x: fromWorldTL.x,
-            y: fromWorldTL.y,
-            width: fromWorldBR.x - fromWorldTL.x,
-            height: fromWorldBR.y - fromWorldTL.y,
-          },
-          {
-            x: toWorldTL.x,
-            y: toWorldTL.y,
-            width: toWorldBR.x - toWorldTL.x,
-            height: toWorldBR.y - toWorldTL.y,
-          },
-        )
+      ? autoDetourRoute(from, to, from.dir, toDir, worldRect(from.selectionBox ?? fromRect), worldRect(rect))
       : undefined;
   const route = manualWaypoints.length ? manualWaypoints : autoRoute;
   const area = view.root.current?.getBoundingClientRect();
   const inViewport = (r: DOMRect) =>
     !area || (r.right > area.left && r.left < area.right && r.bottom > area.top && r.top < area.bottom);
-  const offscreen = !inViewport(fromRect) || !inViewport(rect);
-  const allPts = [from, to, ...manualWaypoints, ...(autoRoute ? [autoRoute] : [])];
-  const minX = Math.min(...allPts.map((p) => p.x)) - 140;
-  const minY = Math.min(...allPts.map((p) => p.y)) - 140;
-  const maxX = Math.max(...allPts.map((p) => p.x)) + 140;
-  const maxY = Math.max(...allPts.map((p) => p.y)) + 140;
-  const edgeBounds: Rect = { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+  const offscreen = edge.reference.selection.kind === 'whole' && (!inViewport(fromRect) || !inViewport(rect));
+  // 三次贝塞尔曲线包含在控制点的凸包内。留出箭头和非缩放描边所需的空间。
+  const segments = curveSegments(from, to, route, from.dir, toDir);
+  const box = bounds([from, ...segments.flat()]);
+  const pad = 10 + 2 / view.canvas.view.viewport.zoom;
+  const edgeBounds = {
+    x: box.x - pad,
+    y: box.y - pad,
+    width: box.width + 2 * pad,
+    height: box.height + 2 * pad,
+  };
   const occluders: Rect[] = [];
+  const { left, right } = view.canvas.view.dock;
+  const leftDock = left ? view.display.get(left) : undefined;
+  const rightDock = right ? view.display.get(right) : undefined;
   for (const node of view.canvas.nodes) {
     if (node.id === edge.from.id || node.id === edge.to.id || node.collapsed || node.archivedAt) continue;
-    if (dockSide(view.canvas.view, node.id)) continue;
+    // display 已把停靠面板和滚动跟随卡片都换算为世界坐标，不能重复叠加偏移。
     const nr = view.display.get(node.id);
-    if (nr && rectsOverlap(edgeBounds, nr)) occluders.push(nr);
+    if (!nr || !rectsOverlap(edgeBounds, nr)) continue;
+    if (node.id === left || node.id === right) {
+      occluders.push(nr);
+      continue;
+    }
+    // 平移后藏在停靠面板下面的卡片不能把 PDF 内的出线段淡化。
+    const x = leftDock ? Math.max(nr.x, leftDock.x + leftDock.width) : nr.x;
+    const end = Math.min(nr.x + nr.width, rightDock?.x ?? Infinity);
+    if (end > x) occluders.push({ ...nr, x, width: end - x });
   }
-  const labelPos = curvePointAt(from, to, edge.reference.labelT ?? 0.5, route, from.dir, toDir);
+  const mid = curvePointAt(from, to, 0.5, route, from.dir, toDir);
+  const labelPos =
+    edge.reference.labelT === undefined
+      ? mid
+      : curvePointAt(from, to, edge.reference.labelT, route, from.dir, toDir);
   return {
     edge,
     from,
@@ -232,9 +263,7 @@ function measureEdge(view: DockingView, edge: VisibleEdge) {
     route,
     offset,
     manualWaypoints,
-    mid: manualWaypoints.length
-      ? curvePointAt(from, to, 0.5, manualWaypoints, from.dir, toDir)
-      : (autoRoute ?? curveMidpoint(from, to, from.dir, toDir)),
+    mid,
     offscreen,
     edgeBounds,
     occluders,
@@ -300,9 +329,7 @@ export function EdgeLayer({
         node.id === targetId
           ? {
               ...node,
-              references: node.references.map((ref) =>
-                ref.id === referenceId ? { ...ref, ...patch } : ref,
-              ),
+              references: node.references.map((ref) => (ref.id === referenceId ? { ...ref, ...patch } : ref)),
             }
           : node,
       ),
@@ -381,19 +408,11 @@ export function EdgeLayer({
     window.addEventListener('pointerup', onUp);
   };
   const v = canvas.view.viewport;
+  const zIndex = edgePrefs.edgeOnTop ? 5 : 0;
   const editingItem = editingEdgeId ? measured.find((m) => m.edge.id === editingEdgeId) : undefined;
   return (
     <>
-      <svg
-        className="edges-layer"
-        style={{
-          transform: `translate(${v.x}px, ${v.y}px) scale(${v.zoom})`,
-          transformOrigin: '0 0',
-          zIndex: edgePrefs.edgeOnTop ? 5 : 0,
-        }}
-        width="1"
-        height="1"
-      >
+      <svg className="edges-layer" style={{ zIndex }} width="100%" height="100%">
         <defs>
           {Array.from({ length: REFERENCE_COLOR_COUNT }, (_, index) => {
             const slot = referenceColorSlot(index);
@@ -406,38 +425,6 @@ export function EdgeLayer({
                 id={`custom-arrow-${edge.id}`}
                 color={edge.reference.color}
               />
-            ) : null,
-          )}
-          {measured.map(({ edge, occluders, edgeBounds }) =>
-            occluders.length > 0 ? (
-              <mask
-                key={`mask-${edge.id}`}
-                id={`edge-mask-${edge.id}`}
-                maskUnits="userSpaceOnUse"
-                x={edgeBounds.x}
-                y={edgeBounds.y}
-                width={edgeBounds.width}
-                height={edgeBounds.height}
-              >
-                <rect
-                  x={edgeBounds.x}
-                  y={edgeBounds.y}
-                  width={edgeBounds.width}
-                  height={edgeBounds.height}
-                  fill="#ffffff"
-                />
-                {occluders.map((occ, idx) => (
-                  <rect
-                    key={idx}
-                    x={occ.x}
-                    y={occ.y}
-                    width={occ.width}
-                    height={occ.height}
-                    rx="12"
-                    fill="#262626"
-                  />
-                ))}
-              </mask>
             ) : null,
           )}
           <EdgeMarker id="arrowhead" color="var(--accent-primary)" />
@@ -466,6 +453,7 @@ export function EdgeLayer({
             <g
               key={edge.id}
               className={`reference-edge ${selected.has(edge.to.id) || editingEdgeId === edge.id ? 'edge-selected' : ''}`}
+              transform={`translate(${v.x} ${v.y}) scale(${v.zoom})`}
               data-edge-id={edge.id}
               {...(anchors && hover(edge.id))}
               data-reference-id={edge.reference.id}
@@ -477,26 +465,22 @@ export function EdgeLayer({
                 } as CSSProperties
               }
             >
-              <path
+              <EdgeStroke
                 d={d}
-                className={dashed ? 'edge-clipped' : undefined}
-                vectorEffect="non-scaling-stroke"
-                strokeDasharray={dashed ? '5 5' : undefined}
-                mask={edgePrefs.edgeOnTop && occluders.length > 0 ? `url(#edge-mask-${edge.id})` : undefined}
-                markerEnd={`url(#${markerId})`}
+                dashed={dashed}
+                markerId={markerId}
+                edgeBounds={item.edgeBounds}
+                occluders={edgePrefs.edgeOnTop ? occluders : []}
+                onClick={
+                  readOnly
+                    ? undefined
+                    : (e) => {
+                        e.stopPropagation();
+                        setEditingEdgeId((prev) => (prev === edge.id ? undefined : edge.id));
+                      }
+                }
+                onDoubleClick={(e) => addWaypointAt(e, item)}
               />
-              {!readOnly && (
-                <path
-                  d={d}
-                  className="edge-hit-path"
-                  vectorEffect="non-scaling-stroke"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setEditingEdgeId((prev) => (prev === edge.id ? undefined : edge.id));
-                  }}
-                  onDoubleClick={(e) => addWaypointAt(e, item)}
-                />
-              )}
               {!readOnly &&
                 (item.manualWaypoints.length > 0 ? (
                   item.manualWaypoints.map((wp, idx) => (
@@ -584,15 +568,14 @@ export function EdgeLayer({
         />
       )}
       {anchors && (
-        <svg className="edge-handles-layer" width="100%" height="100%">
-          {measured.map(({ edge, from, to, toDir }) => {
+        <svg className="edge-handles-layer" style={{ zIndex }} width="100%" height="100%">
+          {measured.map(({ edge, from, to }) => {
             const { activeAnchor } = anchors;
             const targetId = edge.to.id;
             const referenceId = edge.reference.id;
             const active = activeAnchor?.targetId === targetId && activeAnchor.referenceId === referenceId;
             if (!active && !selected.has(targetId) && hovered !== edge.id) return null;
-            const handle = (point: Point, dir: Point | EdgeDir, field: AnchorField, label: string) => {
-              const normal = typeof dir === 'number' ? { x: dir, y: 0 } : dir;
+            const handle = (point: Point, field: AnchorField, label: string) => {
               return (
                 <circle
                   className="edge-anchor-handle"
@@ -600,10 +583,10 @@ export function EdgeLayer({
                   data-controls
                   data-anchor={field}
                   data-reference-id={referenceId}
-                  cx={point.x * v.zoom + v.x + normal.x * 16}
-                  cy={point.y * v.zoom + v.y + normal.y * 16}
+                  cx={point.x * v.zoom + v.x}
+                  cy={point.y * v.zoom + v.y}
                   r="6"
-                  stroke={referenceColor(referenceColorSlot(edge.referenceIndex))}
+                  stroke={edge.reference.color ?? referenceColor(referenceColorSlot(edge.referenceIndex))}
                   onPointerDown={(event) => anchors.startAnchor(event, targetId, referenceId, field)}
                   onDoubleClick={(event) => {
                     event.stopPropagation();
@@ -616,8 +599,8 @@ export function EdgeLayer({
             };
             return (
               <g key={edge.id} {...hover(edge.id)}>
-                {!edge.collapsedIds.length && handle(from, from.dir, 'fromAnchor', '调整连线起点')}
-                {handle(to, toDir, 'toAnchor', '调整连线终点')}
+                {!edge.collapsedIds.length && !from.clipped && handle(from, 'fromAnchor', '调整连线起点')}
+                {handle(to, 'toAnchor', '调整连线终点')}
               </g>
             );
           })}
@@ -647,6 +630,65 @@ export function EdgeLayer({
           </button>
         ));
       })}
+    </>
+  );
+}
+
+export function EdgeStroke({
+  d,
+  dashed,
+  markerId,
+  edgeBounds,
+  occluders,
+  onClick,
+  onDoubleClick,
+}: {
+  d: string;
+  dashed: boolean;
+  markerId: string;
+  edgeBounds: Rect;
+  occluders: Rect[];
+  onClick?: (event: MouseEvent) => void;
+  onDoubleClick: (event: MouseEvent) => void;
+}) {
+  const id = useId();
+  const maskId = occluders.length ? `edge-mask-${id}` : undefined;
+  return (
+    <>
+      {maskId && (
+        <defs>
+          <mask
+            id={maskId}
+            maskUnits="userSpaceOnUse"
+            maskContentUnits="userSpaceOnUse"
+            style={{ maskType: 'luminance' }}
+            {...edgeBounds}
+          >
+            <rect {...edgeBounds} fill="#ffffff" />
+            {occluders.map((rect, index) => (
+              <rect key={index} {...rect} rx="12" fill="#262626" />
+            ))}
+          </mask>
+        </defs>
+      )}
+      <path
+        d={d}
+        className={dashed ? 'edge-line edge-clipped' : 'edge-line'}
+        vectorEffect="non-scaling-stroke"
+        strokeDasharray={dashed ? '5 5' : undefined}
+        mask={maskId ? `url(#${maskId})` : undefined}
+        markerEnd={`url(#${markerId})`}
+      />
+      {onClick && (
+        <path
+          d={d}
+          className="edge-hit-path"
+          data-controls
+          vectorEffect="non-scaling-stroke"
+          onClick={onClick}
+          onDoubleClick={onDoubleClick}
+        />
+      )}
     </>
   );
 }

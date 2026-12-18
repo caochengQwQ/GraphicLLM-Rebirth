@@ -55,7 +55,7 @@ test('continuous PDF pages render near the viewport and offscreen citations can 
         getComputedStyle(element).fill,
     );
   const arrowColor = await page
-    .locator(`.reference-edge[data-reference-id="${reference.id}"] path`)
+    .locator(`.reference-edge[data-reference-id="${reference.id}"] .edge-line`)
     .evaluate((element) => getComputedStyle(element).stroke);
   expect(color).toBeTruthy();
   expect(arrowColor).toBe('rgb(13, 148, 136)');

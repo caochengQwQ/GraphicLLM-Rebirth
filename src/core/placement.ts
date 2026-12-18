@@ -1,14 +1,22 @@
 import { displayRect, dockSide, scrollBindings } from './docking';
 import { vacantQuestionPosition } from './graph';
-import { NODE_SIZES, type Canvas, type InputSource, type Point, type Rect, type Viewport } from './types';
+import {
+  NODE_MIN_SIZE,
+  NODE_SIZES,
+  type Canvas,
+  type InputSource,
+  type Point,
+  type Rect,
+  type Viewport,
+} from './types';
 
 export function referenceQuestionPlacement(
   canvas: Canvas,
   sources: InputSource[],
   area: Rect,
   anchors: Point[],
-): { at: Point; viewport: Viewport } {
-  const { width, height } = NODE_SIZES.M;
+): { at: Point; width: number; viewport: Viewport } {
+  const { height } = NODE_SIZES.M;
   const viewport = canvas.view.viewport;
   const zoom = viewport.zoom;
   const visible = {
@@ -30,7 +38,14 @@ export function referenceQuestionPlacement(
     .filter((node) => !node.archivedAt && !node.collapsed && !dockSide(canvas.view, node.id))
     .map((node) => ({ id: node.id, ...displayRect(node, canvas.view, bindings) }));
   const inputs = floating.filter((node) => ids.has(node.id));
-  const dockGap = side ? Math.min(64 / zoom, Math.max(0, (visible.width - width) / 2)) : 0;
+  // 停靠区不随画布缩放。先留出固定屏幕间距，窄分屏只收窄新卡片。
+  const dockGap = side ? 64 / zoom : 0;
+  const available = visible.width - dockGap;
+  // 整卡引用在连最小卡片都放不下时，保留原有的居中浏览行为。
+  const alignDock = side && (sources[0].selection.kind !== 'whole' || available >= NODE_MIN_SIZE.width);
+  const width = alignDock
+    ? Math.max(NODE_MIN_SIZE.width, Math.min(NODE_SIZES.M.width, Math.floor(available)))
+    : NODE_SIZES.M.width;
   const preferred = {
     x:
       side === 'right'
@@ -41,17 +56,15 @@ export function referenceQuestionPlacement(
     y: anchor.y - 92,
   };
   const left = side === 'left' ? visible.x + dockGap : side ? visible.x : Math.max(visible.x, preferred.x);
-  const availWidth =
-    side === 'right'
-      ? Math.max(width, visible.x + visible.width - dockGap - left)
-      : Math.max(width, visible.x + visible.width - left);
+  const availWidth = side ? available : Math.max(width, visible.x + visible.width - left);
   const vacancy = vacantQuestionPosition(
     canvas,
     sources,
     { ...visible, x: left, width: availWidth },
     preferred,
+    width,
   );
-  if (vacancy) return { at: vacancy, viewport };
+  if (vacancy) return { at: vacancy, width, viewport };
   const expanded = {
     x: side ? visible.x - visible.width : preferred.x,
     y: visible.y - visible.height,
@@ -63,12 +76,16 @@ export function referenceQuestionPlacement(
     Math.max(expanded.width, width),
   );
   const at =
-    vacantQuestionPosition(canvas, sources, expanded, preferred) ?? vacantQuestionPosition(canvas, sources);
+    vacantQuestionPosition(canvas, sources, expanded, preferred, width) ??
+    vacantQuestionPosition(canvas, sources);
+  // 扩区搜索后仍以停靠侧为基准，避免居中平移吃掉连线间距。
+  const screenX = alignDock ? (preferred.x - visible.x) * zoom : (area.width - width * zoom) / 2;
   return {
     at,
+    width,
     viewport: {
       zoom,
-      x: area.x + area.width / 2 - (at.x + width / 2) * zoom,
+      x: area.x + screenX - at.x * zoom,
       y: area.y + area.height / 2 - (at.y + height / 2) * zoom,
     },
   };

@@ -180,6 +180,43 @@ export function chooseSelectionSide(sel: Rect, toward: Point): EdgeSide {
   return dy >= 0 ? 'bottom' : 'top';
 }
 
+// 在实际高亮轮廓上取端点。多行文字的外接框可能落在行间空白，套索也未必填满外接框。
+export function selectionPortPoint(rect: Rect, port: EdgePort, lines: Rect[], polygon?: Point[]): Point {
+  const aim = edgePortPoint(rect, port, 0);
+  const horizontal = port.side === 'left' || port.side === 'right';
+  const axis = horizontal ? 'y' : 'x';
+  const candidates: Point[] = [];
+  if (polygon?.length) {
+    // 和端点所在的水平线或垂直线相交，取靠近出线侧的交点。
+    polygon.forEach((p, i) => {
+      const q = polygon[(i + 1) % polygon.length];
+      const length = q[axis] - p[axis];
+      if (!length) return;
+      const t = (aim[axis] - p[axis]) / length;
+      if (t >= 0 && t <= 1) candidates.push({ x: p.x + t * (q.x - p.x), y: p.y + t * (q.y - p.y) });
+    });
+  } else {
+    for (const line of lines) {
+      const pt = edgePortPoint(line, port, 0);
+      pt[axis] = Math.max(
+        line[axis],
+        Math.min(aim[axis], line[axis] + (horizontal ? line.height : line.width)),
+      );
+      candidates.push(pt);
+    }
+  }
+  const nearest = candidates.reduce<Point | undefined>(
+    (best, pt) => (!best || distance(aim, pt) < distance(aim, best) ? pt : best),
+    undefined,
+  );
+  return nearest
+    ? {
+        x: Math.max(rect.x, Math.min(rect.x + rect.width, nearest.x)),
+        y: Math.max(rect.y, Math.min(rect.y + rect.height, nearest.y)),
+      }
+    : aim;
+}
+
 const normal = (dir: EdgeDirection) =>
   typeof dir === 'number' ? { x: dir, y: 0 } : typeof dir === 'string' ? edgeSideNormal(dir) : dir;
 const along = (p: Point, n: Point, length: number): Point => ({
@@ -217,6 +254,16 @@ export function curveControls(
     ];
   }
   if (dot(a, b) < -parallelThreshold) {
+    // 窄缝内落差很大时让切线逐渐转向连线方向，避免零间距或轻微交叠时突然折返。
+    if (Math.abs(dx) < 48 && dy > 72) {
+      const tilt = (1 - Math.abs(dx) / 48) * Math.min(1, (dy - 72) / 96);
+      const tangent = { x: a.x * dx, y: a.y * dx };
+      const offset = {
+        x: tangent.x / 2 + ((span.x - tangent.x) * tilt) / 3,
+        y: tangent.y / 2 + ((span.y - tangent.y) * tilt) / 3,
+      };
+      return [along(from, offset, 1), along(to, offset, -1)];
+    }
     const bend =
       dx > 0
         ? Math.min(180, dx * 0.5, Math.max(65, dx * 0.45))
@@ -341,7 +388,8 @@ export function curveSegments(
     const p0 = pts[i];
     const p1 = pts[i + 1];
     const segLen = distance(p0, p1);
-    const r0 = i === 0 ? Math.min(180, segLen * 0.4) : Math.min(120, segLen * 0.3, distance(pts[i - 1], p0) * 0.3);
+    const r0 =
+      i === 0 ? Math.min(180, segLen * 0.4) : Math.min(120, segLen * 0.3, distance(pts[i - 1], p0) * 0.3);
     const r1 =
       i === pts.length - 2
         ? Math.min(180, segLen * 0.4)

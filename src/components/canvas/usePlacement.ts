@@ -80,8 +80,8 @@ export function usePlacement(
         if (!isActive(token)) return;
         const canvas = store.getCanvas(canvasId);
         if (!canvas || sourceProblem(canvas, saved)) return;
-        const { at, viewport } = questionPlacement(saved);
-        const node = createQuestion(canvas, saved, at);
+        const { at, width, viewport } = questionPlacement(saved);
+        const node = { ...createQuestion(canvas, saved, at), width };
         store.canvas(canvasId, (current) => ({ ...current, nodes: [...current.nodes, node] }));
         if (viewport !== canvas.view.viewport) view.updateViewport(viewport);
         window.getSelection()?.removeAllRanges();
@@ -98,8 +98,8 @@ export function usePlacement(
     if (store.get().interaction.readOnly || node?.canvasId !== canvasId || node.archivedAt) return;
     const edit = editTurnContext(node, turnId);
     if (!edit) return;
-    const { at, viewport } = questionPlacement([wholeSource(node, turnId)]);
-    const branch = { ...createQuestion(view.canvas, edit.sources, at), frozenInputs: edit.frozenInputs };
+    const { at, width, viewport } = questionPlacement([wholeSource(node, turnId)]);
+    const branch = { ...createQuestion(view.canvas, edit.sources, at), width, frozenInputs: edit.frozenInputs };
     store.canvas(canvasId, (canvas) => ({ ...canvas, nodes: [...canvas.nodes, branch] }));
     store.draft(branch.id, edit.turn.question, edit.turn.imageAssetIds);
     if (viewport !== view.view().viewport) view.updateViewport(viewport);

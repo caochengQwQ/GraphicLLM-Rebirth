@@ -67,24 +67,20 @@ export function useLayoutDrag(
           return { ...ref, route: { x: point.x, y: point.y - offset } };
         }
         const id = drag.field === 'fromAnchor' ? ref.sourceId : node.id;
-        let rect = view.display.get(id);
-        const side = dockSide(state, id);
-        let allowedSides: ('left' | 'right')[] | undefined = side
-          ? [side === 'left' ? 'right' : 'left']
-          : undefined;
         if (drag.field === 'fromAnchor' && ref.selection.kind !== 'whole') {
           const sel = selectionAnchorClientRect(
             { root: view.root, pageIndexOf: (nid) => state.nodes[nid]?.pageIndex },
             { sourceId: ref.sourceId, selection: ref.selection },
             ref.id,
           );
-          if (sel && !sel.clipped) {
-            const tl = view.toWorld({ x: sel.rect.x, y: sel.rect.y });
-            const br = view.toWorld({ x: sel.rect.x + sel.rect.width, y: sel.rect.y + sel.rect.height });
-            rect = { x: tl.x, y: tl.y, width: Math.max(1, br.x - tl.x), height: Math.max(1, br.y - tl.y) };
-            allowedSides = undefined;
-          }
+          if (sel?.clipped) return ref;
+          if (sel) return { ...ref, fromAnchor: projectPointToNodeEdge(sel.rect, client) };
         }
+        const rect = view.display.get(id);
+        const side = dockSide(state, id);
+        const allowedSides: ('left' | 'right')[] | undefined = side
+          ? [side === 'left' ? 'right' : 'left']
+          : undefined;
         if (!rect) return ref;
         const port = projectPointToNodeEdge(rect, point, allowedSides);
         return { ...ref, [drag.field]: port };

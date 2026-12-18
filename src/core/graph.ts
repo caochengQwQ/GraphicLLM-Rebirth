@@ -36,18 +36,20 @@ export function vacantQuestionPosition(
   sources: InputSource[],
   visible: Rect,
   preferred?: Point,
+  width?: number,
 ): Point | undefined;
 export function vacantQuestionPosition(
   canvas: Canvas,
   sources: InputSource[],
   visible?: Rect,
   preferred?: Point,
+  width = NODE_SIZES.M.width,
 ): Point | undefined {
   const bindings = scrollBindings(canvas);
   const nodes = canvas.nodes
     .filter((node) => !node.archivedAt && !node.collapsed && !dockSide(canvas.view, node.id))
     .map((node) => ({ ...node, ...displayRect(node, canvas.view, bindings) }));
-  const { width, height } = NODE_SIZES.M;
+  const { height } = NODE_SIZES.M;
   if (visible) {
     if (visible.width < width || visible.height < height) return;
     const gap = 20 / canvas.view.viewport.zoom;

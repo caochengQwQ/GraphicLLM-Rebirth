@@ -8,6 +8,7 @@ function workspace() {
   const [source, , target] = records.nodes;
   Object.assign(source, { x: 140, y: 240, width: 400, height: 400 });
   Object.assign(target, { x: 800, y: 400, width: 400, height: 320 });
+  target.references[0].selection = { kind: 'whole', quote: '' };
   records.nodes = [source, target];
   records.viewStates[0].dock = {};
   return records;
@@ -17,7 +18,7 @@ type Field = 'fromAnchor' | 'toAnchor';
 const handle = (page: Page, field: Field) => page.locator(`.edge-anchor-handle[data-anchor="${field}"]`);
 const card = (page: Page, field: Field) =>
   page.locator(field === 'fromAnchor' ? '.source-node' : '.question-node');
-const path = (page: Page) => page.locator('.reference-edge > path');
+const path = (page: Page) => page.locator('.reference-edge > .edge-line');
 const reference = async (page: Page) => (await readingState(page)).canvases[0].nodes.at(-1)!.references[0];
 
 async function selectTarget(page: Page) {
@@ -47,15 +48,6 @@ function position(rect: Rect, { side, offset }: EdgePort): Point {
 
 async function checkPosition(page: Page, field: Field, port: EdgePort) {
   const expected = position((await card(page, field).boundingBox())!, port);
-  const normal =
-    port.side === 'left'
-      ? { x: -1, y: 0 }
-      : port.side === 'right'
-        ? { x: 1, y: 0 }
-        : port.side === 'top'
-          ? { x: 0, y: -1 }
-          : { x: 0, y: 1 };
-  const handleExpected = { x: expected.x + normal.x * 16, y: expected.y + normal.y * 16 };
   await expect
     .poll(async () => {
       const visible = await center(handle(page, field));
@@ -67,7 +59,7 @@ async function checkPosition(page: Page, field: Field, port: EdgePort) {
         return { x: p.x, y: p.y };
       }, field === 'fromAnchor');
       return Math.max(
-        Math.hypot(visible.x - handleExpected.x, visible.y - handleExpected.y),
+        Math.hypot(visible.x - expected.x, visible.y - expected.y),
         Math.hypot(endpoint.x - expected.x, endpoint.y - expected.y),
       );
     })
@@ -181,6 +173,15 @@ test('跨越折叠节点时忽略原起点，保留终点手柄', async ({ page 
   await loadReadingWorkspace(page, records);
   await selectTarget(page);
   await expect(handle(page, 'fromAnchor')).toHaveCount(0);
-  await expect(path(page)).toHaveAttribute('d', /^M 242 /);
+  const mark = (await page.locator('.reference-highlight').boundingBox())!;
+  const start = await path(page).evaluate((el) => {
+    const line = el as SVGPathElement;
+    const point = line.getPointAtLength(0).matrixTransform(line.getScreenCTM()!);
+    return { x: point.x, y: point.y };
+  });
+  expect(start.x).toBeGreaterThanOrEqual(mark.x - 1);
+  expect(start.x).toBeLessThanOrEqual(mark.x + mark.width + 1);
+  expect(start.y).toBeGreaterThanOrEqual(mark.y - 1);
+  expect(start.y).toBeLessThanOrEqual(mark.y + mark.height + 1);
   await checkPosition(page, 'toAnchor', { side: 'bottom', offset: 0.5 });
 });

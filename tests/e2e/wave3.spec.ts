@@ -318,7 +318,7 @@ test('docked edge endpoints track actual highlights and clamp below the title ba
   const dock = page.locator('.docked-left');
   const scroll = dock.locator('.node-scroll');
   const highlight = dock.locator('.reference-highlight[data-reference-id="left-text"]');
-  const edge = page.locator('.reference-edge[data-reference-id="left-text"] path');
+  const edge = page.locator('.reference-edge[data-reference-id="left-text"] .edge-line');
   const from = () =>
     edge.evaluate((element) => {
       const path = element as SVGPathElement;
@@ -331,8 +331,8 @@ test('docked edge endpoints track actual highlights and clamp below the title ba
   const toolbar = (await page.locator('.canvas-toolbar').boundingBox())!;
   expect(toolbar.x + toolbar.width / 2).toBeCloseTo((sourceBox.x + sourceBox.width + rhs.x) / 2, 0);
   const mark = (await highlight.boundingBox())!;
-  await expect.poll(async () => (await from()).x).toBeCloseTo(sourceBox.x + sourceBox.width + 2, 0);
-  await expect.poll(async () => (await from()).y).toBeCloseTo(mark.y + mark.height / 2, 0);
+  await expect.poll(async () => (await from()).x).toBeCloseTo(mark.x + mark.width / 2, 0);
+  await expect.poll(async () => (await from()).y).toBeCloseTo(mark.y + mark.height, 0);
   await scroll.evaluate((element) => {
     element.scrollTop = 350;
   });

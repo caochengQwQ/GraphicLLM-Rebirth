@@ -49,3 +49,32 @@ it('locates a gap to the right of a floating source without changing zoom', () =
   expect(result.at.x).toBeCloseTo(source.x + source.width + 24 / 1.6);
   expect(result.viewport.zoom).toBe(1.6);
 });
+
+it.each(['left', 'right'] as const)('114%% 缩放下 %s 停靠选区在窄分屏和扩区平移后都留出 64px', (side) => {
+  const records = readingWorkspace();
+  const canvas = new WorkspaceStore(records).getCanvas(records.workspace.activeCanvasId)!;
+  const source = canvas.nodes[0];
+  canvas.view.dock = { [side]: source.id };
+  canvas.view.viewport = { x: -91, y: 23, zoom: 1.14 };
+  const area = { x: 390, y: 130, width: 610, height: 680 };
+  const obstacle = { ...createQuestion(canvas, [], { x: 400, y: 50 }), width: 600, height: 700 };
+  for (const blocked of [false, true]) {
+    canvas.nodes = blocked ? [source, obstacle] : [source];
+    const { at, width, viewport } = referenceQuestionPlacement(
+      canvas,
+      [{ sourceId: source.id, selection: { kind: 'rect', quote: '', pageIndex: 0 } }],
+      area,
+      [{ x: 300, y: 300 }],
+    );
+    const left = at.x * viewport.zoom + viewport.x;
+    const right = left + width * viewport.zoom;
+    expect(viewport.zoom).toBe(1.14);
+    expect(side === 'left' ? left - area.x : area.x + area.width - right).toBeCloseTo(64);
+    expect(left).toBeGreaterThanOrEqual(area.x - 0.01);
+    expect(right).toBeLessThanOrEqual(area.x + area.width + 0.01);
+    if (blocked) {
+      expect(viewport).not.toEqual(canvas.view.viewport);
+      expect(intersects({ ...at, width, height: NODE_SIZES.M.height }, obstacle)).toBe(false);
+    } else expect(viewport).toEqual(canvas.view.viewport);
+  }
+});
