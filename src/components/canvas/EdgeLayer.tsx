@@ -122,8 +122,9 @@ export function sourceAnchor(
   if (!element || !rect) return;
   const body = element.querySelector('.node-scroll,.pdf-scroll')?.getBoundingClientRect() ?? rect;
   const side = dockSide(view.canvas.view, source.sourceId);
-  const right =
-    forcedRight ?? (side ? side === 'left' : !toward || view.toClient(toward).x >= rect.x + rect.width / 2);
+  const right = side
+    ? side === 'left'
+    : (forcedRight ?? (!toward || view.toClient(toward).x >= rect.x + rect.width / 2));
   const { selection } = source;
   if (selection.kind !== 'whole') {
     const sel = selectionAnchorClientRect(
@@ -140,7 +141,7 @@ export function sourceAnchor(
       return { ...view.toWorld(anchor), clipped: !!sel, dir: right ? 1 : -1 };
     }
     const port = fromPort ?? {
-      side: toward ? chooseSelectionSide(sel.rect, view.toClient(toward)) : right ? 'right' : 'left',
+      side: !side && toward ? chooseSelectionSide(sel.rect, view.toClient(toward)) : right ? 'right' : 'left',
       offset: 0.5,
     };
     return {

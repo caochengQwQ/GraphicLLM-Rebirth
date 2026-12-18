@@ -37,4 +37,14 @@ describe('edge clarity geometry', () => {
     expect(chooseSelectionSide(sel, { x: 200, y: 10 })).toBe('top');
     expect(chooseSelectionSide(sel, { x: 200, y: 300 })).toBe('bottom');
   });
+
+  it('扁平选区优先向左右出线，目标明显偏上或偏下时才纵向出线', () => {
+    const sel = { x: 100, y: 200, width: 350, height: 30 };
+    expect(chooseSelectionSide(sel, { x: 675, y: 115 })).toBe('right');
+    expect(chooseSelectionSide(sel, { x: -125, y: 315 })).toBe('left');
+    expect(chooseSelectionSide(sel, { x: 460, y: 15 })).toBe('right');
+    expect(chooseSelectionSide(sel, { x: 460, y: -200 })).toBe('top');
+    expect(chooseSelectionSide(sel, { x: 90, y: 630 })).toBe('bottom');
+    expect(chooseSelectionSide(sel, { x: 400, y: 180 })).toBe('top');
+  });
 });

@@ -164,7 +164,7 @@ it('分屏遮罩使用滚动后的世界坐标，选区只在完全离开正文�
   expect(measure().occluders).toEqual([]);
   expect(toClient(measure().from)).toEqual({ x: 250, y: 270 });
   for (const [top, expected, clipped] of [
-    [80, 140, false],
+    [80, 135, false], // 高亮仅剩 130 至 140px 可见，取侧边中点。
     [70, 130, true],
     [830, 830, true],
   ] as const) {
@@ -173,6 +173,14 @@ it('分屏遮罩使用滚动后的世界坐标，选区只在完全离开正文�
     expect(from.clipped).toBe(clipped);
     expect(toClient(from).y).toBeCloseTo(expected);
   }
+  // 目标远高于选区时，左右停靠仍朝画布出线，手动端点优先。
+  mark = box(30, 750, 350, 30);
+  dialog.getBoundingClientRect = () => box(420, 100, 350, 360);
+  expect(measure().from).toMatchObject({ ...toWorld({ x: 380, y: 765 }), dir: { x: 1, y: 0 } });
+  canvas.view.dock = { right: source.id };
+  expect(measure().from).toMatchObject({ ...toWorld({ x: 30, y: 765 }), dir: { x: -1, y: 0 } });
+  ref.fromAnchor = { side: 'top', offset: 0.25 };
+  expect(measure().from).toMatchObject({ ...toWorld({ x: 117.5, y: 750 }), dir: { x: 0, y: -1 } });
   // 取消停靠后，即使目标卡片离开画布，也应从可见的选区边缘引出实线。
   canvas.view.dock = {};
   mark = box(140, 240, 110, 60);

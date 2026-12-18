@@ -172,12 +172,13 @@ export function chooseSelectionSide(sel: Rect, toward: Point): EdgeSide {
   const cy = sel.y + sel.height / 2;
   const dx = toward.x - cx;
   const dy = toward.y - cy;
-  const hw = Math.max(1, sel.width / 2);
-  const hh = Math.max(1, sel.height / 2);
-  if (Math.abs(dx) / hw >= Math.abs(dy) / hh) {
-    return dx >= 0 ? 'right' : 'left';
+  // 目标在左右两侧时按实际距离判断，避免扁平高亮放大纵向偏差。
+  const outsideX = Math.abs(dx) > sel.width / 2;
+  const outsideY = Math.abs(dy) > sel.height / 2;
+  if (outsideY && (!outsideX || Math.abs(dy) > Math.abs(dx) * 1.5)) {
+    return dy >= 0 ? 'bottom' : 'top';
   }
-  return dy >= 0 ? 'bottom' : 'top';
+  return dx >= 0 ? 'right' : 'left';
 }
 
 // 在实际高亮轮廓上取端点。多行文字的外接框可能落在行间空白，套索也未必填满外接框。

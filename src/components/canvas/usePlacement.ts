@@ -45,7 +45,10 @@ export function usePlacement(
     const { insets } = view.dock;
     const middle = view.size.width - insets.left - insets.right;
     const margin = Math.min(16, middle * 0.04);
-    const top = Math.min(24 + view.toolbarHeight + 64, view.size.height * 0.4);
+    // 快捷条在主工具栏下方 8px，高度比主栏多 2px。选中新卡片时两行都要留出。
+    const actionsTop = insets.top + 24 + view.toolbarHeight + 8;
+    const actionsHeight = view.toolbarHeight + 2;
+    const top = actionsTop + actionsHeight + 16;
     const area = {
       x: insets.left + margin,
       y: top,

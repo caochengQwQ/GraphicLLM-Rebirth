@@ -77,15 +77,17 @@ export function referenceQuestionPlacement(
   const at =
     vacantQuestionPosition(canvas, sources, expanded, preferred, width) ??
     vacantQuestionPosition(canvas, sources);
-  // 扩区搜索后仍以停靠侧为基准，避免居中平移吃掉连线间距。
+  // 扩区后只平移溢出的部分，卡片过高时将标题贴齐可用区顶边。
+  const revealed = revealInViewport(viewport, area, { ...at, width, height });
+  if (!alignDock && width * zoom <= area.width) return { at, width, viewport: revealed };
+  // 停靠侧保留连线间距，过窄的整卡引用仍水平居中。
   const screenX = alignDock ? (preferred.x - visible.x) * zoom : (area.width - width * zoom) / 2;
   return {
     at,
     width,
     viewport: {
-      zoom,
+      ...revealed,
       x: area.x + screenX - at.x * zoom,
-      y: area.y + area.height / 2 - (at.y + height / 2) * zoom,
     },
   };
 }

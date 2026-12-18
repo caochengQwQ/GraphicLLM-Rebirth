@@ -1,7 +1,8 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { useDockingView, type DockingView } from '../../src/components/canvas/useDockingView';
+import { usePlacement, type Placement } from '../../src/components/canvas/usePlacement';
 import {
   dockRevealViewport,
   referenceQuestionPlacement,
@@ -98,6 +99,53 @@ function dockFixture(side?: DockSide) {
   view.viewport = { x: -20, y: 10, zoom: 1.25 };
   return { records, doc, card, view, id: doc.canvasId };
 }
+
+it('下方新卡片部分可见时只平移溢出的距离，保留上方对话', () => {
+  const { records, doc, card, view, id } = dockFixture('left');
+  const area = { x: 256, y: 130, width: 714, height: 800 };
+  Object.assign(card, { x: 272, y: 96, width: 520, height: 240 });
+  const canvas = new WorkspaceStore(records).getCanvas(id)!;
+  const { at, viewport } = referenceQuestionPlacement(canvas, [wholeSource(doc)], area, [{ x: 200, y: 444 }]);
+  expect(at.y).toBeGreaterThan(card.y + card.height);
+  expect(viewport.x).toBe(view.viewport.x);
+  expect(viewport.zoom).toBe(view.viewport.zoom);
+  expect((at.y + NODE_SIZES.M.height) * viewport.zoom + viewport.y).toBeCloseTo(area.y + area.height);
+  expect((card.y + card.height) * viewport.zoom + viewport.y).toBeGreaterThan(area.y);
+});
+
+it.each([
+  [40, 114],
+  [52, 138],
+])('矮窗口主栏高 %ipx、快捷条底边为 %ipx 时，114% 缩放仍露出新卡片标题', async (toolbarHeight, barBottom) => {
+  const { records, doc, view, id } = dockFixture('left');
+  records.nodes = [doc];
+  view.viewport.zoom = 1.14;
+  const store = new WorkspaceStore(records);
+  initializeStore(store);
+  let placement!: Placement;
+  const focus = vi.fn();
+  function Harness() {
+    const docking = useDockingView(store.getCanvas(id)!, { current: null }, { current: null });
+    placement = usePlacement(
+      { ...docking, toolbarHeight, size: { width: 1200, height: 270 } },
+      focus,
+      vi.fn(),
+    );
+    return null;
+  }
+  renderToStaticMarkup(createElement(Harness));
+  vi.stubGlobal('window', { getSelection: () => null });
+  try {
+    placement.referenceQuestion([{ sourceId: doc.id, selection: { kind: 'rect', quote: '', pageIndex: 0 } }]);
+    await vi.waitFor(() => expect(focus).toHaveBeenCalledOnce());
+    const canvas = store.getCanvas(id)!;
+    const { zoom, y } = canvas.view.viewport;
+    expect(zoom).toBe(1.14);
+    expect(canvas.nodes[1].y * zoom + y).toBeGreaterThan(barBottom);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 function dockMenu(store: WorkspaceStore, id: string) {
   initializeStore(store);
