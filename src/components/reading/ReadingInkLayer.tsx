@@ -79,16 +79,32 @@ export function useReadingInk(
     };
   }, [strokes, paperHeight, zoom, x, top, width, height]);
 
+  const fingerInkEnabled = () => {
+    try {
+      return localStorage.getItem('graphicllm:fingerInk') === '1';
+    } catch {
+      return false;
+    }
+  };
+
   useLayoutEffect(() => {
     const sheet = paper.current;
     if (!sheet || readOnly) return;
+    const allowFinger = enabled && fingerInkEnabled();
+    sheet.style.touchAction = allowFinger ? 'none' : '';
     const stylus = (event: TouchEvent) => {
-      if ([...event.changedTouches].some((t) => (t as Touch & { touchType?: string }).touchType === 'stylus'))
+      if (
+        allowFinger ||
+        [...event.changedTouches].some((t) => (t as Touch & { touchType?: string }).touchType === 'stylus')
+      )
         event.preventDefault();
     };
     sheet.addEventListener('touchstart', stylus, { passive: false });
-    return () => sheet.removeEventListener('touchstart', stylus);
-  }, [readOnly]);
+    return () => {
+      sheet.style.touchAction = '';
+      sheet.removeEventListener('touchstart', stylus);
+    };
+  }, [readOnly, enabled]);
 
   const preview = (stroke?: InkStroke) => {
     if (!live.current) return;
@@ -99,7 +115,11 @@ export function useReadingInk(
     if (
       readOnly ||
       pending.current ||
-      !(event.pointerType === 'pen' || (event.pointerType === 'mouse' && enabled && event.button === 0))
+      !(
+        event.pointerType === 'pen' ||
+        (event.pointerType === 'mouse' && enabled && event.button === 0) ||
+        (event.pointerType === 'touch' && enabled && fingerInkEnabled())
+      )
     )
       return false;
     event.preventDefault();

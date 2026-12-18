@@ -248,7 +248,8 @@ export function usePointerRouter({
       event.preventDefault();
       return;
     }
-    if (event.button !== 0 && event.button !== 1) return;
+    const penEraser = event.pointerType === 'pen' && (event.button === 5 || (event.buttons & 32) !== 0);
+    if (event.button !== 0 && event.button !== 1 && !penEraser) return;
     if (state.arrowState.kind === 'placing' && event.button === 0) {
       event.preventDefault();
       event.stopPropagation();
@@ -294,14 +295,15 @@ export function usePointerRouter({
 
     const writing =
       !state.readOnly &&
-      (tool === 'pen' || tool === 'eraser') &&
-      (event.pointerType !== 'touch' || fingerInk);
+      (penEraser || ((tool === 'pen' || tool === 'eraser') && (event.pointerType !== 'touch' || fingerInk)));
     const surface = target.closest<HTMLElement>('[data-source-surface]') ?? undefined;
     if (writing) {
       store.interact({ selectedInkIds: [] });
       begin(
         event,
-        tool === 'pen' ? ink.beginPen(event.nativeEvent, surface) : ink.beginErase(view.toWorld(client)),
+        !penEraser && tool === 'pen'
+          ? ink.beginPen(event.nativeEvent, surface)
+          : ink.beginErase(view.toWorld(client)),
       );
       if (action.current?.kind === 'ink') armPause(action.current);
       return;
@@ -341,6 +343,13 @@ export function usePointerRouter({
       return;
     }
 
+    const tryMoveInk = () =>
+      !state.readOnly &&
+      !event.shiftKey &&
+      ink.beginMove(view.toWorld(client), selectedPositions(false), true);
+    const moveInk = state.selectedInkIds.length ? tryMoveInk() : undefined;
+    if (moveInk) return (event.preventDefault(), begin(event, moveInk));
+
     if (event.pointerType === 'touch') {
       if (scroll) {
         owner.current = { id: event.pointerId, type: 'touch' };
@@ -360,13 +369,7 @@ export function usePointerRouter({
       return;
     }
 
-    const tryMoveInk = () =>
-      !state.readOnly &&
-      !event.shiftKey &&
-      ink.beginMove(view.toWorld(client), selectedPositions(false), true);
     if (article) {
-      const moveInk = state.selectedInkIds.length ? tryMoveInk() : undefined;
-      if (moveInk) return (event.preventDefault(), begin(event, moveInk));
       if (!scroll) return;
       const currentPage = id ? (view.view().nodes[id]?.pageIndex ?? 0) : 0;
       const sel = scroll.matches('.pdf-scroll')

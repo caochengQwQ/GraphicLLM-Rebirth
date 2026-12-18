@@ -65,7 +65,21 @@ export function CanvasView(props: Props) {
   const [tool, setToolState] = useState<CanvasTool>('select');
   const lastTool = useRef<CanvasTool>('pen');
   const [palette, setPalette] = useState(false);
-  const [fingerInk, setFingerInk] = useState(false);
+  const [fingerInk, setFingerInkState] = useState(() => {
+    try {
+      return localStorage.getItem('graphicllm:fingerInk') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const setFingerInk = (next: boolean) => {
+    setFingerInkState(next);
+    try {
+      localStorage.setItem('graphicllm:fingerInk', next ? '1' : '0');
+    } catch {
+      // ignore storage quota/sandbox errors
+    }
+  };
   const [preview, setPreview] = useState<Map<string, Partial<GraphNode>>>();
   const [centeredSearch, setCenteredSearch] = useState<number>();
   const canvas = useMemo(

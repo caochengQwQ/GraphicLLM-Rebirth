@@ -320,6 +320,56 @@ export function curveMidpoint(from: Point, to: Point, fromDir?: EdgeDirection, t
   };
 }
 
+export function curvePointAt(
+  from: Point,
+  to: Point,
+  t: number,
+  route?: Point,
+  fromDir?: EdgeDirection,
+  toDir?: EdgeDirection,
+): Point {
+  const clamped = Math.max(0, Math.min(1, t));
+  const segments = curveSegments(from, to, route, fromDir, toDir);
+  const segCount = segments.length;
+  const scaled = clamped * segCount;
+  const idx = Math.min(segCount - 1, Math.floor(scaled));
+  const u = scaled - idx;
+  const p0 = idx === 0 ? from : segments[idx - 1][2];
+  const [c1, c2, p3] = segments[idx];
+  const inv = 1 - u;
+  return {
+    x: inv ** 3 * p0.x + 3 * inv ** 2 * u * c1.x + 3 * inv * u ** 2 * c2.x + u ** 3 * p3.x,
+    y: inv ** 3 * p0.y + 3 * inv ** 2 * u * c1.y + 3 * inv * u ** 2 * c2.y + u ** 3 * p3.y,
+  };
+}
+
+export function nearestCurveT(
+  from: Point,
+  to: Point,
+  target: Point,
+  route?: Point,
+  fromDir?: EdgeDirection,
+  toDir?: EdgeDirection,
+): number {
+  let bestT = 0.5;
+  let bestDist = Infinity;
+  const steps = 28;
+  for (let i = 2; i <= steps - 2; i++) {
+    const t = i / steps;
+    const pt = curvePointAt(from, to, t, route, fromDir, toDir);
+    const d = (pt.x - target.x) ** 2 + (pt.y - target.y) ** 2;
+    if (d < bestDist) {
+      bestDist = d;
+      bestT = t;
+    }
+  }
+  return Math.max(0.1, Math.min(0.9, bestT));
+}
+
+export function rectsOverlap(a: Rect, b: Rect): boolean {
+  return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+}
+
 export function curve(
   from: Point,
   to: Point,

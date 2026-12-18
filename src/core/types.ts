@@ -70,6 +70,14 @@ export interface Reference {
   route?: Point;
   fromAnchor?: EdgePort;
   toAnchor?: EdgePort;
+  /** 可选自定义连线颜色（CSS 色值）。 */
+  color?: string;
+  /** 可选自定义连线透明度，范围 [0.1, 1]。 */
+  opacity?: number;
+  /** 可选连线中间文字注释。 */
+  label?: string;
+  /** 可选连线文字注释沿曲线比例位置，范围 [0.05, 0.95]。 */
+  labelT?: number;
 }
 
 export type InputSource = Pick<Reference, 'sourceId' | 'selection'>;

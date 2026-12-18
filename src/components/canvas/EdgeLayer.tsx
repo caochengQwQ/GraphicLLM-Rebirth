@@ -5,16 +5,27 @@ import {
   chooseEdgeSides,
   curve,
   curveMidpoint,
+  curvePointAt,
   edgeAnchor,
   edgePortPoint,
   edgeSideNormal,
+  nearestCurveT,
+  rectsOverlap,
   type EdgeDir,
 } from '../../core/geometry';
 import type { VisibleEdge } from '../../core/graph';
 import { referenceColor, referenceColorSlot, REFERENCE_COLOR_COUNT } from '../../core/references';
 import { store } from '../../core/store';
-import { NODE_SIZES, type ArrowState, type InputSource, type Point, type Rect } from '../../core/types';
+import {
+  NODE_SIZES,
+  type ArrowState,
+  type InputSource,
+  type Point,
+  type Rect,
+  type Reference,
+} from '../../core/types';
 import { findSurface, selectionRect } from '../../services/selection';
+import { EdgeInspector } from './EdgeInspector';
 import type { DockingView } from './useDockingView';
 import type { AnchorField } from './useLayoutDrag';
 import type { PointerRouter } from './usePointerRouter';
@@ -125,6 +136,23 @@ function measureEdge(view: DockingView, edge: VisibleEdge) {
         )
       : undefined;
   const route = manualRoute ?? autoRoute;
+  const area = view.root.current?.getBoundingClientRect();
+  const inViewport = (r: DOMRect) =>
+    !area || (r.right > area.left && r.left < area.right && r.bottom > area.top && r.top < area.bottom);
+  const offscreen = !inViewport(fromRect) || !inViewport(rect);
+  const minX = Math.min(from.x, to.x, route?.x ?? from.x) - 140;
+  const minY = Math.min(from.y, to.y, route?.y ?? from.y) - 140;
+  const maxX = Math.max(from.x, to.x, route?.x ?? from.x) + 140;
+  const maxY = Math.max(from.y, to.y, route?.y ?? from.y) + 140;
+  const edgeBounds: Rect = { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+  const occluders: Rect[] = [];
+  for (const node of view.canvas.nodes) {
+    if (node.id === edge.from.id || node.id === edge.to.id || node.collapsed || node.archivedAt) continue;
+    if (dockSide(view.canvas.view, node.id)) continue;
+    const nr = view.display.get(node.id);
+    if (nr && rectsOverlap(edgeBounds, nr)) occluders.push(nr);
+  }
+  const labelPos = curvePointAt(from, to, edge.reference.labelT ?? 0.5, route, from.dir, toDir);
   return {
     edge,
     from,
@@ -132,6 +160,10 @@ function measureEdge(view: DockingView, edge: VisibleEdge) {
     toDir,
     route,
     mid: route ?? curveMidpoint(from, to, from.dir, toDir),
+    offscreen,
+    edgeBounds,
+    occluders,
+    labelPos,
   };
 }
 
@@ -154,6 +186,7 @@ export function EdgeLayer({
 }) {
   const { canvas } = view;
   const [hovered, setHovered] = useState<string>();
+  const [editingEdgeId, setEditingEdgeId] = useState<string>();
   const hideTimer = useRef<number | undefined>(undefined);
   useLayoutEffect(() => () => window.clearTimeout(hideTimer.current), []);
   // 连线和圆点分属两个图层，给指针从细线移到手柄留出时间。
@@ -180,7 +213,45 @@ export function EdgeLayer({
       ...current,
       nodes: current.nodes.map((node) => (ids.includes(node.id) ? { ...node, collapsed: false } : node)),
     }));
+  const updateReference = (
+    targetId: string,
+    referenceId: string,
+    patch: Partial<Pick<Reference, 'color' | 'opacity' | 'label' | 'labelT'>>,
+  ) =>
+    store.canvas(canvas.id, (current) => ({
+      ...current,
+      nodes: current.nodes.map((node) =>
+        node.id === targetId
+          ? {
+              ...node,
+              references: node.references.map((ref) => (ref.id === referenceId ? { ...ref, ...patch } : ref)),
+            }
+          : node,
+      ),
+    }));
+  const startLabelDrag = (event: PointerEvent, item: NonNullable<ReturnType<typeof measureEdge>>) => {
+    if (readOnly || event.button !== 0) return;
+    event.stopPropagation();
+    const startX = event.clientX;
+    const startY = event.clientY;
+    let moved = false;
+    const onMove = (e: globalThis.PointerEvent) => {
+      if (!moved && Math.hypot(e.clientX - startX, e.clientY - startY) < 4) return;
+      moved = true;
+      const world = view.toWorld({ x: e.clientX, y: e.clientY });
+      const nextT = nearestCurveT(item.from, item.to, world, item.route, item.from.dir, item.toDir);
+      updateReference(item.edge.to.id, item.edge.reference.id, { labelT: nextT });
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      if (!moved) setEditingEdgeId(item.edge.id);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
   const v = canvas.view.viewport;
+  const editingItem = editingEdgeId ? measured.find((m) => m.edge.id === editingEdgeId) : undefined;
   return (
     <>
       <svg
@@ -198,33 +269,95 @@ export function EdgeLayer({
             const slot = referenceColorSlot(index);
             return <EdgeMarker key={slot} id={`reference-arrow-${slot}`} color={referenceColor(slot)} />;
           })}
+          {measured.map(({ edge }) =>
+            edge.reference.color ? (
+              <EdgeMarker
+                key={`custom-${edge.id}`}
+                id={`custom-arrow-${edge.id}`}
+                color={edge.reference.color}
+              />
+            ) : null,
+          )}
+          {measured.map(({ edge, occluders, edgeBounds }) =>
+            occluders.length > 0 ? (
+              <mask
+                key={`mask-${edge.id}`}
+                id={`edge-mask-${edge.id}`}
+                maskUnits="userSpaceOnUse"
+                x={edgeBounds.x}
+                y={edgeBounds.y}
+                width={edgeBounds.width}
+                height={edgeBounds.height}
+              >
+                <rect
+                  x={edgeBounds.x}
+                  y={edgeBounds.y}
+                  width={edgeBounds.width}
+                  height={edgeBounds.height}
+                  fill="#ffffff"
+                />
+                {occluders.map((occ, idx) => (
+                  <rect
+                    key={idx}
+                    x={occ.x}
+                    y={occ.y}
+                    width={occ.width}
+                    height={occ.height}
+                    rx="12"
+                    fill="#444444"
+                  />
+                ))}
+              </mask>
+            ) : null,
+          )}
           <EdgeMarker id="arrowhead" color="var(--accent-primary)" />
         </defs>
-        {measured.map(({ edge, from, to, toDir, route, mid }) => {
+        {measured.map((item) => {
+          const { edge, from, to, toDir, route, mid, offscreen, occluders, labelPos } = item;
           const slot = referenceColorSlot(edge.referenceIndex);
-          const label = `已折叠 ${edge.collapsedIds.length} 个节点`;
+          const strokeColor = edge.reference.color ?? referenceColor(slot);
+          const customOpacity = edge.reference.opacity;
+          const dashed = from.clipped || offscreen;
+          const collapseLabel = `已折叠 ${edge.collapsedIds.length} 个节点`;
           const onRoute = (event: PointerEvent) => startRoute(event, edge.to.id, edge.reference.id);
+          const d = curve(from, to, route, from.dir, toDir);
+          const markerId = edge.reference.color ? `custom-arrow-${edge.id}` : `reference-arrow-${slot}`;
+          const edgeText = edge.reference.label?.trim();
+          const pillW = edgeText ? Math.min(200, Math.max(54, edgeText.length * 13 + 22)) : 0;
           return (
             <g
               key={edge.id}
-              className={`reference-edge ${selected.has(edge.to.id) ? 'edge-selected' : ''}`}
+              className={`reference-edge ${selected.has(edge.to.id) || editingEdgeId === edge.id ? 'edge-selected' : ''}`}
               data-edge-id={edge.id}
               {...(anchors && hover(edge.id))}
               data-reference-id={edge.reference.id}
               style={
                 {
-                  '--reference-color': referenceColor(slot),
+                  '--reference-color': strokeColor,
                   '--route-hit-radius': `${22 / v.zoom}px`,
+                  opacity: customOpacity,
                 } as CSSProperties
               }
             >
               <path
-                d={curve(from, to, route, from.dir, toDir)}
-                className={from.clipped ? 'edge-clipped' : undefined}
+                d={d}
+                className={dashed ? 'edge-clipped' : undefined}
                 vectorEffect="non-scaling-stroke"
-                strokeDasharray={from.clipped ? '5 5' : undefined}
-                markerEnd={`url(#reference-arrow-${slot})`}
+                strokeDasharray={dashed ? '5 5' : undefined}
+                mask={occluders.length > 0 ? `url(#edge-mask-${edge.id})` : undefined}
+                markerEnd={`url(#${markerId})`}
               />
+              {!readOnly && (
+                <path
+                  d={d}
+                  className="edge-hit-path"
+                  vectorEffect="non-scaling-stroke"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setEditingEdgeId((prev) => (prev === edge.id ? undefined : edge.id));
+                  }}
+                />
+              )}
               {!readOnly && (
                 <>
                   <circle
@@ -245,12 +378,20 @@ export function EdgeLayer({
                   />
                 </>
               )}
+              {edgeText && (
+                <g className="edge-label-pill" data-controls onPointerDown={(e) => startLabelDrag(e, item)}>
+                  <rect x={labelPos.x - pillW / 2} y={labelPos.y - 12} width={pillW} height="24" rx="12" />
+                  <text x={labelPos.x} y={labelPos.y + 4} textAnchor="middle">
+                    {edgeText}
+                  </text>
+                </g>
+              )}
               {!readOnly && edge.collapsedIds.length > 0 && (
                 <g
                   className="collapsed-marker"
                   role="button"
                   tabIndex={0}
-                  aria-label={label}
+                  aria-label={collapseLabel}
                   onClick={() => expand(edge.collapsedIds)}
                   onKeyDown={(event) => {
                     if (event.key === 'Enter') expand(edge.collapsedIds);
@@ -258,7 +399,7 @@ export function EdgeLayer({
                 >
                   <rect x={mid.x - 60} y={mid.y - 14} width="120" height="28" rx="9999" />
                   <text x={mid.x} y={mid.y + 4} textAnchor="middle">
-                    {label}
+                    {collapseLabel}
                   </text>
                 </g>
               )}
@@ -266,6 +407,19 @@ export function EdgeLayer({
           );
         })}
       </svg>
+      {!readOnly && editingItem && (
+        <EdgeInspector
+          x={Math.max(
+            12,
+            Math.min((view.root.current?.clientWidth ?? 1200) - 260, editingItem.mid.x * v.zoom + v.x - 120),
+          )}
+          y={Math.max(56, editingItem.mid.y * v.zoom + v.y - 84)}
+          reference={editingItem.edge.reference}
+          defaultColor={referenceColor(referenceColorSlot(editingItem.edge.referenceIndex))}
+          onUpdate={(patch) => updateReference(editingItem.edge.to.id, editingItem.edge.reference.id, patch)}
+          onClose={() => setEditingEdgeId(undefined)}
+        />
+      )}
       {anchors && (
         <svg className="edge-handles-layer" width="100%" height="100%">
           {measured.map(({ edge, from, to, toDir }) => {
