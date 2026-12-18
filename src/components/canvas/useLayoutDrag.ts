@@ -72,7 +72,7 @@ export function useLayoutDrag(
         let allowedSides: ('left' | 'right')[] | undefined = side
           ? [side === 'left' ? 'right' : 'left']
           : undefined;
-        if (drag.field === 'fromAnchor' && ref.selection.kind !== 'whole') {
+        if (drag.field === 'fromAnchor' && ref.selection.kind !== 'whole' && !side) {
           const sel = selectionAnchorClientRect(
             { root: view.root, pageIndexOf: (nid) => state.nodes[nid]?.pageIndex },
             { sourceId: ref.sourceId, selection: ref.selection },

@@ -106,7 +106,9 @@ export function sourceAnchor(
       source,
       referenceId,
     );
-    if (sel && !sel.clipped) {
+    // For docked split-view documents, always anchor on the visible divider border (y tracks selection 1:1)
+    // so the arrow is never severed underneath the higher-z-index docked panel!
+    if (!side && sel && !sel.clipped) {
       if (fromPort) {
         return {
           ...view.toWorld(edgePortPoint(sel.rect, fromPort, 2)),

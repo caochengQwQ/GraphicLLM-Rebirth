@@ -485,6 +485,7 @@ a {
 .placement-banner,
 .zoom-controls {
   position: absolute;
+  isolation: isolate;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -809,6 +810,7 @@ a {
   --port-size: 24px;
   --resize-size: 20px;
   position: absolute;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   min-width: 0;
