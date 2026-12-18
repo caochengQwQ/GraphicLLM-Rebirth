@@ -46,6 +46,7 @@ import { NodeMaterial } from './canvas/NodeMaterial';
 import { ReferenceChip } from './canvas/ReferenceChip';
 import { useReadingPosition } from '../services/readingPosition';
 import { AssetImage } from './AssetImage';
+import { Markdown } from './Markdown';
 import { imageFromFile } from '../services/capture';
 import { makeAsset, parseDataUrl } from '../services/assets';
 import { putAsset } from '../services/persistence';
@@ -111,7 +112,9 @@ const TurnView = memo(function TurnView({
   const source: InputSource = { sourceId: nodeId, selection: { kind: 'whole', quote: '', turnId: turn.id } };
   return (
     <section className="dialog-turn" data-ink-source={nodeId} data-turn-id={turn.id}>
-      <div className="question-text">{turn.question}</div>
+      <div className="question-text">
+        <Markdown>{turn.question}</Markdown>
+      </div>
       {turn.status === 'answered' && (
         <div className="turn-actions" data-controls>
           <button

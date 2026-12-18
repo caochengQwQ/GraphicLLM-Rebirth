@@ -176,7 +176,9 @@ export function ReadingPopover({
       <div className="reading-turns dialog-turns" ref={turns}>
         {dialog.turns.map((turn) => (
           <section className="dialog-turn" key={turn.id}>
-            <div className="question-text">{turn.question}</div>
+            <div className="question-text">
+              <Markdown>{turn.question}</Markdown>
+            </div>
             {turn.imageAssetIds?.map((hash) => (
               <AssetImage key={hash} hash={hash} className="node-attached-image" alt="附件" />
             ))}

@@ -1225,6 +1225,10 @@ a {
   overflow-wrap: anywhere;
 }
 
+.question-text p {
+  margin: 0;
+}
+
 .node-reading[data-question-in-title] .dialog-turn:first-child > .question-text {
   display: none;
 }
