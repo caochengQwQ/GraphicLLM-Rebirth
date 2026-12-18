@@ -27,12 +27,7 @@ import {
   type Reference,
 } from '../../core/types';
 import { findSurface, selectionRect } from '../../services/selection';
-import {
-  EdgeInspector,
-  loadEdgeDisplayPrefs,
-  saveEdgeDisplayPrefs,
-  type EdgeDisplayPrefs,
-} from './EdgeInspector';
+import { EdgeInspector, useEdgeDisplayPrefs } from './EdgeInspector';
 import type { DockingView } from './useDockingView';
 import type { AnchorField } from './useLayoutDrag';
 import type { PointerRouter } from './usePointerRouter';
@@ -269,11 +264,7 @@ export function EdgeLayer({
   const { canvas } = view;
   const [hovered, setHovered] = useState<string>();
   const [editingEdgeId, setEditingEdgeId] = useState<string>();
-  const [edgePrefs, setEdgePrefsState] = useState<EdgeDisplayPrefs>(loadEdgeDisplayPrefs);
-  const updateEdgePrefs = (next: EdgeDisplayPrefs) => {
-    setEdgePrefsState(next);
-    saveEdgeDisplayPrefs(next);
-  };
+  const [edgePrefs, updateEdgePrefs] = useEdgeDisplayPrefs();
   const hideTimer = useRef<number | undefined>(undefined);
   useLayoutEffect(() => () => window.clearTimeout(hideTimer.current), []);
   // 连线和圆点分属两个图层，给指针从细线移到手柄留出时间。
@@ -445,7 +436,7 @@ export function EdgeLayer({
                     width={occ.width}
                     height={occ.height}
                     rx="12"
-                    fill="#444444"
+                    fill="#262626"
                   />
                 ))}
               </mask>

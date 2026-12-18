@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { X } from 'lucide-react';
 import type { Reference } from '../../core/types';
 
@@ -34,12 +34,29 @@ export function loadEdgeDisplayPrefs(): EdgeDisplayPrefs {
   }
 }
 
+let cachedEdgePrefs: EdgeDisplayPrefs = loadEdgeDisplayPrefs();
+const edgePrefListeners = new Set<() => void>();
+
 export function saveEdgeDisplayPrefs(prefs: EdgeDisplayPrefs) {
+  cachedEdgePrefs = prefs;
   try {
     localStorage.setItem('graphicllm:edgeDisplayPrefs', JSON.stringify(prefs));
   } catch {
     // ignore storage errors
   }
+  for (const listener of edgePrefListeners) listener();
+}
+
+export function useEdgeDisplayPrefs(): [EdgeDisplayPrefs, (next: EdgeDisplayPrefs) => void] {
+  const prefs = useSyncExternalStore(
+    (cb) => {
+      edgePrefListeners.add(cb);
+      return () => edgePrefListeners.delete(cb);
+    },
+    () => cachedEdgePrefs,
+    () => cachedEdgePrefs,
+  );
+  return [prefs, saveEdgeDisplayPrefs];
 }
 
 export interface EdgeInspectorProps {

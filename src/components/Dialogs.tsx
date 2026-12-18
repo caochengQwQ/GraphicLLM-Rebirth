@@ -12,6 +12,7 @@ import {
 import { contextBranches } from '../core/context';
 import { DEFAULT_CONTEXT_WINDOW } from '../core/compression';
 import { AssetImage } from './AssetImage';
+import { useEdgeDisplayPrefs } from './canvas/EdgeInspector';
 import { setMathEngine, useMathEngine, type MathEngine } from './Markdown';
 import type { ImportMode } from '../services/workspaceFile';
 import type { Canvas, DocumentFormat, InputSource, ProviderSettings } from '../core/types';
@@ -233,6 +234,7 @@ export function CanvasSettingsDialog({
 }) {
   const percent = Math.round(opacity * 100);
   const mathEngine = useMathEngine();
+  const [edgePrefs, setEdgePrefs] = useEdgeDisplayPrefs();
   return (
     <Dialog title="设置" close={close}>
       <div className="reference-opacity">
@@ -258,6 +260,38 @@ export function CanvasSettingsDialog({
           <option value="katex">KaTeX（极速，默认）</option>
           <option value="mathjax">MathJax（Typora 同款，高兼容）</option>
         </select>
+      </div>
+      <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5, cursor: 'pointer' }}>
+          <input
+            type="checkbox"
+            checked={edgePrefs.edgeOnTop}
+            onChange={(e) => setEdgePrefs({ ...edgePrefs, edgeOnTop: e.target.checked })}
+          />
+          <span>连线显示在节点上方（跨节点重合段自动淡化）</span>
+        </label>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5, cursor: 'pointer' }}>
+          <input
+            type="checkbox"
+            checked={edgePrefs.lengthFade}
+            onChange={(e) => setEdgePrefs({ ...edgePrefs, lengthFade: e.target.checked })}
+          />
+          <span>长连线按距离自动渐隐</span>
+        </label>
+        {edgePrefs.lengthFade && (
+          <div className="reference-opacity" style={{ marginTop: 2 }}>
+            <label htmlFor="edge-length-fade-min">长连线最低不透明度</label>
+            <output htmlFor="edge-length-fade-min">{Math.round(edgePrefs.lengthFadeMin * 100)}%</output>
+            <input
+              id="edge-length-fade-min"
+              type="range"
+              min="15"
+              max="90"
+              value={Math.round(edgePrefs.lengthFadeMin * 100)}
+              onChange={(e) => setEdgePrefs({ ...edgePrefs, lengthFadeMin: e.target.valueAsNumber / 100 })}
+            />
+          </div>
+        )}
       </div>
       <div className="dialog-footer">
         <button className="ghost-button" onClick={onShortcuts}>
