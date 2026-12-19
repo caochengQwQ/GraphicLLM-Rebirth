@@ -13,6 +13,7 @@ import {
   wholeSource,
   type ArrowState,
   type InputSource,
+  type EdgePort,
   type Point,
 } from '../../core/types';
 import { persistSelectionSources } from '../../services/selection';
@@ -161,7 +162,7 @@ export function usePlacement(
     focus(fromInk ? undefined : result.node.id);
   };
 
-  const finish = (sources: InputSource[], point: Point, ink?: InkArrowEdit) => {
+  const finish = (sources: InputSource[], point: Point, ink?: InkArrowEdit, fromAnchor?: EdgePort) => {
     const targetId = view.nodeAt(view.toClient(point))?.dataset.nodeId;
     const activeArrow = arrow();
     const token = ++request.current;
@@ -174,7 +175,11 @@ export function usePlacement(
         )
           return;
         const canvas = store.getCanvas(canvasId);
-        if (canvas) applyArrow(resolveArrow(canvas, saved, point, targetId), point, [], ink);
+        if (!canvas) return;
+        const result = resolveArrow(canvas, saved, point, targetId);
+        if (fromAnchor && result.kind === 'created' && result.node.references[0])
+          result.node.references[0].fromAnchor = fromAnchor;
+        applyArrow(result, point, [], ink);
       },
       (error: Error) => {
         if (!isActive(token)) return;

@@ -209,7 +209,11 @@ export function useCanvasListeners(handlers: {
     const outsideRelease = (event: PointerEvent) => {
       const { router } = latest.current;
       const kind = router.action.current?.kind;
-      if ((kind === 'text' || kind === 'anchor') && !element.contains(event.target as Node)) router.up(event);
+      if (
+        (kind === 'text' || kind === 'anchor' || kind === 'ink' || kind === 'erase') &&
+        !element.contains(event.target as Node)
+      )
+        router.up(event);
     };
     const pencilAction = (event: Event) => latest.current.pencilAction(String((event as CustomEvent).detail));
     const copy = (event: ClipboardEvent) => latest.current.clipboard.copy(event, false);

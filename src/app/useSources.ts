@@ -190,7 +190,11 @@ export function useSources({
     if (!active) return false;
     const v = active.view.viewport;
     const leftInset = active.view.dock.left ? active.view.dockSize.left : 0;
-    const preferred = { x: (leftInset + 75 - v.x) / v.zoom, y: (130 - v.y) / v.zoom };
+    const drop = focus ? (input as { preferred?: Point }).preferred : undefined;
+    const preferred =
+      drop && Number.isFinite(drop.x) && Number.isFinite(drop.y)
+        ? drop
+        : { x: (leftInset + 75 - v.x) / v.zoom, y: (130 - v.y) / v.zoom };
     const node = makeNode(
       item.mode === 'image' ? 'document' : 'dialog',
       vacantPositionNear(active, preferred, NODE_SIZES.M),

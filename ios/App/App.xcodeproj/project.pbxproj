@@ -22,6 +22,7 @@
 		8C7F73655D4E1084BA13F7A6 /* public in Resources */ = {isa = PBXBuildFile; fileRef = 4CD648EB22208AF4347378BB /* public */; };
 		94CFFDD959BE0AAAA3CFF738 /* AppUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 061FB7B473BD92E7A8F70BD2 /* AppUITests.swift */; };
 		D3641352525217BC3495442E /* ModelStreamTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3154165AAAECB7BACE2EE8BE /* ModelStreamTests.swift */; };
+		E2B1037F6185DE2451ED32F7 /* PencilWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 109849D1BDE0E99B2544C445 /* PencilWindow.swift */; };
 		E8E03F4FB1BE61A377693A7C /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9420949282AB92AA28A975D3 /* AppDelegate.swift */; };
 /* End PBXBuildFile section */
 
@@ -45,6 +46,7 @@
 /* Begin PBXFileReference section */
 		00974E067C806B76249CC31E /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		061FB7B473BD92E7A8F70BD2 /* AppUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppUITests.swift; sourceTree = "<group>"; };
+		109849D1BDE0E99B2544C445 /* PencilWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PencilWindow.swift; sourceTree = "<group>"; };
 		1729E9E2B3FB0A6D147C6B41 /* GraphicLLMViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphicLLMViewController.swift; sourceTree = "<group>"; };
 		185763044DF42BE08E137A59 /* GraphicLLMNative.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphicLLMNative.swift; sourceTree = "<group>"; };
 		208D17C53DB3159D21CFC9B5 /* CaptureInbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureInbox.swift; sourceTree = "<group>"; };
@@ -108,6 +110,7 @@
 				185763044DF42BE08E137A59 /* GraphicLLMNative.swift */,
 				1729E9E2B3FB0A6D147C6B41 /* GraphicLLMViewController.swift */,
 				D8D9589F807E9C5FF5292F90 /* ModelStream.swift */,
+				109849D1BDE0E99B2544C445 /* PencilWindow.swift */,
 				42299223C1270749CDB36540 /* PrivacyInfo.xcprivacy */,
 				ED2016878D44EAA9692D059F /* SceneDelegate.swift */,
 				23F8D68E28D07D16EB72E4AA /* LaunchScreen.storyboard */,
@@ -279,6 +282,7 @@
 				7E97DA9143A62F52D790BD9D /* GraphicLLMNative.swift in Sources */,
 				16084C17013D4EDF1E2DF329 /* GraphicLLMViewController.swift in Sources */,
 				196088D75A4B13FAC6D12CBF /* ModelStream.swift in Sources */,
+				E2B1037F6185DE2451ED32F7 /* PencilWindow.swift in Sources */,
 				67740B5377F807ABF1532F55 /* SceneDelegate.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -405,7 +409,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 11;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -518,7 +522,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 11;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;

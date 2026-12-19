@@ -526,7 +526,6 @@ export function recognizeGesture(points: Point[]): RecognizedGesture {
 }
 
 export const ARROW_HEAD_DELAY_MS = 600;
-export const ENCLOSURE_PAUSE_MS = 220;
 
 const strokeLength = (points: Point[]) =>
   points.slice(1).reduce((sum, point, index) => sum + distance(point, points[index]), 0);

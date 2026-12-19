@@ -9,10 +9,12 @@ import {
   type InkAttachment,
   type InkGeometry,
 } from '../../core/ink';
-import { contains } from '../../core/geometry';
+import { capturePointer } from '../../services/pencilInput';
+import { usePenLoop } from '../usePenLoop';
+import { contains, distance } from '../../core/geometry';
 import { store } from '../../core/store';
 import { uid, type Canvas, type InkStroke, type Point } from '../../core/types';
-import type { PenSettings } from '../canvas/useInkGestures';
+import type { PenSettings } from '../PenOptions';
 import type { ReadingViewport } from './useReadingViewport';
 
 type Erasing = {
@@ -31,9 +33,11 @@ export function useReadingInk(
   pen: PenSettings,
   tool: 'pen' | 'eraser' | undefined,
   readOnly: boolean,
+  onLoop: (surface: HTMLElement, polygon: Point[], drop?: Point) => void,
 ) {
   const { paper, zoom, width, height, x, top, paperHeight } = view;
   const enabled = !!tool;
+  const loop = usePenLoop();
   const erasing = useRef<Erasing>(undefined);
   const repaint = useRef<() => void>(() => {});
   const committed = useRef<HTMLCanvasElement>(null);
@@ -136,10 +140,16 @@ export function useReadingInk(
     if (before !== active.removed.size) repaint.current();
   };
   const start = (event: PointerEvent<HTMLDivElement>, point: Point) => {
+    if (!readOnly && event.pointerType === 'pen') {
+      const prior = pending.current ?? erasing.current;
+      if (prior) complete(prior.id, true);
+    } else if (pending.current || erasing.current) {
+      // 书写期间落下的手掌不能另开框选。
+      event.preventDefault();
+      return true;
+    }
     if (
       readOnly ||
-      pending.current ||
-      erasing.current ||
       !(
         event.pointerType === 'pen' ||
         (event.pointerType === 'mouse' && enabled && event.button === 0) ||
@@ -153,7 +163,7 @@ export function useReadingInk(
       tool === 'eraser' ||
       (event.pointerType === 'pen' && (event.button === 5 || (event.buttons & 32) !== 0))
     ) {
-      event.currentTarget.setPointerCapture(event.pointerId);
+      capturePointer(event.currentTarget, event);
       const active: Erasing = {
         id: event.pointerId,
         geometry: layout,
@@ -167,7 +177,7 @@ export function useReadingInk(
     }
     const attached = layout.attachment(point);
     if (!attached) return true;
-    event.currentTarget.setPointerCapture(event.pointerId);
+    capturePointer(event.currentTarget, event);
     const stroke = {
       id: uid(),
       canvasId: canvas.id,
@@ -189,20 +199,43 @@ export function useReadingInk(
     }
     const active = pending.current;
     if (active?.id !== event.pointerId) return;
+    const client = { x: event.clientX, y: event.clientY };
+    if (loop.move(client)) return;
     const samples = event.nativeEvent.getCoalescedEvents?.();
     for (const sample of samples?.length ? samples : [event]) {
       const point = { x: sample.clientX, y: sample.clientY };
       const { rect, clip } = active.attached.surface;
       const box = active.attached.anchor.kind === 'page' ? rect : clip;
-      if (contains(box, point)) active.stroke.points.push(active.geometry.sample(point, sample.pressure));
+      if (contains(box, point)) {
+        const next = active.geometry.sample(point, sample.pressure);
+        if (distance(next, active.stroke.points.at(-1)!) * zoom >= 0.45) active.stroke.points.push(next);
+      }
     }
     preview(active.stroke);
+    if (pen.hold && active.stroke.points.length >= 5 && event.type === 'pointermove') {
+      loop.track(
+        client,
+        () => {
+          const paperRect = paper.current?.getBoundingClientRect();
+          if (!paperRect) return [];
+          return active.stroke.points.map((p) => ({
+            x: paperRect.x + p.x * zoom,
+            y: paperRect.y + p.y * zoom,
+          }));
+        },
+        () => {
+          if (pending.current !== active) return false;
+          preview();
+          return true;
+        },
+      );
+    }
   };
-  const finish = (event: PointerEvent) => {
+  const complete = (id: number, save: boolean) => {
     const eraser = erasing.current;
-    if (eraser?.id === event.pointerId) {
+    if (eraser?.id === id) {
       erasing.current = undefined;
-      if (event.type === 'pointerup' && eraser.removed.size)
+      if (save && eraser.removed.size)
         store.canvas(
           canvas.id,
           (current) => ({ ...current, ink: current.ink.filter((s) => !eraser.removed.has(s.id)) }),
@@ -212,15 +245,35 @@ export function useReadingInk(
       return;
     }
     const active = pending.current;
-    if (active?.id !== event.pointerId) return;
+    if (active?.id !== id) return;
     pending.current = undefined;
+    loop.clear();
     preview();
-    if (event.type !== 'pointerup') return;
+    if (!save) return;
     const stroke = active.geometry.anchor(active.stroke, active.attached);
     if (stroke.anchor)
       store.canvas(canvas.id, (current) => ({ ...current, ink: [...current.ink, stroke] }), '画笔');
   };
-  return { start, move, finish, committed, live, size: { width, height }, count: strokes.length };
+  const finish = (event: PointerEvent) => {
+    if (
+      event.type === 'lostpointercapture' &&
+      (event.target !== event.currentTarget || event.currentTarget.hasPointerCapture(event.pointerId))
+    )
+      return;
+    const active = pending.current;
+    if (event.type === 'pointerup' && active?.id === event.pointerId && loop.ready()) {
+      const pull = loop.finish({ x: event.clientX, y: event.clientY });
+      if (pull) {
+        pending.current = undefined;
+        preview();
+        onLoop(active.attached.surface.element, pull.polygon, pull.dragged ? pull.end : undefined);
+        return;
+      }
+    }
+    if (event.type === 'pointerup') move(event);
+    complete(event.pointerId, event.type === 'pointerup' || event.pointerType === 'pen');
+  };
+  return { loop, start, move, finish, committed, live, size: { width, height }, count: strokes.length };
 }
 
 export function ReadingInkLayer({ ink }: { ink: ReturnType<typeof useReadingInk> }) {

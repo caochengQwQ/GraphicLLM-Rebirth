@@ -33,10 +33,15 @@ export function useSelection(view: DockingView, onFocus: (id?: string) => void) 
     return { kind: 'selection', points: [point], shape: lasso ? 'lasso' : 'rect', surface };
   };
 
-  const finishRegion = (points: Point[], shape: RegionShape, surface?: HTMLElement) => {
+  const finishRegion = (
+    points: Point[],
+    shape: RegionShape,
+    surface?: HTMLElement,
+    clientPoints?: Point[],
+  ) => {
     if (points.length < 2 || (points.length === 2 && distance(points[0], points[1]) < 2)) return;
     if (surface) {
-      const source = regionSource(surface, points.map(view.toClient), shape, view.canvas.ink);
+      const source = regionSource(surface, clientPoints ?? points.map(view.toClient), shape, view.canvas.ink);
       if (!source) return;
       window.getSelection()?.removeAllRanges();
       store.interact({ activeSelection: source, selectedNodeIds: [], selectedInkIds: [] });

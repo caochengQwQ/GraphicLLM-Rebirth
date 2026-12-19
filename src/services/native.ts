@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+import { installPencilInput, type PencilContact } from './pencilInput';
 import { uid } from '../core/types';
 
 interface NativeChunk {
@@ -16,6 +17,10 @@ interface NativePlugin {
   pendingCaptures(): Promise<{ items: { key: string; item?: unknown }[] }>;
   acknowledgeCapture(request: { id: string }): Promise<void>;
   pasteImage(): Promise<{ image: string }>;
+  addListener(
+    event: 'pencilContact',
+    listener: (event: PencilContact) => void,
+  ): Promise<PluginListenerHandle>;
   addListener(event: 'pencil', listener: (event: { action: string }) => void): Promise<PluginListenerHandle>;
   addListener(event: 'capturesReady', listener: () => void): Promise<PluginListenerHandle>;
   readImportedFile(request: { url: string }): Promise<{ name: string; base64: string }>;
@@ -108,6 +113,11 @@ export async function initializeNative() {
   await plugin.addListener('shortcut', (event) =>
     window.dispatchEvent(new CustomEvent('graphicllm:native-shortcut', { detail: event.command })),
   );
+  if (Capacitor.getPlatform() === 'ios' && window.graphicllmWindowRole !== 'capture') {
+    let receive: ReturnType<typeof installPencilInput> | undefined;
+    await plugin.addListener('pencilContact', (event) => receive?.(event));
+    receive = installPencilInput();
+  }
   await plugin.addListener('pencil', (event) =>
     window.dispatchEvent(new CustomEvent('graphicllm:pencil', { detail: event.action })),
   );

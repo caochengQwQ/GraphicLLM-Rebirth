@@ -368,7 +368,9 @@ test('docked edge endpoints track actual highlights and clamp below the title ba
 test('a two-stroke arrow first undoes to its original ink then removes both strokes', async ({ page }) => {
   await loadReadingWorkspace(page, workspaceFixture());
   await page.getByRole('button', { name: '画笔', exact: true }).click();
-  await page.getByRole('button', { name: '手势识别', exact: true }).click();
+  await page.getByRole('button', { name: '画笔设置', exact: true }).click();
+  await page.getByRole('switch', { name: '识别手绘箭头', exact: true }).click();
+  await page.getByRole('button', { name: '画笔设置', exact: true }).click();
   const source = (await page.locator('[data-node-id="reading-notes"]').boundingBox())!;
   const start = { x: source.x + source.width - 90, y: source.y + source.height - 80 };
   const tip = { x: source.x + source.width + 85, y: start.y };
@@ -387,7 +389,9 @@ test('a two-stroke arrow first undoes to its original ink then removes both stro
 test('a paused closed stroke becomes a selection and the correction keeps the ink', async ({ page }) => {
   await loadReadingWorkspace(page, workspaceFixture());
   await page.getByRole('button', { name: '画笔', exact: true }).click();
-  await page.getByRole('button', { name: '手势识别', exact: true }).click();
+  await page.getByRole('button', { name: '画笔设置', exact: true }).click();
+  await expect(page.getByRole('switch', { name: '停笔圈选并引出' })).toBeChecked();
+  await page.getByRole('button', { name: '画笔设置', exact: true }).click();
   const surface = (await page.locator('[data-node-id="reading-notes"] .node-content').boundingBox())!;
   const points = Array.from({ length: 27 }, (_, i) => ({
     x: surface.x + 150 + 80 * Math.cos((i / 26) * Math.PI * 2),

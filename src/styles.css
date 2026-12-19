@@ -590,6 +590,12 @@ a {
   cursor: crosshair;
 }
 
+.canvas:is(.tool-pen, .tool-eraser)
+  :is(.node-scroll, .pdf-scroll, .markdown-table-scroll, .katex-display, pre) {
+  touch-action: none;
+}
+.tool-pen [data-source-surface] *,
+.tool-eraser [data-source-surface] *,
 .tool-pen [data-source-surface],
 .tool-eraser [data-source-surface],
 [data-region-selecting='true'] [data-source-surface] {
@@ -766,41 +772,6 @@ a {
 .menu-divider {
   margin-block: 4px;
   border-top: 1px solid var(--border-subtle);
-}
-
-.pen-palette {
-  width: 304px;
-  gap: 8px;
-  padding: 8px;
-}
-
-.palette-tools,
-.palette-colors,
-.palette-widths {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.palette-colors button {
-  position: relative;
-  border-radius: var(--radius-full);
-  --button-background: var(--ink-color);
-  --button-hover: var(--ink-color);
-  --button-active: var(--ink-color);
-}
-
-.palette-colors button[aria-pressed='true']::after {
-  position: absolute;
-  inset: 4px;
-  border: 2px solid var(--bg-surface);
-  border-radius: inherit;
-  content: '';
-}
-
-.palette-widths button[aria-pressed='true'] {
-  color: var(--accent-primary);
-  background: var(--accent-soft);
 }
 
 .node-window {
@@ -2928,4 +2899,8 @@ dialog.export-dialog {
 .prose mjx-container svg {
   max-width: 100%;
   height: auto;
+}
+
+.canvas:is(.tool-pen, .tool-eraser) .edge-hit-path {
+  pointer-events: none;
 }

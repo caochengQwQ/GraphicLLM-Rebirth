@@ -6,7 +6,7 @@ import { resolveFocusScope } from './core/shortcuts';
 import type { WorkspaceSession } from './services/persistence';
 import { ReadingView } from './components/reading/ReadingView';
 import { returnToCanvas } from './components/reading/readingActions';
-import { usePenSettings } from './components/canvas/useInkGestures';
+import { usePenSettings } from './components/PenOptions';
 import { CanvasView } from './components/CanvasView';
 import {
   AddSourceDialog,

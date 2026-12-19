@@ -211,7 +211,9 @@ test('drawn arrows trigger the same destination semantics and ordinary ink stays
   await page.mouse.up();
   await expect.poll(async () => (await state(page)).canvases[0].ink.length).toBe(1);
   await expect(questions(page)).toHaveCount(1);
-  await page.getByRole('button', { name: '手势识别', exact: true }).click();
+  await page.getByRole('button', { name: '画笔设置', exact: true }).click();
+  await page.getByRole('switch', { name: '识别手绘箭头', exact: true }).click();
+  await page.getByRole('button', { name: '画笔设置', exact: true }).click();
   await page.mouse.move(450, 430);
   await page.mouse.down();
   await page.mouse.move(645, 465, { steps: 12 });

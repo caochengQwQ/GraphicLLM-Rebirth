@@ -208,7 +208,12 @@ export function regionSource(
 ): InputSource | undefined {
   const sourceId = surface.dataset.sourceSurface;
   if (!sourceId) return;
-  const normalized = clientPoints.map((p) => normalizedPoint(surface, p));
+  const frame = surface.getBoundingClientRect();
+  const rotation = -Number(surface.dataset.rotation ?? 0);
+  const normalize = (p: Point) =>
+    rotatePoint({ x: (p.x - frame.x) / frame.width, y: (p.y - frame.y) / frame.height }, rotation);
+  const region = bounds(clientPoints);
+  const normalized = clientPoints.map(normalize);
   const box =
     surface.dataset.pageIndex === undefined ? bounds(normalized) : clampUnitRect(bounds(normalized));
   const polygon =
@@ -230,11 +235,17 @@ export function regionSource(
   let text: Node | null;
   while ((text = walker.nextNode())) {
     const value = text.textContent ?? '';
+    // 长文档只测量与圈选范围相交的文本，避免停笔时逐字读取整份文档的布局。
+    range.selectNodeContents(text);
+    if (!intersects(region, range.getBoundingClientRect())) {
+      offset += value.length;
+      continue;
+    }
     for (let i = 0; i < value.length; i++) {
       range.setStart(text, i);
       range.setEnd(text, i + 1);
       const r = range.getBoundingClientRect();
-      const p = normalizedPoint(surface, { x: r.x + r.width / 2, y: r.y + r.height / 2 });
+      const p = normalize({ x: r.x + r.width / 2, y: r.y + r.height / 2 });
       if (inPolygon(p, polygon)) {
         if (previous && r.y > previous.y + previous.height * 0.7) quote += '\n';
         quote += value[i];

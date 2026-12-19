@@ -91,7 +91,10 @@ export function useReadingViewport(canvasId: string, reading: ReadingViewState, 
       scale(Math.exp(-event.deltaY * 0.005));
     };
     const touch = (event: TouchEvent) => {
-      if (event.touches.length !== 2) {
+      if (
+        event.touches.length !== 2 ||
+        [...event.touches].some((t) => (t as Touch & { touchType?: string }).touchType === 'stylus')
+      ) {
         pinch = undefined;
         return;
       }

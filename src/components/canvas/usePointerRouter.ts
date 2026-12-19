@@ -3,6 +3,7 @@ import { dockSide, type SnapGesture } from '../../core/docking';
 import { contains, distance } from '../../core/geometry';
 import { store } from '../../core/store';
 import type { GraphNode, InputSource, Point } from '../../core/types';
+import { capturePointer } from '../../services/pencilInput';
 import { textAtPoint } from '../../services/selection';
 import { sourceAnchor } from './EdgeLayer';
 import { clientPoint, type DockingView } from './useDockingView';
@@ -96,7 +97,7 @@ export function usePointerRouter({
     event.preventDefault();
     event.stopPropagation();
     owner.current = { id: event.pointerId, type: event.pointerType };
-    view.root.current?.setPointerCapture(event.pointerId);
+    if (view.root.current) capturePointer(view.root.current, event);
   };
 
   const begin = (event: ReactPointerEvent, next: Action) => {
@@ -218,7 +219,11 @@ export function usePointerRouter({
     const target = event.target as Element;
     if (!view.root.current?.contains(target)) return;
     if (target.closest('.dock-snap-preview')) return;
-    if (owner.current?.type === 'pen' && event.pointerId !== owner.current.id) {
+    // 新的一次落笔就是前一次接触的终点，不能让迟到的抬笔锁死工具。
+    if (event.pointerType === 'pen' && owner.current?.type === 'pen') {
+      finishInterruptedPen();
+    }
+    if (owner.current?.type === 'pen' && event.pointerType !== 'pen') {
       event.preventDefault();
       event.stopPropagation();
       return;
@@ -298,14 +303,14 @@ export function usePointerRouter({
       (penEraser || ((tool === 'pen' || tool === 'eraser') && (event.pointerType !== 'touch' || fingerInk)));
     const surface = target.closest<HTMLElement>('[data-source-surface]') ?? undefined;
     if (writing) {
-      store.interact({ selectedInkIds: [] });
+      if (state.selectedInkIds.length) store.interact({ selectedInkIds: [] });
       begin(
         event,
         !penEraser && tool === 'pen'
           ? ink.beginPen(event.nativeEvent, surface)
           : ink.beginErase(view.toWorld(client)),
       );
-      if (action.current?.kind === 'ink') armPause(action.current);
+      if (action.current?.kind === 'ink') ink.pauseEnclosure(action.current, client);
       return;
     }
 
@@ -396,11 +401,6 @@ export function usePointerRouter({
     begin(event, tryMoveInk() || selection.startRegion(client));
   };
 
-  const armPause = (stroke: PenStroke) =>
-    ink.pauseEnclosure(stroke, () => {
-      action.current = undefined;
-    });
-
   const move = (event: ReactPointerEvent) => {
     const client = clientPoint(event);
     if (longPress.current && distance(longPress.current.point, client) > 8) clearLongPress();
@@ -432,7 +432,8 @@ export function usePointerRouter({
     const active = action.current;
     if (!active || active.kind === 'text') return;
     if (active.kind === 'ink') {
-      if (ink.samplePen(active, event.nativeEvent)) armPause(active);
+      if (ink.loop.move(client)) return;
+      if (ink.samplePen(active, event.nativeEvent)) ink.pauseEnclosure(active, client);
       return;
     }
     if (active.kind === 'erase') {
@@ -511,6 +512,7 @@ export function usePointerRouter({
       selection.finishRegion(active.points, active.shape, active.surface);
     } else if (active.kind === 'text') requestAnimationFrame(selection.native);
     else if (active.kind === 'ink') {
+      if (ink.releaseLoop(active, client)) return;
       ink.samplePen(active, event);
       ink.finishPen(active);
     } else if (active.kind === 'erase') ink.finishErase(active);
@@ -545,7 +547,23 @@ export function usePointerRouter({
     return (active?.kind === 'move' || active?.kind === 'undock') && snap.cancel(active.snap);
   };
 
+  const finishInterruptedPen = (id?: number) => {
+    const current = owner.current;
+    if (current?.type !== 'pen' || (id !== undefined && id !== current.id)) return false;
+    const stroke = action.current;
+    if (stroke?.kind !== 'ink' && stroke?.kind !== 'erase') return false;
+    action.current = undefined;
+    owner.current = undefined;
+    dispose();
+    releaseCapture(current.id);
+    // 中断时只保存已经采到的轨迹，不用下一笔的坐标补线，也不执行手势。
+    if (stroke.kind === 'ink') ink.finishInterrupted(stroke);
+    else ink.finishErase(stroke);
+    return true;
+  };
+
   const cancelPointer = (event: ReactPointerEvent) => {
+    if (finishInterruptedPen(event.pointerId)) return;
     if (!owner.current || owner.current.id === event.pointerId) reset();
   };
 
@@ -580,6 +598,7 @@ export function usePointerRouter({
     move,
     up,
     cancelPointer,
+    finishInterruptedPen,
     cancelSnap,
     snapSide: snap.side,
     snapTarget: snap.target,

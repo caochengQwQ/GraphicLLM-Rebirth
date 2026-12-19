@@ -100,7 +100,7 @@ test('阅读只撤销文档笔迹，支持调色、橡皮、重做和手写笔�
   await expect(page.locator('.reading-view')).toBeVisible();
   await button(page, '画笔设置').click();
   await button(page, '墨水颜色 #DC2626').click();
-  await button(page, '6 px').click();
+  await page.getByRole('slider', { name: '笔迹粗细' }).fill('6.23');
   await button(page, '画笔设置').click();
   const { x, y } = (await page.locator('.pdf-page').first().boundingBox())!;
   const layer = page.locator('.reading-ink');

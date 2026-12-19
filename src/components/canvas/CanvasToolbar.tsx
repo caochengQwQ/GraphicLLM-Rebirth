@@ -6,10 +6,7 @@ import {
   Hand,
   MoreHorizontal,
   MousePointer2,
-  Palette,
-  PenLine,
   Redo2,
-  Scan,
   Undo2,
 } from 'lucide-react';
 import { executeHistoryCommand, store } from '../../core/store';
@@ -48,7 +45,7 @@ export function CanvasToolbar({
   selection: CanvasSelection;
 }) {
   const shapeAnchor = useRef<HTMLButtonElement>(null);
-  const paletteAnchor = useRef<HTMLButtonElement>(null);
+
   const { readOnly, contextMenu } = store.get().interaction;
   return (
     <div
@@ -131,16 +128,16 @@ export function CanvasToolbar({
         <Hand size={18} />
       </TooltipButton>
       <span className="tool-divider" aria-hidden="true" />
-      <TooltipButton
-        tooltip="画笔 (P)"
-        placement="bottom"
-        aria-label="画笔"
+      <PenOptions
+        pen={ink.pen}
+        active={tool === 'pen'}
+        toggle={() => setTool('pen')}
+        choose={() => setTool('pen')}
         disabled={readOnly}
-        aria-pressed={tool === 'pen'}
-        onClick={() => setTool('pen')}
-      >
-        <PenLine size={18} />
-      </TooltipButton>
+        open={palette}
+        setOpen={setPalette}
+        canvas
+      />
       {(tool === 'pen' || tool === 'eraser') && (
         <TooltipButton
           className="touch-only"
@@ -162,55 +159,6 @@ export function CanvasToolbar({
       >
         <Eraser size={18} />
       </TooltipButton>
-      <TooltipButton
-        ref={paletteAnchor}
-        tooltip="画笔设置"
-        placement="bottom"
-        disabled={readOnly}
-        aria-expanded={palette}
-        onClick={() => setPalette(!palette)}
-      >
-        <Palette size={18} />
-      </TooltipButton>
-      <FloatingMenu
-        open={palette}
-        close={() => setPalette(false)}
-        anchor={paletteAnchor}
-        label="画笔设置"
-        className="pen-palette"
-      >
-        <div className="palette-tools">
-          <button
-            onClick={() => {
-              setTool('pen');
-              setPalette(false);
-            }}
-            aria-label="画笔"
-          >
-            <PenLine size={16} />
-          </button>
-          <button
-            onClick={() => {
-              setTool('eraser');
-              setPalette(false);
-            }}
-            aria-label="橡皮擦"
-          >
-            <Eraser size={16} />
-          </button>
-        </div>
-        <PenOptions ink={ink} />
-      </FloatingMenu>
-      {tool === 'pen' && (
-        <TooltipButton
-          tooltip="手势识别"
-          placement="bottom"
-          aria-pressed={ink.recognize}
-          onClick={() => ink.setRecognize(!ink.recognize)}
-        >
-          <Scan size={15} />
-        </TooltipButton>
-      )}
       <span className="tool-divider" aria-hidden="true" />
       <TooltipButton
         tooltip="撤销 (⌘/Ctrl+Z)"

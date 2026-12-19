@@ -19,7 +19,8 @@ import { SelectionOverlay } from './canvas/SelectionOverlay';
 import { useCanvasClipboard } from './canvas/useCanvasClipboard';
 import { useCanvasListeners } from './canvas/useCanvasListeners';
 import { useDockingView } from './canvas/useDockingView';
-import { useInkGestures, type PenSettings } from './canvas/useInkGestures';
+import type { PenSettings } from './PenOptions';
+import { useInkGestures } from './canvas/useInkGestures';
 import { usePlacement } from './canvas/usePlacement';
 import { usePointerRouter, type CanvasTool } from './canvas/usePointerRouter';
 import { useSelection } from './canvas/useSelection';
@@ -332,6 +333,10 @@ export function CanvasView(props: Props) {
       onPointerMove={router.move}
       onPointerUp={(event) => router.up(event.nativeEvent)}
       onPointerCancel={router.cancelPointer}
+      onLostPointerCapture={(event) => {
+        if (event.target === event.currentTarget && !event.currentTarget.hasPointerCapture(event.pointerId))
+          router.finishInterruptedPen(event.pointerId);
+      }}
       style={{ '--grid-position': `${v.x}px ${v.y}px`, '--grid-size': `${24 * v.zoom}px` } as CSSProperties}
     >
       <CanvasToolbar
@@ -388,7 +393,7 @@ export function CanvasView(props: Props) {
         canvas={canvas}
         root={root}
         rects={view.display}
-        selected={selectedInkIds}
+        selected={ink.loop.ready() ? [] : selectedInkIds}
         width={view.size.width}
         height={view.size.height}
       />
@@ -400,6 +405,7 @@ export function CanvasView(props: Props) {
         startArrow={router.startArrow}
         referenceQuestion={placement.referenceQuestion}
       />
+      {ink.loop.overlay}
       <GestureCorrection view={view} correction={ink.correction} />
       <CanvasMenu view={view} anchor={menuAnchor} clipboard={clipboard} {...props} />
       {tool !== 'pen' && tool !== 'eraser' && !shown.length && !collapsed.length && !canvas.ink.length && (

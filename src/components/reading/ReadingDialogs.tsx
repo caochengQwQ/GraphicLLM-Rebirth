@@ -1,7 +1,7 @@
 import { useEffect, useState, type CSSProperties } from 'react';
 import { MessageCircle } from 'lucide-react';
 import { groupReadingTags, nearestPinnedAnchor, partitionEdgeCapsules } from '../../core/reading';
-import type { ReadingViewState } from '../../core/types';
+import type { Point, ReadingViewState } from '../../core/types';
 import { readingColor, type Anchor } from './ReadingPaper';
 import { ReadingPopover, type DialogOptions } from './ReadingPopover';
 import type { ReadingViewport } from './useReadingViewport';
@@ -14,6 +14,7 @@ export function ReadingDialogs({
   view,
   actions,
   focus,
+  dropPosition,
   onHover,
   ...options
 }: DialogOptions & {
@@ -22,6 +23,7 @@ export function ReadingDialogs({
   view: ReadingViewport;
   actions: ReturnType<typeof readingActions>;
   focus?: string;
+  dropPosition?: { id: string; point: Point };
   onHover: (id?: string) => void;
 }) {
   const { pins, open, popoverSide = 'right' } = reading;
@@ -140,7 +142,9 @@ export function ReadingDialogs({
             anchor={item}
             color={item.colorIndex}
             side={popoverSide}
-            free={reading.free[id]}
+            free={
+              reading.free[id] ?? (dropPosition?.id === id && focus === id ? dropPosition.point : undefined)
+            }
             edge={edge}
             offsetIndex={offsetById.get(id) ?? 0}
             active={activeId === id || (!activeId && focus === id)}

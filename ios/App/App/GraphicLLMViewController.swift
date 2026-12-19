@@ -51,6 +51,10 @@ final class GraphicLLMViewController: CAPBridgeViewController, UIPencilInteracti
         webView?.scrollView.setContentOffset(.zero, animated: false)
     }
 
+    func pencilContact(id: Int, phase: String, width: CGFloat, samples: [[CGFloat]]) {
+        native.notifyListeners("pencilContact", data: ["id": id, "phase": phase, "width": width, "samples": samples])
+    }
+
     private func pencilAction(_ preference: UIPencilPreferredAction) {
         switch preference {
         case .switchEraser: native.pencil("eraser")

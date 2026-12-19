@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { Minus, PanelLeft, PanelRight, PenLine, Plus, Undo2, Eraser, Palette, Redo2 } from 'lucide-react';
+import { Minus, PanelLeft, PanelRight, Plus, Undo2, Eraser, Redo2 } from 'lucide-react';
 import { modalOpen, resolveFocusScope } from '../../core/shortcuts';
 import { executeHistoryCommand, store } from '../../core/store';
+import { bounds } from '../../core/geometry';
 import { READING_PAGE_WIDTH } from '../../core/reading';
-import type { Canvas, GraphNode, Point, ReadingViewState } from '../../core/types';
+import type { Canvas, GraphNode, InputSource, Point, ReadingViewState } from '../../core/types';
 import { persistSelectionSources, regionSource, textAtPoint } from '../../services/selection';
-import { FloatingMenu } from '../FloatingMenu';
 import { PenOptions } from '../PenOptions';
 import { NodeSearch } from '../NodeSearch';
-import type { PenSettings } from '../canvas/useInkGestures';
+import type { PenSettings } from '../PenOptions';
 import { ReadingInkLayer, useReadingInk } from './ReadingInkLayer';
 import { ReadingHighlights, ReadingPaper, useReadingAnchors } from './ReadingPaper';
 import { ReadingDialogs } from './ReadingDialogs';
@@ -39,7 +39,7 @@ export function ReadingView({
   const { readOnly } = options;
   const container = useRef<HTMLDivElement>(null);
   const [brush, setBrush] = useState<'pen' | 'eraser'>();
-  const paletteAnchor = useRef<HTMLButtonElement>(null);
+
   const [palette, setPalette] = useState(false);
   const [hover, setHover] = useState<string>();
   const [focus, setFocus] = useState<string>();
@@ -57,7 +57,35 @@ export function ReadingView({
   const { zoom, scroll, paper } = view;
   const anchors = useReadingAnchors(view, canvas.nodes, doc);
   const actions = readingActions(canvas, doc, reading);
-  const ink = useReadingInk(view, canvas, doc.id, pen, brush, readOnly);
+  const [loopSelection, setLoopSelection] = useState<{
+    source: InputSource;
+    points: Point[];
+    relativeY: number;
+  }>();
+  const [dropPosition, setDropPosition] = useState<{ id: string; point: Point }>();
+  const askLoop = async (source: InputSource, relativeY: number, drop?: Point) => {
+    setLoopSelection(undefined);
+    try {
+      const [saved] = await persistSelectionSources([source]);
+      const stage = scroll.current?.getBoundingClientRect();
+      if (!stage) return;
+      const id = actions.ask(saved, relativeY);
+      if (drop) setDropPosition({ id, point: { x: drop.x - stage.x - 16, y: drop.y - stage.y - 20 } });
+      setFocus(id);
+    } catch (error) {
+      onError((error as Error).message);
+    }
+  };
+  const ink = useReadingInk(view, canvas, doc.id, pen, brush, readOnly, (surface, polygon, drop) => {
+    const sheet = paper.current?.getBoundingClientRect();
+    const source = regionSource(surface, polygon, 'lasso', canvas.ink);
+    if (!source || !sheet) return;
+    const points = polygon.map((p) => ({ x: (p.x - sheet.x) / zoom, y: (p.y - sheet.y) / zoom }));
+    const box = bounds(points);
+    const relativeY = (box.y + box.height / 2) / Math.max(1, view.paperHeight);
+    if (drop) void askLoop(source, relativeY, drop);
+    else setLoopSelection({ source, points, relativeY });
+  });
   const closeLoose = () => {
     const loose = reading.open.filter((id) => reading.pins[id] === undefined);
     if (loose.length) actions.close(loose);
@@ -78,6 +106,7 @@ export function ReadingView({
       const cur = latestKey.current;
       if (event.key === 'Escape') {
         if (event.repeat) return;
+        setLoopSelection(undefined);
         if (window.getSelection()?.toString()) {
           window.getSelection()?.removeAllRanges();
           event.preventDefault();
@@ -160,16 +189,15 @@ export function ReadingView({
         </div>
         <strong title={doc.title}>{doc.title}</strong>
         <div className="reading-controls">
-          <button
-            className="icon-button"
-            title="画笔 (P) · 手写笔可直接书写"
-            aria-label="画笔"
+          <PenOptions
+            pen={pen}
+            active={brush === 'pen'}
+            toggle={() => setBrush(brush === 'pen' ? undefined : 'pen')}
+            choose={() => setBrush('pen')}
             disabled={readOnly}
-            aria-pressed={brush === 'pen'}
-            onClick={() => setBrush(brush === 'pen' ? undefined : 'pen')}
-          >
-            <PenLine size={17} />
-          </button>
+            open={palette}
+            setOpen={setPalette}
+          />
           <button
             className="icon-button"
             title="橡皮擦 (E)"
@@ -180,38 +208,6 @@ export function ReadingView({
           >
             <Eraser size={17} />
           </button>
-          <button
-            ref={paletteAnchor}
-            className="icon-button"
-            title="画笔设置"
-            aria-label="画笔设置"
-            disabled={readOnly}
-            aria-expanded={palette}
-            onClick={() => setPalette(!palette)}
-          >
-            <Palette size={17} />
-          </button>
-          <FloatingMenu
-            open={palette && !readOnly}
-            close={() => setPalette(false)}
-            anchor={paletteAnchor}
-            label="画笔设置"
-            className="pen-palette"
-          >
-            <PenOptions
-              ink={{
-                ...pen,
-                setColor: (c) => {
-                  pen.setColor(c);
-                  setBrush('pen');
-                },
-                setWidth: (w) => {
-                  pen.setWidth(w);
-                  setBrush('pen');
-                },
-              }}
-            />
-          </FloatingMenu>
           <button
             className="icon-button"
             title="撤销当前文档笔迹"
@@ -297,8 +293,13 @@ export function ReadingView({
                 style={{ width: READING_PAGE_WIDTH, transform: `scale(${zoom})` }}
                 onPointerDown={(event) => {
                   tap.current = undefined;
+                  setLoopSelection(undefined);
                   const point = { x: event.clientX, y: event.clientY };
-                  if (ink.start(event, point)) return;
+                  if (ink.start(event, point)) {
+                    setRegion(undefined);
+                    return;
+                  }
+                  if (event.pointerType === 'touch') return;
                   if (event.isPrimary) tap.current = { id: event.pointerId, ...point };
                   if (!readOnly && !brush && event.button === 0 && paper.current) {
                     const surface = (event.target as Element)?.closest<HTMLElement>('[data-source-surface]');
@@ -363,6 +364,14 @@ export function ReadingView({
                   hover={hover}
                   opacity={canvas.view.referenceOpacity}
                 />
+                {loopSelection && (
+                  <svg className="reference-highlights reading-highlights" aria-hidden="true">
+                    <polygon
+                      points={loopSelection.points.map((p) => p.x + ',' + p.y).join(' ')}
+                      className="lasso-preview"
+                    />
+                  </svg>
+                )}
                 {region && (
                   <div
                     className="reading-region-preview"
@@ -385,6 +394,22 @@ export function ReadingView({
           </div>
         </div>
         <ReadingInkLayer ink={ink} />
+        {ink.loop.overlay}
+        {loopSelection && (
+          <button
+            className="reading-ask primary-button"
+            style={{
+              left: Math.max(56, Math.min(view.width - 56, view.x + loopSelection.points[0].x * zoom)),
+              top: Math.max(
+                4,
+                Math.min(view.height - 52, view.pageTop + loopSelection.points[0].y * zoom + 12),
+              ),
+            }}
+            onClick={() => void askLoop(loopSelection.source, loopSelection.relativeY)}
+          >
+            引出提问
+          </button>
+        )}
         <ReadingDialogs
           {...options}
           anchors={anchors}
@@ -392,6 +417,7 @@ export function ReadingView({
           view={view}
           actions={actions}
           focus={focus}
+          dropPosition={dropPosition}
           onHover={setHover}
         />
         {!readOnly && !brush && region && !region.active && (

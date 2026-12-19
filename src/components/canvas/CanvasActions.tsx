@@ -118,7 +118,7 @@ export function CanvasActions({
           <button
             title="引出提问"
             aria-label={nodes.length ? '围绕笔迹提问' : '引出提问'}
-            onClick={ink.question}
+            onClick={() => ink.question()}
           >
             <ArrowUpRight size={15} />
           </button>
@@ -145,7 +145,7 @@ export function GestureCorrection({
   const { x, y, zoom } = view.canvas.view.viewport;
   return (
     <button
-      className="secondary-button"
+      className="secondary-button ink-correction"
       data-controls
       style={{
         position: 'absolute',
