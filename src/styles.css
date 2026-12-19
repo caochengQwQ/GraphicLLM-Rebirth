@@ -1293,6 +1293,34 @@ a {
   height: 44px;
 }
 
+.compact-dialog .reference-list {
+  padding: 4px 12px 2px;
+}
+
+.compact-dialog .reference-chip {
+  min-height: 28px;
+  font-size: 12px;
+}
+
+.compact-dialog .reference-chip > button:first-child,
+.compact-dialog .reference-chip > span {
+  padding: 2px 6px;
+}
+
+.compact-dialog .reference-chip-image {
+  max-height: 34px;
+  margin-top: 2px;
+}
+
+.compact-dialog .dialog-turns {
+  padding: 6px 12px 8px;
+  gap: 8px;
+}
+
+.compact-dialog .dialog-turn {
+  gap: 4px;
+}
+
 .node-footer {
   display: flex;
   flex: none;
