@@ -2,9 +2,8 @@ import { displayRect, scrollBindings } from '../core/docking';
 import {
   bounds,
   chooseEdgeSides,
-  curvePointAt,
   curveSegments,
-  edgeLabelPosition,
+  edgeLabelLayout,
   edgePortPoint,
   edgeSideNormal,
 } from '../core/geometry';
@@ -84,14 +83,11 @@ export function encodeCanvasImage(
     const fromDir = edgeSideNormal(ink?.side ?? fromPort?.side ?? (fromRight ? 'right' : 'left'));
     const toDir = edgeSideNormal(toPort?.side ?? (toRight ? 'right' : 'left'));
     const curves = curveSegments(start, end, route, fromDir, toDir);
-    const mid = curvePointAt(start, end, 0.5, route, fromDir, toDir);
-    const at = reference.label && edgeLabelPosition(start, curves, reference, { x: mid.x, y: mid.y - 22 }, 1);
-    const labels = route.flatMap((wp) => {
-      const { x, y, label } = wp;
-      if (!label) return [];
-      const below = at && Math.abs(at.x - x) < 180 && Math.abs(at.y - y) < 55;
-      return [{ ...edgeLabelPosition(start, curves, wp, { x, y: y + (below ? 30 : -30) }, 1), label }];
-    });
+    const layout = edgeLabelLayout(start, curves);
+    const at = reference.label ? layout.position(reference) : undefined;
+    const labels = route.flatMap((wp) =>
+      wp.label ? [{ ...layout.position(wp, wp, at), label: wp.label }] : [],
+    );
     if (at && reference.label) labels.push({ ...at, label: reference.label });
     return [
       {

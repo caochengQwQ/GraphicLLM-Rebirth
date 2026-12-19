@@ -1,5 +1,5 @@
 import {
-  MAX_LABEL_OFFSET,
+  MAX_LABEL_OFFSET_RATIO,
   type EdgeLabelPlacement,
   type EdgePort,
   type EdgeSide,
@@ -479,27 +479,69 @@ function projectCurve(from: Point, segments: Cubic[], target: Point) {
   return bestT;
 }
 
-export function placeEdgeLabel(from: Point, segments: Cubic[], target: Point, scale: number) {
-  const labelT = projectCurve(from, segments, target);
-  const anchor = pointOnSegments(from, segments, labelT);
-  const offset = delta(anchor, target);
-  const factor = 1 / Math.max(scale, distance(anchor, target) / MAX_LABEL_OFFSET);
-  return { labelT, labelOffset: { x: offset.x * factor, y: offset.y * factor } };
-}
+// 每段曲线单独采样后累计长度。拖动、显示和导出共用画布坐标，字号和视口缩放不参与定位。
+export function edgeLabelLayout(from: Point, segments: Cubic[]) {
+  const steps = 32 * segments.length;
+  const lengths = new Float64Array(steps + 1);
+  let previous = from;
+  for (let i = 1; i <= steps; i++) {
+    const point = pointOnSegments(from, segments, i / steps);
+    lengths[i] = lengths[i - 1] + distance(previous, point);
+    previous = point;
+  }
+  const length = lengths[steps];
 
-export function edgeLabelPosition(
-  from: Point,
-  segments: Cubic[],
-  placement: EdgeLabelPlacement,
-  fallback: Point,
-  scale: number,
-) {
-  if (placement.labelT === undefined) return fallback;
-  const anchor = pointOnSegments(from, segments, placement.labelT);
-  if (placement.labelOffset) return along(anchor, placement.labelOffset, scale);
-  // 兼容旧版只记录曲线位置的连线注释。
-  const mid = pointOnSegments(from, segments, 0.5);
-  return along(anchor, delta(mid, fallback), 1);
+  function atProgress(progress: number) {
+    if (!length || progress <= 0) return from;
+    if (progress >= 1) return segments[segments.length - 1][2];
+    const desired = progress * length;
+    let low = 0,
+      high = steps;
+    while (low + 1 < high) {
+      const mid = (low + high) >>> 1;
+      if (lengths[mid] < desired) low = mid;
+      else high = mid;
+    }
+    const fraction = (desired - lengths[low]) / (lengths[high] - lengths[low]);
+    return pointOnSegments(from, segments, (low + fraction) / steps);
+  }
+
+  function place(target: Point) {
+    const t = projectCurve(from, segments, target);
+    const anchor = pointOnSegments(from, segments, t);
+    const i = Math.min(steps - 1, Math.floor(t * steps));
+    const arc = lengths[i] + (t * steps - i) * (lengths[i + 1] - lengths[i]);
+    const progress = length ? arc / length : 0;
+    const d = delta(anchor, target);
+    const divisor = Math.max(length, distance(anchor, target) / MAX_LABEL_OFFSET_RATIO) || 1;
+    const offset = { x: d.x / divisor, y: d.y / divisor };
+    return { labelPosition: { progress, offset }, labelT: undefined, labelOffset: undefined };
+  }
+
+  function position(placement: EdgeLabelPlacement, waypoint?: Point, lineLabel?: Point) {
+    if (placement.labelPosition) {
+      const { progress, offset } = placement.labelPosition;
+      return along(atProgress(progress), offset, length);
+    }
+    // 旧文件以原来 100% 时的位置为基准。下次拖动自动改存相对位置。
+    if (placement.labelT !== undefined) {
+      const anchor = pointOnSegments(from, segments, placement.labelT);
+      const offset = placement.labelOffset;
+      if (!offset) return { x: anchor.x, y: anchor.y - length * 0.065 };
+      const size = Math.hypot(offset.x, offset.y);
+      return along(anchor, offset, size ? Math.min(1, (length * MAX_LABEL_OFFSET_RATIO) / size) : 0);
+    }
+    if (waypoint) {
+      const below =
+        lineLabel &&
+        Math.abs(waypoint.x - lineLabel.x) < length * 0.4 &&
+        Math.abs(waypoint.y - lineLabel.y) < length * 0.15;
+      return { x: waypoint.x, y: waypoint.y + (below ? 1 : -1) * length * 0.085 };
+    }
+    const mid = atProgress(0.5);
+    return { x: mid.x, y: mid.y - length * 0.065 };
+  }
+  return { length, place, position };
 }
 
 export function rectsOverlap(a: Rect, b: Rect): boolean {

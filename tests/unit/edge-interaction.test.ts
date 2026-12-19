@@ -19,8 +19,7 @@ it('指针移动超过 3 像素后才捕获，预览不写入，松手和重置�
   const ref = target.references[0];
   ref.route = { x: 590, y: 70, label: '中间条件', labelT: 1, labelOffset: { x: 12, y: 26 } };
   ref.label = '推导';
-  ref.labelT = 0;
-  ref.labelOffset = { x: -10, y: -26 };
+  ref.labelPosition = { progress: 0.27, offset: { x: -0.1, y: -0.08 } };
   ref.toAnchor = { side: 'top', offset: 0.6 };
   records.viewStates[0].dock = { left: source.id };
   records.viewStates[0].viewport = { x: 20, y: 30, zoom: 0.5 };

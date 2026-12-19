@@ -70,15 +70,16 @@ export interface InkLink {
 }
 
 export interface EdgeLabelPlacement {
-  /** 曲线上的位置，从起点 0 到终点 1。 */
+  /** 沿线进度和二维偏移均以整条曲线的弧长为单位。 */
+  labelPosition?: { progress: number; offset: Point };
+  /** 兼容旧版的贝塞尔参数和 100% 缩放时的偏移。 */
   labelT?: number;
-  /** 以标签自身的缩放比例计量相对曲线的偏移。 */
   labelOffset?: Point;
 }
 
 export type EdgeWaypoint = Point & EdgeLabelPlacement & { label?: string };
 export const MAX_EDGE_WAYPOINTS = 24;
-export const MAX_LABEL_OFFSET = 96;
+export const MAX_LABEL_OFFSET_RATIO = 0.2;
 
 export interface Reference extends EdgeLabelPlacement {
   inkLink?: InkLink;

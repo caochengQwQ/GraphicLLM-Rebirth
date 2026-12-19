@@ -1,5 +1,10 @@
 import { READING_PIN_COLORS, READING_ZOOM_MAX, READING_ZOOM_MIN } from '../core/reading';
-import { MAX_EDGE_WAYPOINTS, MAX_LABEL_OFFSET, NODE_MIN_SIZE, type WorkspaceRecords } from '../core/types';
+import {
+  MAX_EDGE_WAYPOINTS,
+  MAX_LABEL_OFFSET_RATIO,
+  NODE_MIN_SIZE,
+  type WorkspaceRecords,
+} from '../core/types';
 import type { LegacyWorkspace } from './migrations';
 
 export function assert(condition: unknown, message = '工作区文件格式不正确。'): asserts condition {
@@ -19,17 +24,26 @@ export const isHash = (value: unknown): value is string => string(value) && /^[0
 const stableId = (value: unknown): value is string =>
   string(value) && value.length > 0 && !Object.hasOwn(Object.prototype, value);
 const point = (value: unknown) => record(value) && finite(value.x) && finite(value.y);
-const edgeLabel = (v: { label?: unknown; labelT?: unknown; labelOffset?: unknown }) =>
+const labelVector = (p: unknown, maximum: number) =>
+  record(p) && only(p, 'x y') && finite(p.x) && finite(p.y) && Math.hypot(p.x, p.y) <= maximum + 1e-6;
+const edgeLabel = (v: {
+  label?: unknown;
+  labelT?: unknown;
+  labelOffset?: unknown;
+  labelPosition?: unknown;
+}) =>
   optional(v.label, (label) => string(label) && label.length <= 80) &&
   optional(v.labelT, (t) => finite(t) && t >= 0 && t <= 1) &&
+  optional(v.labelOffset, (p) => labelVector(p, 96)) &&
   optional(
-    v.labelOffset,
+    v.labelPosition,
     (p) =>
       record(p) &&
-      only(p, 'x y') &&
-      finite(p.x) &&
-      finite(p.y) &&
-      Math.hypot(p.x, p.y) <= MAX_LABEL_OFFSET + 1e-6,
+      only(p, 'progress offset') &&
+      finite(p.progress) &&
+      p.progress >= 0 &&
+      p.progress <= 1 &&
+      labelVector(p.offset, MAX_LABEL_OFFSET_RATIO),
   );
 const edgeWaypoint = (v: unknown) => record(v) && point(v) && edgeLabel(v);
 const edgePort = (v: unknown) =>
@@ -361,7 +375,7 @@ export function validateRecords(value: unknown): WorkspaceRecords {
         ref &&
           only(
             ref,
-            'id sourceId selection inkLink route routes fromAnchor toAnchor color opacity label labelT labelOffset',
+            'id sourceId selection inkLink route routes fromAnchor toAnchor color opacity label labelT labelOffset labelPosition',
           ) &&
           stableId(ref.id) &&
           !refs.has(ref.id) &&

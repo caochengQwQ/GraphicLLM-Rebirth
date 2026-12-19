@@ -187,7 +187,13 @@ test('单击空白处加点，控制点标签随拖动、增删和刷新保留',
     const box = (await tag.boundingBox())!;
     return [Math.round(box.x + box.width / 2), Math.round(box.y + box.height / 2)];
   };
-  await expect.poll(center).toEqual([285, 590]);
+  const length = await page.locator('.edge-line').evaluate((el) => (el as SVGPathElement).getTotalLength());
+  await expect
+    .poll(async () => {
+      const [x, y] = await center();
+      return [x, Math.abs(y - 560)];
+    })
+    .toEqual([285, Math.round(length * 0.085)]);
   await page.touchscreen.tap(482, 599);
   await expect(points).toHaveCount(2);
   await expect(tag).toHaveCount(1);
@@ -272,4 +278,69 @@ test('控制点标签和整线注释可分别拖到首尾，取消不保存，�
   await expect(line).toHaveAttribute('d', d!);
   await tag.tap();
   await expect(page.getByRole('textbox', { name: '控制点标签' })).toHaveValue('条件');
+});
+
+test('整线和控制点标签按曲线弧长限制拖动，只限制标签自身的显示尺寸', async ({ page }) => {
+  const { records, target } = edgeWorkspace();
+  const source = records.nodes[0];
+  source.y = target.y;
+  Object.assign(target.references[0], {
+    fromAnchor: { side: 'right', offset: 0.5 },
+    toAnchor: { side: 'left', offset: 0.5 },
+    label: '整线',
+    routes: [{ x: 382.5, y: 400, label: '条件' }],
+  });
+  await loadReadingWorkspace(page, records);
+  const line = page.locator('.edge-line');
+  const label = page.locator('.edge-label-pill:not([data-waypoint-label])');
+  const tag = page.locator('[data-waypoint-label]');
+  const center = async (el: typeof tag) => {
+    const b = (await el.boundingBox())!;
+    return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+  };
+  const mid = await center(page.locator('.route-handle'));
+  const drag = async (el: typeof tag, dy: number) => {
+    const p = await center(el);
+    await page.mouse.move(p.x, p.y);
+    await page.mouse.down();
+    await page.mouse.move(mid.x, mid.y + dy, { steps: 6 });
+    await page.mouse.up();
+  };
+  await drag(label, -200);
+  await drag(tag, 200);
+  const ref = async () => (await readingState(page)).canvases[0].nodes.at(-1)!.references[0];
+  await expect.poll(async () => (await ref()).labelPosition?.offset.y).toBeCloseTo(-0.2, 3);
+  await expect.poll(async () => (await ref()).routes?.[0].labelPosition?.offset.y).toBeCloseTo(0.2, 3);
+  const check = async (zoom: number) => {
+    await expect
+      .poll(() => line.evaluate((el) => (el as SVGPathElement).getScreenCTM()!.a))
+      .toBeCloseTo(zoom, 3);
+    await expect
+      .poll(async () => {
+        const length = (await line.evaluate((el) => (el as SVGPathElement).getTotalLength())) * zoom;
+        const m = await center(page.locator('.route-handle'));
+        const top = await center(label),
+          bottom = await center(tag);
+        return Math.max(Math.abs(top.y - m.y + length * 0.2), Math.abs(bottom.y - m.y - length * 0.2));
+      })
+      .toBeLessThan(0.6);
+    const height = await tag.locator('rect').evaluate((el) => el.getBoundingClientRect().height);
+    expect(height).toBeCloseTo(24 * Math.max(0.72, Math.min(1.15, zoom)), 1);
+  };
+  let zoom = 1;
+  await check(zoom);
+  for (const next of [0.5, 0.15, 2, 3, 1]) {
+    await page.locator('.canvas').dispatchEvent('wheel', {
+      ctrlKey: true,
+      deltaY: -Math.log(next / zoom) / 0.006,
+      clientX: mid.x,
+      clientY: mid.y,
+      bubbles: true,
+      cancelable: true,
+    });
+    await check(next);
+    zoom = next;
+  }
+  await page.reload();
+  await check(1);
 });

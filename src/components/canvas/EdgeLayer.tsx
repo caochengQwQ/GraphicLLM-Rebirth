@@ -18,11 +18,10 @@ import {
   curveSegments,
   curvePointAt,
   edgeAnchor,
-  edgeLabelPosition,
+  edgeLabelLayout,
   edgePortPoint,
   edgeSideNormal,
   nearestCurveT,
-  placeEdgeLabel,
   rectsOverlap,
   rotatePoint,
   selectionPortPoint,
@@ -291,21 +290,15 @@ export function measureEdge(view: DockingView, edge: VisibleEdge) {
     if (end > x) occluders.push({ ...nr, x, width: end - x });
   }
   const mid = curvePointAt(from, to, 0.5, route, from.dir, toDir);
-  // 缩到很小时让短连线的注释让开两个端点，并保留中间控制点的触控区域。
-  const lift = edge.reference.label
-    ? Math.max(22 * annotationScale(zoom), 42 - Math.hypot(to.x - from.x, to.y - from.y) * zoom * 0.12)
-    : 0;
-  const labelPos = edgeLabelPosition(
-    from,
-    segments,
-    edge.reference,
-    { x: mid.x, y: mid.y - lift / zoom },
-    annotationScale(zoom) / zoom,
-  );
+  const labels =
+    edge.reference.label || manualWaypoints.some((wp) => wp.label)
+      ? edgeLabelLayout(from, segments)
+      : undefined;
+  const labelPos = edge.reference.label && labels ? labels.position(edge.reference) : mid;
   return {
     edge,
     ink,
-    segments,
+    labels,
     from,
     to,
     toDir,
@@ -429,7 +422,10 @@ export function EdgeLayer({
     targetId: string,
     referenceId: string,
     patch: Partial<
-      Pick<Reference, 'color' | 'opacity' | 'label' | 'labelT' | 'labelOffset' | 'route' | 'routes'>
+      Pick<
+        Reference,
+        'color' | 'opacity' | 'label' | 'labelT' | 'labelOffset' | 'labelPosition' | 'route' | 'routes'
+      >
     >,
   ) =>
     store.canvas(canvas.id, (current) => ({
@@ -464,28 +460,23 @@ export function EdgeLayer({
   };
   const [preview, setPreview] = useState<{ id: string; waypoint?: number; position: Point }>();
   const pressLabel = (event: PointerEvent, item: MeasuredEdge, position: Point, waypoint?: number) => {
-    const { edge, from, segments } = item;
+    const { edge, labels } = item;
+    if (!labels) return;
     const start = clientPoint(event);
     const zoom = canvas.view.viewport.zoom;
-    const scale = annotationScale(zoom) / zoom;
     // 按下时保留手指与标签中心的距离，拖动只预览，抬起时写入一次历史。
     const placement = (p: Point) =>
-      placeEdgeLabel(
-        from,
-        segments,
-        {
-          x: position.x + (p.x - start.x) / zoom,
-          y: position.y + (p.y - start.y) / zoom,
-        },
-        scale,
-      );
+      labels.place({
+        x: position.x + (p.x - start.x) / zoom,
+        y: position.y + (p.y - start.y) / zoom,
+      });
     press(event, edge.id, {
       onTap: waypoint === undefined ? undefined : () => select(edge.id, waypoint),
       onDrag: (p) =>
         setPreview({
           id: edge.id,
           waypoint,
-          position: edgeLabelPosition(from, segments, placement(p), position, scale),
+          position: labels.position(placement(p)),
         }),
       onDragEnd: () => setPreview(undefined),
       onDrop: (p) => {
@@ -672,23 +663,11 @@ export function EdgeLayer({
                   );
                 })}
               {item.manualWaypoints.map((wp, idx) => {
-                if (!wp.label) return null;
-                const nearLabel =
-                  edgeText &&
-                  Math.abs(wp.x - labelPos.x) * v.zoom < 180 &&
-                  Math.abs(wp.y - labelPos.y) * v.zoom < 55;
-                const lift = Math.max(30, 30 * annotationScale(v.zoom));
-                const below = nearLabel || screen(wp).y < view.toolbarHeight + lift + 42;
+                if (!wp.label || !item.labels) return null;
                 const position =
                   moving?.waypoint === idx
                     ? moving.position
-                    : edgeLabelPosition(
-                        from,
-                        item.segments,
-                        wp,
-                        { x: wp.x, y: wp.y + (below ? lift : -lift) / v.zoom },
-                        annotationScale(v.zoom) / v.zoom,
-                      );
+                    : item.labels.position(wp, wp, edgeText ? labelPos : undefined);
                 return (
                   <EdgeLabel
                     key={idx}

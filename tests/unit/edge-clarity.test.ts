@@ -3,8 +3,7 @@ import {
   chooseSelectionSide,
   curvePointAt,
   curveSegments,
-  placeEdgeLabel,
-  edgeLabelPosition,
+  edgeLabelLayout,
   nearestCurveT,
   rectsOverlap,
 } from '../../src/core/geometry';
@@ -39,21 +38,48 @@ describe('edge clarity geometry', () => {
       { x: 300, y: -80 },
     ];
     const segments = curveSegments(from, to, route);
+    const layout = edgeLabelLayout(from, segments);
     for (const t of [0, 0.04, 0.45, 0.79, 0.99, 1]) {
       const p = curvePointAt(from, to, t, route);
       for (const dy of [-42, 42]) {
         const target = { x: p.x, y: p.y + dy };
-        const pos = placeEdgeLabel(from, segments, target, 1.2);
-        const placed = edgeLabelPosition(from, segments, pos, from, 1.2);
+        const pos = layout.place(target);
+        const placed = layout.position(pos);
         expect(placed.x).toBeCloseTo(target.x);
         expect(placed.y).toBeCloseTo(target.y);
       }
     }
-    const straight = curveSegments(from, to);
-    const far = placeEdgeLabel(from, straight, { x: 220, y: 500 }, 1);
-    expect(edgeLabelPosition(from, straight, far, from, 1)).toEqual({ x: 220, y: 96 });
-    const old = edgeLabelPosition(from, straight, { labelT: 0.3 }, { x: 220, y: -22 }, 1);
-    expect(old).toEqual({ ...curvePointAt(from, to, 0.3), y: -22 });
+    const straight = edgeLabelLayout(from, curveSegments(from, to));
+    const far = straight.place({ x: 220, y: 500 });
+    expect(straight.position(far)).toEqual({ x: 220, y: 88 });
+    const old = straight.position({ labelT: 0.3 });
+    expect(old).toEqual({ ...curvePointAt(from, to, 0.3), y: -440 * 0.065 });
+    expect(straight.position({ labelT: 0.5, labelOffset: { x: 0, y: 50 } })).toEqual({ x: 220, y: 50 });
+  });
+
+  it('弧长比例跨越长短不同的曲线段，调整箭头长度后位置与范围同比例变化', () => {
+    const from = { x: 0, y: 0 };
+    const make = (width: number) =>
+      edgeLabelLayout(
+        from,
+        curveSegments(from, { x: width, y: 0 }, [
+          { x: width * 0.1, y: 0 },
+          { x: width * 0.3, y: 0 },
+        ]),
+      );
+    const one = make(1000);
+    const label = one.place({ x: 600, y: 120 });
+    expect(label.labelPosition.progress).toBeCloseTo(0.6, 3);
+    expect(label.labelPosition.offset.y).toBeCloseTo(0.12, 5);
+    for (const width of [50, 250, 1000, 3000]) {
+      const path = make(width);
+      const p = path.position(label);
+      expect(p.x / width).toBeCloseTo(0.6, 4);
+      expect(p.y / width).toBeCloseTo(0.12, 4);
+      expect(path.position(path.place({ x: width / 2, y: 10000 })).y / width).toBeCloseTo(0.2, 5);
+    }
+    const zero = edgeLabelLayout(from, curveSegments(from, from));
+    expect(zero.position(zero.place({ x: 0, y: 0 }))).toEqual(from);
   });
 
   it('detects rectangle overlaps accurately for crossing-node dimming', () => {
