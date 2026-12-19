@@ -66,13 +66,16 @@ try {
   else if (mode === 'sim' || mode === 'test') {
     sync();
     const id = simulator();
+    const team = option('--team') || process.env.APPLE_DEVELOPMENT_TEAM;
     xcode(
       '-destination',
       `platform=iOS Simulator,id=${id}`,
       '-derivedDataPath',
       'build/ipad-simulator',
       mode === 'test' ? 'test' : 'build',
-      'CODE_SIGNING_ALLOWED=NO',
+      // 本地签名使模拟器具备钥匙串访问权限，无需使用真机证书。
+      'CODE_SIGN_IDENTITY=-',
+      ...(team ? [`DEVELOPMENT_TEAM=${team}`] : []),
       '-parallel-testing-enabled',
       'NO',
       ...(mode === 'test' ? ['-resultBundlePath', `build/ipad-test-${Date.now()}.xcresult`] : []),

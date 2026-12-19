@@ -12,6 +12,7 @@ public class GraphicLLMNativePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "getSecret", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setSecret", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "deleteSecret", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "renderPrintPDF", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "captureCanvas", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "readImportedFile", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openCaptureWindow", returnType: CAPPluginReturnPromise),
@@ -149,6 +150,30 @@ public class GraphicLLMNativePlugin: CAPPlugin, CAPBridgedPlugin {
         let status = SecItemDelete(query as CFDictionary)
         if status == errSecSuccess || status == errSecItemNotFound { call.resolve() }
         else { rejectKeychain(call, status) }
+    }
+
+    // 使用 WebKit 的打印布局，保留可选择的文字，应用内无需等待浏览器的 afterprint 事件。
+    private final class DocumentRenderer: UIPrintPageRenderer {
+        override var paperRect: CGRect { CGRect(x: 0, y: 0, width: 595, height: 842) }
+        override var printableRect: CGRect { paperRect.insetBy(dx: 45, dy: 45) }
+    }
+
+    @objc func renderPrintPDF(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { [weak self] in
+            guard let web = self?.bridge?.webView else { call.reject("无法获取打印视图。"); return }
+            let renderer = DocumentRenderer()
+            renderer.addPrintFormatter(web.viewPrintFormatter(), startingAtPageAt: 0)
+            let count = renderer.numberOfPages
+            guard count > 0 else { call.reject("没有可打印的内容。"); return }
+            renderer.prepare(forDrawingPages: NSRange(location: 0, length: count))
+            let data = UIGraphicsPDFRenderer(bounds: renderer.paperRect).pdfData { context in
+                for page in 0..<count {
+                    context.beginPage()
+                    renderer.drawPage(at: page, in: renderer.paperRect)
+                }
+            }
+            call.resolve(["base64": data.base64EncodedString()])
+        }
     }
 
     @objc func captureCanvas(_ call: CAPPluginCall) {

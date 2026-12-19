@@ -12,8 +12,8 @@ final class AppUITests: XCTestCase {
         let close = closeButtons.element(boundBy: closeButtons.count - 1)
         XCTAssertTrue(close.waitForExistence(timeout: 5), app.debugDescription)
         canvasMenu.tap()
-        workspace.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "新建无源问题")).firstMatch.tap()
-        let editor = workspace.textViews["输入问题"].firstMatch
+        workspace.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "新建对话")).firstMatch.tap()
+        let editor = workspace.textViews["输入问题…"].firstMatch
         XCTAssertTrue(editor.waitForExistence(timeout: 5), app.debugDescription)
         editor.tap()
         editor.typeText("Hello iPad")
@@ -30,7 +30,8 @@ final class AppUITests: XCTestCase {
         add(shot)
         XCUIDevice.shared.orientation = .portrait
         Thread.sleep(forTimeInterval: 1)
-        XCTAssertTrue(close.isHittable)
-        close.tap()
+        let tab = workspace.buttons[close.label].firstMatch
+        tab.tap()
+        XCTAssertTrue(tab.waitForNonExistence(timeout: 5), app.debugDescription)
     }
 }

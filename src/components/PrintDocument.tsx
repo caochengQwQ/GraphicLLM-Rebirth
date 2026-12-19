@@ -1,5 +1,6 @@
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
+import { isNativeApp, saveNativePrint } from '../services/native';
 import { assetBlob } from '../services/assets';
 import {
   citationText,
@@ -89,6 +90,8 @@ export async function printExport(content: ExportContent, pages: ExportPages, fi
     await document.fonts.ready;
     if (window.graphicllmDesktop) {
       await window.graphicllmDesktop.printPdf(filename);
+    } else if (isNativeApp()) {
+      await saveNativePrint(filename);
     } else {
       let done = () => {};
       const printed = new Promise<void>((resolve) => {

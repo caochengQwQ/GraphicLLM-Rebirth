@@ -24,6 +24,7 @@ interface NativePlugin {
   addListener(event: 'pencil', listener: (event: { action: string }) => void): Promise<PluginListenerHandle>;
   addListener(event: 'capturesReady', listener: () => void): Promise<PluginListenerHandle>;
   readImportedFile(request: { url: string }): Promise<{ name: string; base64: string }>;
+  renderPrintPDF(): Promise<{ base64: string }>;
   captureCanvas(rect: {
     x: number;
     y: number;
@@ -57,6 +58,10 @@ export const nativeSecrets = {
   set: (id: string, value: string) => plugin.setSecret({ id, value }),
   delete: (id: string) => plugin.deleteSecret({ id }),
 };
+export async function saveNativePrint(filename: string) {
+  const { base64 } = await plugin.renderPrintPDF();
+  await writeNativeFile(base64, filename + '.pdf', true, 'Exports');
+}
 export async function captureNativeCanvas(element: HTMLElement) {
   document.documentElement.dataset.exporting = 'true';
   try {
@@ -135,13 +140,16 @@ const base64FromBlob = (blob: Blob) =>
     reader.readAsDataURL(blob);
   });
 export async function saveNativeFile(blob: Blob, filename: string, share = true, folder = 'Exports') {
+  await writeNativeFile(await base64FromBlob(blob), filename, share, folder);
+}
+async function writeNativeFile(data: string, filename: string, share: boolean, folder: string) {
   const { Filesystem, Directory } = await import('@capacitor/filesystem');
   const safeName = filename.replace(/[\\/:*?"<>|]/g, '_');
   const result = await Filesystem.writeFile({
     path: `${folder}/${safeName}`,
     directory: Directory.Documents,
     recursive: true,
-    data: await base64FromBlob(blob),
+    data,
   });
   if (share) {
     const { Share } = await import('@capacitor/share');

@@ -29,7 +29,7 @@ import PDFKit
             try await Task.sleep(nanoseconds: 200_000_000)
         }
         let text = try? await js("document.body.innerText")
-        let geometry = try? await js("JSON.stringify({ rects: Array.from(document.querySelectorAll('.canvas,.docked-node,[data-kind=question],.question-input')).map(e => ({ selector: e.className, rect: e.getBoundingClientRect().toJSON() })), innerHeight, visualHeight: visualViewport?.height })")
+        let geometry = try? await js("JSON.stringify({ rects: Array.from(document.querySelectorAll('.canvas,.docked-node,[data-kind=dialog],.question-input')).map(e => ({ selector: e.className, rect: e.getBoundingClientRect().toJSON() })), innerHeight, visualHeight: visualViewport?.height })")
         if let image = try? await web.takeSnapshot(configuration: nil) {
             let attachment = XCTAttachment(image: image)
             attachment.name = "Failed renderer state"
@@ -38,6 +38,43 @@ import PDFKit
         }
         XCTFail("Timed out: \(expression). Geometry: \(geometry ?? "unavailable"). Page: \(text ?? "unavailable")")
         throw NSError(domain: "IntegrationTest", code: 1)
+    }
+
+    /// 经原生插件连续送入短笔画，检查每笔均独立提交且能实际绘制。
+    func testRapidPencilContacts() async throws {
+        XCTAssertTrue(controller.view.window is PencilWindow)
+        _ = try await js("document.querySelector('[aria-label=\"新建画布\"]').click()")
+        _ = try await js("document.querySelector('[aria-label=\"画笔\"]').click()")
+        try await waitFor("!!document.querySelector('.canvas.tool-pen')")
+        let width = web.bounds.width
+        for i in 0..<40 {
+            let y = CGFloat(320 + 6 * i)
+            controller.pencilContact(id: i, phase: "down", width: width, samples: [[180,y,0.3]])
+            controller.pencilContact(id: i, phase: "move", width: width, samples: [[200,y,0.5],[220,y,0.7]])
+            controller.pencilContact(id: i, phase: "up", width: width, samples: [[240,y,0.4]])
+        }
+        try await waitFor("document.querySelector('.ink-layer')?.dataset.inkCount === '40'", timeout: 8)
+        try await waitFor("""
+        (() => {
+          const layer=document.querySelector('.ink-layer canvas'), box=layer.getBoundingClientRect();
+          const ctx=layer.getContext('2d'), scale=layer.width/box.width;
+          return Array.from({length:40},(_,i)=>320+i*6).every(y=>
+            ctx.getImageData(Math.round((201-box.left)*scale),Math.round((y-box.top)*scale)-2,1,5).data.some(v=>v>0));
+        })()
+        """, timeout: 4)
+
+        // 在已写的短线上绕四分之三圈，保持接触并拖至空白处。
+        let curve: [[CGFloat]] = (0...60).map { i in
+            let angle = CGFloat(i - 60) * .pi / 40
+            return [210 + 80 * cos(angle), 440 + 160 * sin(angle), 0.5]
+        }
+        controller.pencilContact(id: 41, phase: "down", width: width, samples: [curve[0]])
+        controller.pencilContact(id: 41, phase: "move", width: width, samples: Array(curve.dropFirst()))
+        try await waitFor("!!document.querySelector('.pen-loop[data-ready=true]')", timeout: 3)
+        controller.pencilContact(id: 41, phase: "move", width: width, samples: [[520, 460, 0.5]])
+        try await waitFor("!!document.querySelector('.pen-loop[data-pulling]')", timeout: 3)
+        controller.pencilContact(id: 41, phase: "up", width: width, samples: [[520, 460, 0.4]])
+        try await waitFor("!!document.querySelector('.question-node .node-attached-image') && !document.querySelector('.pen-loop')", timeout: 4)
     }
 
     func testPencilToolsAndIndependentCaptureWindow() async throws {
@@ -49,8 +86,11 @@ import PDFKit
         try await waitFor("!!document.querySelector('.canvas.tool-pen')")
         native.pencil("palette")
         try await waitFor("!!document.querySelector('.pen-palette')")
-        _ = try await js("document.querySelector('.pen-palette input[value=lasso]').click()")
-        try await waitFor("document.querySelector('.canvas')?.dataset.selectionShape === 'lasso' && document.querySelector('.canvas')?.dataset.selectNodes === 'true'")
+        try await waitFor("document.querySelector('.pen-palette input[type=range]')?.step === 'any'")
+        _ = try await js("document.querySelector('.pen-palette [role=switch]').click()")
+        try await waitFor("document.querySelector('.pen-palette [role=switch]')?.getAttribute('aria-checked') === 'false'")
+        _ = try await js("document.querySelector('.pen-palette [role=switch]').click()")
+        try await waitFor("document.querySelector('.pen-palette [role=switch]')?.getAttribute('aria-checked') === 'true'")
         native.pencil("palette")
         try await waitFor("!document.querySelector('.pen-palette')")
         native.pencil("palette")
@@ -74,7 +114,7 @@ import PDFKit
         XCTAssertEqual(hasWorkspace, false)
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: 240, height: 180))
         UIPasteboard.general.image = renderer.image { context in UIColor.systemRed.setFill(); context.fill(CGRect(x: 0, y: 0, width: 240, height: 180)) }
-        _ = try await helperWeb.evaluateJavaScript("Array.from(document.querySelectorAll('button')).find(e => e.textContent.includes('粘贴图片')).click()")
+        _ = try await helperWeb.evaluateJavaScript("document.querySelector('[aria-label=\"粘贴内容\"]').click()")
         var pasted = false
         for _ in 0..<100 {
             if let value = try? await helperWeb.evaluateJavaScript("!!document.querySelector('.capture-image-box img')"), value as? Bool == true { pasted = true; break }
@@ -83,7 +123,7 @@ import PDFKit
         XCTAssertTrue(pasted)
         let initiallySynced = try await helperWeb.evaluateJavaScript("document.querySelector('[role=switch]').checked") as? Bool
         XCTAssertEqual(initiallySynced, false)
-        _ = try await helperWeb.evaluateJavaScript("Array.from(document.querySelectorAll('button')).find(e => e.textContent.includes('准备问题')).click()")
+        _ = try await helperWeb.evaluateJavaScript("Array.from(document.querySelectorAll('button')).find(e => e.textContent.includes('新建对话')).click()")
         var detached = false
         for _ in 0..<100 {
             if let value = try? await helperWeb.evaluateJavaScript("!!document.querySelector('.capture-receipt')"), value as? Bool == true { detached = true; break }
@@ -93,9 +133,9 @@ import PDFKit
         guard detached else { return }
         let mainCount = try await js("document.querySelectorAll('[data-node-id]').length") as? Int
         XCTAssertEqual(mainCount, 0)
-        _ = try await helperWeb.evaluateJavaScript("Array.from(document.querySelectorAll('button')).find(e => e.textContent.includes('继续编辑摘录')).click(); document.querySelector('[role=switch]').click()")
-        _ = try await helperWeb.evaluateJavaScript("Array.from(document.querySelectorAll('button')).find(e => e.textContent.includes('新建问题')).click()")
-        try await waitFor("!!document.querySelector('[data-kind=question] .node-attached-image')")
+        _ = try await helperWeb.evaluateJavaScript("document.querySelector('[aria-label=\"重新编辑\"]').click(); document.querySelector('[role=switch]').click()")
+        _ = try await helperWeb.evaluateJavaScript("Array.from(document.querySelectorAll('button')).find(e => e.textContent.includes('新建对话')).click()")
+        try await waitFor("!!document.querySelector('[data-kind=dialog] .node-attached-image')")
         try await waitFor("document.querySelectorAll('[data-node-id]').length === 1")
         let emptyInbox = try CaptureInbox.pending().isEmpty
         XCTAssertTrue(emptyInbox)
@@ -112,21 +152,21 @@ import PDFKit
         let server = try LocalModelServer()
         let port = try await server.start()
         defer { server.stop() }
-        _ = try await js("document.querySelector('[aria-label=\"模型设置\"]').click()")
-        _ = try await js("document.querySelectorAll('.mode-options button')[1].click()")
+        _ = try await js("document.querySelector('[aria-label=\"配置模型\"]').click()")
         try await waitFor("!!document.querySelector('input[placeholder=\"https://api.openai.com/v1\"]')")
         _ = try await js("""
             (() => {
               const set = (element, value) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(element, value); element.dispatchEvent(new Event('input', {bubbles:true})); };
               set(document.querySelector('input[placeholder="https://api.openai.com/v1"]'), 'http://127.0.0.1:\(port)/v1');
-              set(document.querySelector('input[placeholder="填写你的服务提供的模型 ID"]'), 'native-test-model');
+              set(document.querySelector('#provider-model-input'), 'native-test-model');
             })()
             """)
         _ = try await js("document.querySelector('.dialog form .primary-button').click()")
+        try await waitFor("!document.querySelector('#provider-model-input')")
         _ = try await js("document.querySelector('[aria-label=\"新建画布\"]').click()")
         _ = try await js("document.querySelector('[aria-label=\"画布菜单\"]').click()")
-        _ = try await js("Array.from(document.querySelectorAll('[role=menuitem]')).find(e => e.textContent.includes('无源问题')).click()")
-        try await waitFor("!!document.querySelector('textarea[aria-label=\"输入问题\"]')")
+        _ = try await js("Array.from(document.querySelectorAll('[role=menuitem]')).find(e => e.textContent.includes('新建对话')).click()")
+        try await waitFor("!!document.querySelector('textarea[aria-label=\"输入问题…\"]')")
         _ = try await js("""
             (() => {
               const element = document.querySelector('textarea');
@@ -135,13 +175,20 @@ import PDFKit
             })()
             """)
         _ = try await js("document.querySelector('.send-button').click()")
-        try await waitFor("document.querySelector('[data-kind=question]')?.dataset.status === 'answered'")
-        let answered = try await js("document.querySelector('[data-kind=question]').innerText.includes('iPad 原生流式回答')") as? Bool
+        try await waitFor("document.querySelector('[data-kind=dialog]')?.dataset.status === 'answered'")
+        let answered = try await js("document.querySelector('[data-kind=dialog]').innerText.includes('iPad 原生流式回答')") as? Bool
         XCTAssertEqual(answered, true)
-        // Leave the offline demo selected for subsequent tests and simulator previews.
-        _ = try await js("document.querySelector('[aria-label=\"模型设置\"]').click()")
-        _ = try await js("document.querySelectorAll('.mode-options button')[0].click()")
+        // 清除本次模拟器测试使用的临时服务地址。
+        _ = try await js("document.querySelector('[aria-label=\"配置模型\"]').click()")
+        try await waitFor("!!document.querySelector('#provider-model-input')")
+        _ = try await js("""
+            document.querySelectorAll('.dialog input').forEach(element => {
+              Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(element, '');
+              element.dispatchEvent(new Event('input', { bubbles:true }));
+            })
+            """)
         _ = try await js("document.querySelector('.dialog form .primary-button').click()")
+        try await waitFor("!document.querySelector('#provider-model-input')")
     }
 
     func testBundledMarkdownFileAsReferenceBase() async throws {
@@ -168,19 +215,19 @@ import PDFKit
         controller.bridge?.plugin(withName: "App")?.notifyListeners("appUrlOpen", data: ["url": file.absoluteString])
         try await waitFor("!!document.querySelector('.node-content table') && !!document.querySelector('.node-content .katex') && !!document.querySelector('.hljs-keyword')")
         try await waitFor("document.fonts.check('16px KaTeX_Main')")
-        let format = try await js("document.querySelector('.node-eyebrow').textContent") as? String
-        XCTAssertEqual(format, "Markdown 文档")
+        let format = try await js("document.querySelector('[data-kind=document] .node-content h1').textContent") as? String
+        XCTAssertEqual(format, "Native Markdown")
         _ = try await js("document.querySelector('.node-menu-toggle').click()")
         try await waitFor("!!document.querySelector('.dock-options')")
-        _ = try await js("Array.from(document.querySelectorAll('.dock-options button')).find(e => e.textContent === '固定左侧').click()")
+        _ = try await js("Array.from(document.querySelectorAll('.dock-options button')).find(e => e.textContent === '贴左').click()")
         try await waitFor("!!document.querySelector('.docked-left')")
         _ = try await js("document.querySelector('.docked-left .node-scroll').scrollTop = 600")
         try await waitFor("document.querySelector('.docked-left .node-scroll')?.scrollTop >= 599")
         _ = try await js("document.querySelector('.output-port').click()")
-        try await waitFor("document.querySelectorAll('[data-kind=question]').length === 1")
+        try await waitFor("document.querySelectorAll('[data-kind=dialog]').length === 1")
         try await waitFor("""
             (() => {
-              const box = document.querySelector('[data-kind=question]').getBoundingClientRect();
+              const box = document.querySelector('[data-kind=dialog]').getBoundingClientRect();
               const dock = document.querySelector('.docked-left').getBoundingClientRect();
               const frame = document.querySelector('.canvas').getBoundingClientRect();
               return box.left >= dock.right + 8 && box.right <= frame.right - 8 && box.top >= frame.top + 100 && box.bottom <= frame.bottom - 48;
@@ -205,6 +252,10 @@ import PDFKit
                 context.beginPage()
                 ("Offline iPad PDFium" as NSString).draw(at: CGPoint(x: 32, y: 42), withAttributes: [.font: UIFont.systemFont(ofSize: 22)])
                 ("Native continuous page \(page)" as NSString).draw(at: CGPoint(x: 32, y: 90), withAttributes: [.font: UIFont.systemFont(ofSize: 14)])
+                for line in 1...23 {
+                    ("第 \(page) 页的第 \(line) 行，用于验证导出时的分页和文字提取。" as NSString)
+                        .draw(at: CGPoint(x: 32, y: 100 + line * 19), withAttributes: [.font: UIFont.systemFont(ofSize: 12)])
+                }
             }
         }
         controller.bridge?.plugin(withName: "App")?.notifyListeners("appUrlOpen", data: ["url": pdf.absoluteString])
@@ -226,16 +277,32 @@ import PDFKit
         }
         let saved = try XCTUnwrap(archive)
         XCTAssertEqual(try Data(contentsOf: saved).prefix(2), Data([0x50, 0x4b]))
-        controller.presentedViewController?.dismiss(animated: false)
+        // 文件可能先于系统分享面板出现。面板就绪后模拟取消，等应用完成保存再导入。
+        for _ in 0..<50 {
+            if let sheet = controller.presentedViewController as? UIActivityViewController,
+               !sheet.isBeingPresented, sheet.view.window != nil { break }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        let sheet = try XCTUnwrap(controller.presentedViewController as? UIActivityViewController)
+        let completion = sheet.completionWithItemsHandler
+        sheet.completionWithItemsHandler = nil
+        await withCheckedContinuation { continuation in
+            sheet.dismiss(animated: false) { continuation.resume() }
+        }
+        completion?(nil, false, nil, nil)
+        try await waitFor("document.body.innerText.includes('已保存')")
         _ = try await js("document.querySelector('[aria-label=\"新建画布\"]').click()")
         controller.bridge?.plugin(withName: "App")?.notifyListeners("appUrlOpen", data: ["url": saved.absoluteString])
+        try await waitFor("!!document.querySelector('input[name=import-mode][value=open]:checked')")
+        _ = try await js("document.querySelector('.dialog form .primary-button').click()")
         try await waitFor("Array.from(document.querySelectorAll('.pdf-text-layer')).at(-1)?.textContent.includes('Native continuous page 3') && document.querySelector('.pdf-page-indicator')?.textContent === '3 / 3'", timeout: 60)
-        let backups = try FileManager.default.contentsOfDirectory(at: documents.appendingPathComponent("Backups"), includingPropertiesForKeys: nil)
-        XCTAssertTrue(backups.contains { $0.pathExtension == "gllm" })
-        // PDF export must use the system file path too, rather than a browser-only download link.
-        _ = try await js("document.querySelector('[aria-label=\"画布菜单\"]').click()")
-        _ = try await js("Array.from(document.querySelectorAll('[role=menuitem]')).find(e => e.textContent.includes('保存')).click()")
-        _ = try await js("Array.from(document.querySelectorAll('.file-actions button')).find(e => e.textContent.includes('PDF')).click()")
+        // 当前版本将备份存入本地数据库，直接检查工作区的恢复入口。
+        _ = try await js("document.querySelector('.nav-group button').click()")
+        try await waitFor("!!document.querySelector('.workspace-backups .backup-row')")
+        _ = try await js("document.querySelector('.nav-group button').click()")
+        _ = try await js("document.querySelector('[aria-label=\"导出\"]').click()")
+        _ = try await js("Array.from(document.querySelectorAll('.export-formats button')).find(e => e.textContent.includes('PDF')).click()")
+        _ = try await js("document.querySelector('.export-dialog .primary-button').click()")
         var exportedPDF: URL?
         for _ in 0..<300 {
             exportedPDF = (try? FileManager.default.contentsOfDirectory(at: exportFolder, includingPropertiesForKeys: nil))?.first { $0.pathExtension == "pdf" && ((try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) >= started }
@@ -247,20 +314,16 @@ import PDFKit
             XCTAssertTrue(try Data(contentsOf: exportedPDF).starts(with: Data("%PDF".utf8)))
             let document = try XCTUnwrap(PDFDocument(url: exportedPDF))
             XCTAssertGreaterThanOrEqual(document.pageCount, 2)
-            for index in 0..<document.pageCount {
-                let page = try XCTUnwrap(document.page(at: index))
-                let image = page.thumbnail(of: CGSize(width: 794, height: 1123), for: .mediaBox)
-                let attachment = XCTAttachment(image: image)
-                attachment.name = "Native PDF export page \(index + 1)"
-                attachment.lifetime = .keepAlways
-                add(attachment)
-                if index == 0, let pixels = image.cgImage?.dataProvider?.data, let bytes = CFDataGetBytePtr(pixels), let cg = image.cgImage {
-                    // A WebKit foreignObject regression produced an all-white overview.
-                    let x = Int(CGFloat(cg.width) * 0.2), y = Int(CGFloat(cg.height) * 0.65)
-                    let offset = y * cg.bytesPerRow + x * (cg.bitsPerPixel / 8)
-                    XCTAssertTrue(bytes[offset] < 250 || bytes[offset + 1] < 250 || bytes[offset + 2] < 250, "Overview must contain the canvas background, not a blank image")
-                }
+            let text = try XCTUnwrap(document.string)
+            for page in 1...3 {
+                XCTAssertTrue(text.contains("Native continuous page \(page)"), "导出的可选文字必须覆盖每一页")
             }
+            XCTAssertFalse(text.contains("配置模型"))
+            let image = try XCTUnwrap(document.page(at: 0)).thumbnail(of: CGSize(width: 794, height: 1123), for: .mediaBox)
+            let attachment = XCTAttachment(image: image)
+            attachment.name = "原生 PDF 导出首页"
+            attachment.lifetime = .keepAlways
+            add(attachment)
         }
         controller.presentedViewController?.dismiss(animated: false)
     }
