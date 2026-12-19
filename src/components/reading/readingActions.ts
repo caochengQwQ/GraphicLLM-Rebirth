@@ -1,5 +1,7 @@
 import { createQuestion, vacantPositionNear } from '../../core/graph';
-import { dockRevealViewport } from '../../core/placement';
+import { transferPdfFocus } from '../../services/readingPosition';
+import { dockSide, dockLayout } from '../../core/docking';
+import { dockRevealViewport, undockPosition, undockRevealViewport } from '../../core/placement';
 import { allocatePinColor, defaultReadingView } from '../../core/reading';
 import { store } from '../../core/store';
 import {
@@ -20,6 +22,7 @@ export function enterReading(canvasId: string, nodeId: string) {
   store.interact({ activeSelection: undefined, arrowState: { kind: 'idle' }, contextMenu: undefined });
   const saved = remembered.get(`${canvasId}:${nodeId}`);
   const nodes = store.get().document.nodesById;
+  if (nodes[nodeId]) transferPdfFocus(nodes[nodeId], true);
   const pins = saved
     ? Object.fromEntries(
         Object.entries(saved.pins).filter(([id]) => {
@@ -59,6 +62,8 @@ export function leaveReading(
 ) {
   const reading = store.getCanvas(canvasId)?.view.reading;
   if (!reading) return;
+  const doc = store.get().document.nodesById[reading.nodeId];
+  if (doc) transferPdfFocus(doc, false);
   discardEmpty(canvasId, reading.open);
   const nodes = store.get().document.nodesById;
   const pins = Object.fromEntries(
@@ -91,6 +96,30 @@ export function leaveReading(
     });
     if (viewport) store.view(canvasId, (view) => ({ ...view, viewport }));
   }
+}
+
+// 显式选择画布时让当前文档回到浮动状态，搜索、导出等退出路径保留停靠。
+export function returnToCanvas(canvasId: string, area: HTMLElement | null) {
+  const current = store.getCanvas(canvasId);
+  const id = current?.view.reading?.nodeId;
+  if (!current || !id) return;
+  const side = dockSide(current.view, id);
+  leaveReading(canvasId);
+  if (!side || store.get().interaction.readOnly) return;
+  store.dock(canvasId, id);
+  const after = store.getCanvas(canvasId)!;
+  const at = undockPosition(after, id, side);
+  if (at) store.node(canvasId, id, at, '浮动文档避让');
+  if (!area) return;
+  const { clientWidth: width, clientHeight: height } = area;
+  const { insets } = dockLayout(after, width, height);
+  const viewport = undockRevealViewport(store.getCanvas(canvasId)!, id, {
+    x: insets.left,
+    y: 88,
+    width: width - insets.left - insets.right,
+    height: Math.max(1, height - 88),
+  });
+  store.view(canvasId, (v) => ({ ...v, viewport }));
 }
 
 export function readingActions(canvas: Canvas, doc: GraphNode, reading: ReadingViewState) {

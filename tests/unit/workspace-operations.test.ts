@@ -88,6 +88,7 @@ it('maps Ctrl and Cmd history and tabs and ignores IME or Alt combinations', () 
       [modifier]: true,
     };
     expect(shortcutFor(base)).toBe('newTab');
+    expect(shortcutFor({ ...base, key: 'f', ctrlKey: true, metaKey: true })).toBeUndefined();
     expect(shortcutFor({ ...base, shiftKey: true })).toBe('reopenTab');
     expect(shortcutFor({ ...base, key: 'w' })).toBe('closeTab');
     expect(shortcutFor({ ...base, key: 'z', shiftKey: true })).toBe('redo');

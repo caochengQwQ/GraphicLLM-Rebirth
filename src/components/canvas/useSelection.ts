@@ -20,7 +20,7 @@ export function useSelection(view: DockingView, onFocus: (id?: string) => void) 
   };
 
   const native = () => {
-    const source = selectedTextSource();
+    const source = selectedTextSource(view.canvas.ink);
     if (!source) return;
     store.interact({ activeSelection: source, selectedNodeIds: [], selectedInkIds: [] });
     onFocus(undefined);
@@ -36,7 +36,7 @@ export function useSelection(view: DockingView, onFocus: (id?: string) => void) 
   const finishRegion = (points: Point[], shape: RegionShape, surface?: HTMLElement) => {
     if (points.length < 2 || (points.length === 2 && distance(points[0], points[1]) < 2)) return;
     if (surface) {
-      const source = regionSource(surface, points.map(view.toClient), shape);
+      const source = regionSource(surface, points.map(view.toClient), shape, view.canvas.ink);
       if (!source) return;
       window.getSelection()?.removeAllRanges();
       store.interact({ activeSelection: source, selectedNodeIds: [], selectedInkIds: [] });

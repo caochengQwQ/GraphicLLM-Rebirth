@@ -5,7 +5,7 @@ import { store, useWorkspaceSelector } from './core/store';
 import { resolveFocusScope } from './core/shortcuts';
 import type { WorkspaceSession } from './services/persistence';
 import { ReadingView } from './components/reading/ReadingView';
-import { leaveReading } from './components/reading/readingActions';
+import { returnToCanvas } from './components/reading/readingActions';
 import { usePenSettings } from './components/canvas/useInkGestures';
 import { CanvasView } from './components/CanvasView';
 import {
@@ -204,7 +204,7 @@ export function App({
             <button
               className={page === 'canvas' ? 'active' : ''}
               onClick={() => {
-                leaveReading(canvas.id);
+                returnToCanvas(canvas.id, document.querySelector('.reading-view'));
                 setPage('canvas');
               }}
             >

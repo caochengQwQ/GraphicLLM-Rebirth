@@ -8,9 +8,14 @@ import { Markdown } from '../Markdown';
 import { PdfPage, usePdfDocument } from '../PdfView';
 import type { ReadingViewport } from './useReadingViewport';
 
-type PaperProps = { doc: GraphNode; readOnly: boolean; scroll: RefObject<HTMLDivElement | null> };
+type PaperProps = {
+  zoom: number;
+  doc: GraphNode;
+  readOnly: boolean;
+  scroll: RefObject<HTMLDivElement | null>;
+};
 const noHighlights: never[] = [];
-function PdfPaper({ doc: node, readOnly, scroll }: PaperProps) {
+function PdfPaper({ doc: node, readOnly, scroll, zoom }: PaperProps) {
   const { doc, error } = usePdfDocument(node, readOnly);
   if (error) return <div className="inline-error">{error}</div>;
   if (!doc)
@@ -30,6 +35,7 @@ function PdfPaper({ doc: node, readOnly, scroll }: PaperProps) {
       scroll={scroll}
       references={noHighlights}
       opacity={0}
+      renderZoom={zoom}
     />
   ));
 }

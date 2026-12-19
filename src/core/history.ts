@@ -56,9 +56,16 @@ export class History {
     return entry.inverse;
   }
 
-  can(canvasId: string, command: HistoryCommand) {
-    const stack = this.stacks.get(canvasId);
-    return Boolean(stack?.[command === 'undo' ? 'past' : 'future'].length);
+  can(canvasId: string, command: HistoryCommand, readingId?: string) {
+    const entry = this.stacks.get(canvasId)?.[command === 'undo' ? 'past' : 'future'].at(-1);
+    if (!entry || !readingId) return Boolean(entry);
+    // 阅读工具栏只处理本页文档的增删笔迹，不跨过其他编辑或改变历史次序。
+    return [...entry.forward, ...entry.inverse].every(
+      (op) =>
+        op.table === 'ink' &&
+        (op.op === 'delete' ||
+          (op.op === 'put' && 'anchor' in op.value && op.value.anchor?.sourceId === readingId)),
+    );
   }
 
   take(canvasId: string, command: HistoryCommand): PatchOp[] {

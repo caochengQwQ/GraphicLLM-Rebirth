@@ -347,7 +347,7 @@ export function usePointerRouter({
       !state.readOnly &&
       !event.shiftKey &&
       ink.beginMove(view.toWorld(client), selectedPositions(false), true);
-    const moveInk = state.selectedInkIds.length ? tryMoveInk() : undefined;
+    const moveInk = event.pointerType !== 'touch' && state.selectedInkIds.length ? tryMoveInk() : undefined;
     if (moveInk) return (event.preventDefault(), begin(event, moveInk));
 
     if (event.pointerType === 'touch') {

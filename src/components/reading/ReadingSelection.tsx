@@ -1,16 +1,18 @@
 import { useEffect, useState } from 'react';
-import type { InputSource, Point } from '../../core/types';
+import type { InkStroke, InputSource, Point } from '../../core/types';
 import { persistSelectionSources, selectedTextSource } from '../../services/selection';
 import type { ReadingViewport } from './useReadingViewport';
 
 export function ReadingSelection({
   view,
   docId,
+  ink,
   onAsk,
   onError,
 }: {
   view: ReadingViewport;
   docId: string;
+  ink: InkStroke[];
   onAsk: (source: InputSource, y: number) => void;
   onError: (message: string) => void;
 }) {
@@ -60,7 +62,7 @@ export function ReadingSelection({
   const y = view.pageTop + end.y * zoom;
   if (y < 0 || y > view.height) return null;
   const ask = () => {
-    const source = selectedTextSource();
+    const source = selectedTextSource(ink);
     if (source?.sourceId !== docId) return;
     const commit = (input: InputSource) => {
       if (!scroll.current) return;

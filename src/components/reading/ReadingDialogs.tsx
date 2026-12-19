@@ -42,7 +42,6 @@ export function ReadingDialogs({
   );
   const visible = items.filter((item) => item.anchorY >= top && item.anchorY <= bottom);
   const visibleGroups = groupReadingTags(visible);
-  const capsuleYs = visibleGroups.map((group) => group.y - top);
   const groupKeyById = new Map<string, string>();
   for (const group of visibleGroups) {
     const key = `group:${group.items[0].dialogId}`;
@@ -141,7 +140,6 @@ export function ReadingDialogs({
             anchor={item}
             color={item.colorIndex}
             side={popoverSide}
-            capsuleYs={capsuleYs}
             free={reading.free[id]}
             edge={edge}
             offsetIndex={offsetById.get(id) ?? 0}

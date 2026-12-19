@@ -460,7 +460,7 @@ a {
     color-mix(in srgb, var(--bg-canvas-dot) 0%, transparent) 1px
   );
   background-position: var(--grid-position);
-  background-size: var(--grid-size);
+  background-size: var(--grid-size) var(--grid-size);
   content: '';
   pointer-events: none;
   transition: opacity 160ms ease;
@@ -1313,6 +1313,11 @@ a {
   margin-top: 2px;
 }
 
+.compact-dialog .dialog-turns > .node-attached-image {
+  max-height: 76px;
+  margin-block: 0;
+}
+
 .compact-dialog .dialog-turns {
   padding: 6px 12px 8px;
   gap: 8px;
@@ -1718,9 +1723,11 @@ a {
 }
 
 .toast {
+  pointer-events: none;
   position: fixed;
-  right: max(24px, env(safe-area-inset-right));
-  bottom: max(64px, calc(env(safe-area-inset-bottom) + 56px));
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: max(16px, env(safe-area-inset-bottom));
   z-index: 110;
   max-width: min(420px, calc(100vw - 48px));
   padding: 8px 16px;
@@ -2354,8 +2361,9 @@ kbd {
   }
 
   .node-window {
-    --node-button-size: max(44px, calc(44px / var(--node-scale, 1)));
-    --node-control-gap: max(4px, calc(48px / var(--node-scale, 1) - var(--node-button-size)));
+    /* 卡片内的控件跟随整卡缩放，避免标题栏和底栏撑出小卡片。 */
+    --node-button-size: 44px;
+    --node-control-gap: 4px;
     --port-size: var(--node-button-size);
     --resize-size: var(--node-button-size);
     --button-size: var(--node-button-size);
@@ -2406,10 +2414,6 @@ kbd {
 
   .node-footer {
     padding-inline-end: calc(var(--resize-size) + var(--node-control-gap));
-  }
-
-  .toast {
-    bottom: max(76px, calc(env(safe-area-inset-bottom) + 64px));
   }
 
   .turn-actions {

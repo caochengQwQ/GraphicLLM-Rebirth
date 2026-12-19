@@ -113,13 +113,42 @@ it('右侧只差一像素时仍靠右，顶部避开工具栏', () => {
   });
 });
 
-it('贴边后纵向避开同侧标签，保留切换对话和跳回原文的入口', () => {
+it('普通胶囊从视口顶部逐像素移到底部时，贴边浮窗不回跳也不突然下移', () => {
+  const yAt = (top: number) =>
+    placeReadingPopover({ ...popoverInput, tagRect: { left: 730, right: 760, top, height: 30 } }).y;
+  let previous = yAt(0);
+  for (let top = 1; top <= popoverInput.viewport.height; top++) {
+    const y = yAt(top);
+    expect(y, `胶囊顶部为 ${top}px`).toBeGreaterThanOrEqual(previous);
+    expect(y - previous).toBeLessThanOrEqual(1);
+    previous = y;
+  }
+  expect(yAt(160)).toBe(198);
+  expect(previous).toBe(314);
+});
+
+it.each(['left', 'right'] as const)('正文与上下边缘书签交接时，%s 侧浮窗上沿保持连续', (side) => {
+  const left = side === 'left' ? 20 : 730;
+  const at = (top: number, edge?: 'above' | 'below') =>
+    placeReadingPopover({
+      ...popoverInput,
+      tagRect: { left, right: left + 30, top, height: 30 },
+      popoverSize: { width: READING_POPOVER_WIDTH, height: edge ? 272 : 240 },
+      jumpButtonHeight: 32,
+      side,
+      edge,
+    }).y;
+  expect(at(35)).toBe(at(58, 'above'));
+  expect(at(585)).toBe(at(562, 'below'));
+  expect(at(160)).toBe(198);
+});
+
+it('贴边浮窗在顶部胶囊下方、底部胶囊上方，宽屏和手动位置不受影响', () => {
   const input = {
     ...popoverInput,
-    tagRect: { left: 730, right: 760, top: 9, height: 30 },
-    capsuleYs: [24, 100, 450],
+    tagRect: { left: 730, right: 760, top: 58, height: 30 },
   };
-  expect(placeReadingPopover(input)).toEqual({ x: 548, y: 123 });
+  expect(placeReadingPopover({ ...input, edge: 'above' })).toEqual({ x: 548, y: 96 });
   expect(placeReadingPopover({ ...input, free: { x: 548, y: 65 } })).toEqual({ x: 548, y: 65 });
   const bottom = { left: 100, right: 186, top: 562, height: 30 };
   expect(placeReadingPopover({ ...input, tagRect: bottom, side: 'left', edge: 'below' })).toEqual({
@@ -127,7 +156,7 @@ it('贴边后纵向避开同侧标签，保留切换对话和跳回原文的入�
     y: 314,
   });
   const wide = { ...input, viewport: { ...input.viewport, width: 1200 } };
-  expect(placeReadingPopover(wide)).toEqual({ x: 770, y: 58 });
+  expect(placeReadingPopover({ ...wide, edge: 'above' })).toEqual({ x: 770, y: 58 });
 });
 
 it('同组浮窗从选定侧向内错开，底部浮窗向上错开', () => {

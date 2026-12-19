@@ -1,5 +1,6 @@
 import { bounds, clampUnitRect, inPolygon, intersects, rotatePoint, rotateRect } from '../core/geometry';
-import type { InputSource, Point, Rect, SourceSelection } from '../core/types';
+import { drawInk } from '../core/ink';
+import type { InkStroke, InputSource, Point, Rect, SourceSelection } from '../core/types';
 import { caretAtPoint } from '../core/textInk';
 
 import { makeAsset, parseDataUrl } from './assets';
@@ -99,7 +100,7 @@ function normalizedRect(surface: HTMLElement, rect: DOMRect): Rect {
     -Number(surface.dataset.rotation ?? 0),
   );
 }
-function snapshot(surface: HTMLElement, rect: Rect, polygon?: Point[]): string | undefined {
+function snapshot(surface: HTMLElement, rect: Rect, ink: InkStroke[], polygon?: Point[]): string | undefined {
   const source = surface.querySelector('canvas');
   if (!source || !source.width) return;
   const clipped = clampUnitRect(rect);
@@ -124,9 +125,38 @@ function snapshot(surface: HTMLElement, rect: Rect, polygon?: Point[]): string |
     ctx.clip();
   }
   ctx.drawImage(source, x, y, width, height, 0, 0, canvas.width, canvas.height);
+  // PDF 底图和页内笔迹均使用未旋转的页面坐标。只合成当前页，沿用上方的套索裁剪。
+  const unit = Number(surface.dataset.inkScale) || 1;
+  const pageWidth = parseFloat(surface.style.width) / unit;
+  const pageHeight = parseFloat(surface.style.height) / unit;
+  if (pageWidth && pageHeight) {
+    const sx = canvas.width / width;
+    const sy = canvas.height / height;
+    ctx.setTransform(
+      (source.width * sx) / pageWidth,
+      0,
+      0,
+      (source.height * sy) / pageHeight,
+      -x * sx,
+      -y * sy,
+    );
+    for (const stroke of ink) {
+      const a = stroke.anchor;
+      if (
+        a?.kind !== 'page' ||
+        a.sourceId !== surface.dataset.sourceSurface ||
+        a.pageIndex !== Number(surface.dataset.pageIndex)
+      )
+        continue;
+      ctx.save();
+      ctx.translate(a.point.x * pageWidth, a.point.y * pageHeight);
+      drawInk(ctx, stroke.points, stroke.color, stroke.width / unit);
+      ctx.restore();
+    }
+  }
   return canvas.toDataURL('image/png');
 }
-export function selectedTextSource(): InputSource | undefined {
+export function selectedTextSource(ink: InkStroke[]): InputSource | undefined {
   const selection = window.getSelection();
   if (!selection || selection.isCollapsed || !selection.rangeCount) return;
   const range = selection.getRangeAt(0);
@@ -163,6 +193,7 @@ export function selectedTextSource(): InputSource | undefined {
       const image = snapshot(
         surface,
         bounds(rects.flatMap((r) => [r, { x: r.x + r.width, y: r.y + r.height }])),
+        ink,
       );
       if (image) snapshots.set(result, image);
     }
@@ -173,6 +204,7 @@ export function regionSource(
   surface: HTMLElement,
   clientPoints: Point[],
   kind: 'rect' | 'lasso',
+  ink: InkStroke[],
 ): InputSource | undefined {
   const sourceId = surface.dataset.sourceSurface;
   if (!sourceId) return;
@@ -224,7 +256,7 @@ export function regionSource(
   };
   if (surface.dataset.pageIndex !== undefined) {
     selection.pageIndex = Number(surface.dataset.pageIndex);
-    const image = snapshot(surface, box, kind === 'lasso' ? polygon : undefined);
+    const image = snapshot(surface, box, ink, kind === 'lasso' ? polygon : undefined);
     if (image) snapshots.set(selection, image);
   }
   return { sourceId, selection };

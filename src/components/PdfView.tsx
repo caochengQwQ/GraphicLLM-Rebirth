@@ -9,7 +9,7 @@ import {
 import { RotateCw, Minus, Plus, LoaderCircle } from 'lucide-react';
 import { ensurePdfManifest, pdfEngine, openPdf } from '../services/pdf';
 import { getAsset } from '../services/persistence';
-import { pageAtOffset, useReadingPosition } from '../services/readingPosition';
+import { pageAtOffset, useReadingPosition, transferredPdfTop } from '../services/readingPosition';
 import { uid, type GraphNode, type NodeViewState, type SourceSelection } from '../core/types';
 import { referenceFill, type ReferenceHighlight } from '../core/references';
 import { assetBlob } from '../services/assets';
@@ -38,6 +38,7 @@ export const PdfPage = memo(
     scroll,
     references,
     opacity,
+    renderZoom = 1,
     view,
     selection,
   }: {
@@ -47,6 +48,7 @@ export const PdfPage = memo(
     scroll: RefObject<HTMLDivElement | null>;
     references: ReferenceHighlight[];
     opacity: number;
+    renderZoom?: number;
     view: NodeViewState;
     selection?: SourceSelection;
   }) {
@@ -82,7 +84,7 @@ export const PdfPage = memo(
           const engine = await pdfEngine();
           if (cancelled) return;
           const render = engine.renderPage(doc, page, {
-            scaleFactor: Math.min(scale, 2400 / Math.max(page.size.width, page.size.height)),
+            scaleFactor: Math.min(scale * renderZoom, 2400 / Math.max(page.size.width, page.size.height)),
             dpr: Math.min(window.devicePixelRatio || 1, 2),
             rotation: 0,
             withAnnotations: true,
@@ -119,7 +121,7 @@ export const PdfPage = memo(
         for (const abort of aborters)
           abort({ code: PdfErrorCode.Cancelled, message: 'Page render superseded' });
       };
-    }, [doc, page, scale, near]);
+    }, [doc, page, scale, near, renderZoom]);
     const transform =
       rotation === 90
         ? `translate(${height}px,0) rotate(90deg)`
@@ -206,6 +208,7 @@ export const PdfPage = memo(
     );
   },
   (a, b) =>
+    a.renderZoom === b.renderZoom &&
     a.doc === b.doc &&
     a.page === b.page &&
     a.scroll === b.scroll &&
@@ -303,6 +306,8 @@ export function PdfView({
     return () => observer.disconnect();
   }, [doc, node.width, renderWidth, view.pdfZoom, view.rotation]);
   useReadingPosition(scroll, view, !!doc, () => {
+    const transferred = scroll.current && transferredPdfTop(node, scroll.current, false);
+    if (transferred != null) return transferred;
     if (view.pageIndex <= 0) return undefined;
     const pageTop = pageTops.current[view.pageIndex];
     if (pageTop === undefined) return undefined;

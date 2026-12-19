@@ -162,6 +162,17 @@ export function sourceAnchor(
       ? surface?.getBoundingClientRect()
       : rect;
   const anchor = edgeAnchor(rect, body, selectionBox || body, right);
+  // 整篇引用的自动端点要让开创建下一条引用的按钮。
+  if (selection.kind === 'whole' && referenceId) {
+    const port = element.querySelector('.output-port')?.getBoundingClientRect();
+    if (
+      port &&
+      Math.abs(anchor.x - (port.left + port.width / 2)) < port.width / 2 + 10 &&
+      Math.abs(anchor.y - (port.top + port.height / 2)) < port.height / 2 + 12
+    ) {
+      anchor.y = port.bottom + 14 <= rect.bottom ? port.bottom + 14 : port.top - 14;
+    }
+  }
   return { ...view.toWorld(anchor), clipped: anchor.clipped, dir: right ? 1 : -1 };
 }
 
@@ -183,7 +194,15 @@ export function measureEdge(view: DockingView, edge: VisibleEdge) {
     y: body.y + (22 + Math.min(2, edge.referenceIndex) * 42) * targetScale,
     height: 0,
   };
-  const to = view.toWorld(toPort ? edgePortPoint(rect, toPort) : edgeAnchor(rect, body, inlet, toRight));
+  const end = toPort ? edgePortPoint(rect, toPort) : edgeAnchor(rect, body, inlet, toRight);
+  // 目标已离屏时，在空白画布侧收束连线，避免穿过停靠文档的标题和工具栏。
+  const stage = view.root.current?.getBoundingClientRect();
+  if (fromDock && stage && (rect.bottom < stage.top || rect.top > stage.bottom)) {
+    const divider = fromDock === 'left' ? fromRect.right : fromRect.left;
+    end.x = fromDock === 'left' ? Math.max(end.x, divider + 32) : Math.min(end.x, divider - 32);
+    end.y = rect.bottom < stage.top ? stage.top : stage.bottom;
+  }
+  const to = view.toWorld(end);
   const toDir = edgeSideNormal(toPort?.side ?? (toRight ? 'right' : 'left'));
   const from: Anchor | undefined =
     fromPort && edge.reference.selection.kind === 'whole'
@@ -219,10 +238,12 @@ export function measureEdge(view: DockingView, edge: VisibleEdge) {
       ? autoDetourRoute(from, to, from.dir, toDir, worldRect(from.selectionBox ?? fromRect), worldRect(rect))
       : undefined;
   const route = manualWaypoints.length ? manualWaypoints : autoRoute;
-  const area = view.root.current?.getBoundingClientRect();
+  const area = stage;
   const inViewport = (r: DOMRect) =>
     !area || (r.right > area.left && r.left < area.right && r.bottom > area.top && r.top < area.bottom);
-  const offscreen = edge.reference.selection.kind === 'whole' && (!inViewport(fromRect) || !inViewport(rect));
+  const offscreen =
+    (edge.reference.selection.kind === 'whole' && !inViewport(fromRect)) ||
+    ((!!fromDock || edge.reference.selection.kind === 'whole') && !inViewport(rect));
   // 三次贝塞尔曲线包含在控制点的凸包内。留出箭头和非缩放描边所需的空间。
   const segments = curveSegments(from, to, route, from.dir, toDir);
   const box = bounds([from, ...segments.flat()]);

@@ -54,6 +54,7 @@ export function vacantQuestionPosition(
   visible: Rect,
   preferred?: Point,
   size?: { width: number; height: number },
+  avoid?: Rect[],
 ): Point | undefined;
 export function vacantQuestionPosition(
   canvas: Canvas,
@@ -61,13 +62,14 @@ export function vacantQuestionPosition(
   visible?: Rect,
   preferred?: Point,
   size = questionDefaultSize(sources),
+  avoid: Rect[] = [],
 ): Point | undefined {
   const nodes = floatingRects(canvas);
   const { width, height } = size;
   if (visible) {
     if (visible.width < width || visible.height < height) return;
     const gap = 20 / canvas.view.viewport.zoom;
-    const obstacles = nodes.filter((node) =>
+    const obstacles = [...nodes, ...avoid].filter((node) =>
       intersects(node, {
         x: visible.x - gap,
         y: visible.y - gap,

@@ -402,7 +402,7 @@ export function CanvasView(props: Props) {
       />
       <GestureCorrection view={view} correction={ink.correction} />
       <CanvasMenu view={view} anchor={menuAnchor} clipboard={clipboard} {...props} />
-      {!shown.length && !collapsed.length && !canvas.ink.length && (
+      {tool !== 'pen' && tool !== 'eraser' && !shown.length && !collapsed.length && !canvas.ink.length && (
         <CanvasStart view={view} readOnly={readOnly} onError={props.onToast} {...props} />
       )}
       {!readOnly && collapsed.length > 0 && (

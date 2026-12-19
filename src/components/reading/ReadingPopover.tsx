@@ -18,7 +18,6 @@ export function ReadingPopover({
   anchor,
   color,
   side,
-  capsuleYs,
   free,
   edge,
   offsetIndex = 0,
@@ -36,7 +35,6 @@ export function ReadingPopover({
   anchor: Anchor;
   color?: number;
   side?: ReadingViewState['popoverSide'];
-  capsuleYs: number[];
   free?: Point;
   edge?: 'above' | 'below';
   offsetIndex?: number;
@@ -87,9 +85,9 @@ export function ReadingPopover({
           top: rect.top - base.top,
           height: rect.height,
         },
-        capsuleYs,
         viewport: { width: stage.clientWidth, height: stage.clientHeight, topInset: 0 },
         popoverSize: element.getBoundingClientRect(),
+        jumpButtonHeight: parseFloat(getComputedStyle(element).getPropertyValue('--button-size')) || 0,
         side,
         free: moving ?? free,
         offsetIndex,

@@ -6,13 +6,13 @@ import {
   READING_PAGE_WIDTH,
   READING_GUTTER,
 } from '../../core/reading';
-import type { ReadingViewState } from '../../core/types';
-import { readingPosition } from '../../services/readingPosition';
+import type { GraphNode, ReadingViewState } from '../../core/types';
+import { readingPosition, transferredPdfTop } from '../../services/readingPosition';
 import { updateReading } from './readingActions';
 
 const pageInset = 24;
 
-export function useReadingViewport(canvasId: string, reading: ReadingViewState) {
+export function useReadingViewport(canvasId: string, reading: ReadingViewState, doc: GraphNode) {
   const scroll = useRef<HTMLDivElement>(null);
   const paper = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0, paperHeight: 0 });
@@ -63,7 +63,9 @@ export function useReadingViewport(canvasId: string, reading: ReadingViewState) 
     const old = previous.current;
     if (!old || old.zoom !== zoom || old.width !== width || old.height !== height) {
       const center = old ? scrollTop + (old.height / 2 - pageInset) / old.zoom : 0;
-      pane.scrollTop = old ? center * zoom - height / 2 + pageInset : top;
+      pane.scrollTop = old
+        ? center * zoom - height / 2 + pageInset
+        : (transferredPdfTop(doc, pane, true) ?? top);
       const offset =
         old && !old.locked
           ? (old.left + old.width / 2 - READING_GUTTER / 2) / old.zoom

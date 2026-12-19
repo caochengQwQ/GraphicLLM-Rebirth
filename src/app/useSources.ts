@@ -1,9 +1,12 @@
 import { useEffect, useRef, type RefObject } from 'react';
-import { vacantPositionNear } from '../core/graph';
+import { bounds } from '../core/geometry';
+import { dockLayout } from '../core/docking';
+import { vacantQuestionPosition, vacantPositionNear } from '../core/graph';
 import { store } from '../core/store';
 import {
   makeNode,
   uid,
+  NODE_MIN_SIZE,
   NODE_SIZES,
   type Canvas,
   type DocumentFormat,
@@ -193,6 +196,37 @@ export function useSources({
       vacantPositionNear(active, preferred, NODE_SIZES.M),
       item.mode === 'image' ? '摘录窗口' : '新建对话',
     );
+    // 手写提问先尝试留在当前可视区，窄分屏优先保留已有问题与原文的相对位置。
+    const stage = focus && document.querySelector<HTMLElement>('.canvas');
+    if (stage) {
+      const { insets } = dockLayout(active, stage.clientWidth, stage.clientHeight);
+      const top = (stage.querySelector<HTMLElement>('.canvas-toolbar')?.offsetHeight ?? 52) + 40;
+      const bottom = (stage.querySelector<HTMLElement>('.zoom-controls')?.offsetHeight ?? 52) + 28;
+      const visible = {
+        x: (insets.left + 16 - v.x) / v.zoom,
+        y: (top - v.y) / v.zoom,
+        width: (stage.clientWidth - insets.left - insets.right - 32) / v.zoom,
+        height: (stage.clientHeight - top - bottom) / v.zoom,
+      };
+      const selected = new Set(store.get().interaction.selectedInkIds);
+      const avoid = active.ink
+        .filter((s) => !s.anchor && selected.has(s.id) && s.points.length)
+        .map((s) => bounds(s.points));
+      if (avoid.length) {
+        const below = Math.max(...avoid.map((r) => r.y + r.height)) + 24 / v.zoom;
+        Object.assign(
+          node,
+          vacantPositionNear(active, { ...preferred, y: Math.max(preferred.y, below) }, NODE_SIZES.M),
+        );
+      }
+      for (const size of [NODE_SIZES.M, NODE_SIZES.S, { ...NODE_SIZES.S, width: NODE_MIN_SIZE.width }]) {
+        const at = vacantQuestionPosition(active, [], visible, preferred, size, avoid);
+        if (at) {
+          Object.assign(node, at, size);
+          break;
+        }
+      }
+    }
     const asset = await makeAsset(parseDataUrl(item.image), '');
     await putAsset(asset);
     if (targetStore !== store || targetStore.get().interaction.readOnly || !targetStore.getCanvas(canvasId))
@@ -202,6 +236,7 @@ export function useSources({
     addNode(canvasId, node);
     if (item.mode !== 'image') store.draft(node.id, item.question, [asset.hash]);
     setPage('canvas');
+    if (focus) store.interact({ selectedInkIds: [], selectedNodeIds: [], activeSelection: undefined });
     setFocusId(focus && item.mode !== 'image' ? node.id : undefined);
     await flushNow();
     showToast('已添加图片');

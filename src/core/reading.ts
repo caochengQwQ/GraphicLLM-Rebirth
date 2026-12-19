@@ -87,9 +87,9 @@ export function nearestPinnedAnchor<T extends ReadingAnchor>(
 
 export function placeReadingPopover(input: {
   tagRect: { left: number; right: number; top: number; height?: number };
-  capsuleYs?: number[];
   viewport: { width: number; height: number; topInset: number };
   popoverSize: { width: number; height: number };
+  jumpButtonHeight?: number;
   side?: ReadingViewState['popoverSide'];
   free?: Point;
   offsetIndex?: number;
@@ -103,15 +103,18 @@ export function placeReadingPopover(input: {
   const baseX = clamp(free?.x ?? targetX, READING_POPOVER_MARGIN, maxX);
   let targetY = tagRect.top - 10;
   if (!free && tagRect.height && baseX < tagRect.right && baseX + popoverSize.width > tagRect.left) {
-    // 贴边后与胶囊横向重叠时，给当前标签和附近的切换按钮留出空间。
-    const above = tagRect.top - popoverSize.height - 8;
-    let below = tagRect.top + tagRect.height + 8;
-    for (const y of input.capsuleYs ?? []) {
-      const next = y + tagRect.height / 2 + 8;
-      if (next > maxY || next > tagRect.top + popoverSize.height) break;
-      below = Math.max(below, next);
-    }
-    targetY = below > maxY && above >= minY ? above : below;
+    // 正文标签进出视口时，浮窗的上沿应与边缘状态衔接。
+    // 预留边缘书签及跳回按钮的空间，避免按钮消失时浮窗先向下跳一帧。
+    const gap = 8;
+    const first = minY + tagRect.height + gap;
+    const last = maxY - tagRect.height - 2 * gap - (input.jumpButtonHeight ?? 0);
+    const below = tagRect.top + tagRect.height + gap;
+    if (edge === 'below') targetY = tagRect.top - popoverSize.height - gap;
+    else if (edge === 'above') targetY = below;
+    else targetY = clamp(below, Math.min(first, last), last);
+  } else if (!free && !edge && tagRect.height) {
+    // 宽屏时浮窗在标签旁，只需要保留跳回按钮的高度。
+    targetY = Math.min(targetY, maxY - (input.jumpButtonHeight ?? 0));
   }
   const baseY = clamp(free?.y ?? targetY, minY, maxY);
   if (free || offsetIndex <= 0) return { x: baseX, y: baseY };

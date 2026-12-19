@@ -294,7 +294,9 @@ export function createPersistence(reportError: (error?: Error) => void) {
       }
       if (viewChanged) {
         clearTimeout(viewTimer);
-        viewTimer = setTimeout(() => flushBackground(view), 800);
+        // 跨页时先保存页码，避免跳回引用后立即刷新丢失位置。
+        if (immediate) flushBackground(view);
+        else viewTimer = setTimeout(() => flushBackground(view), 800);
       }
       if (graphIds.length) {
         if (immediate) flushBackground(graph, graphIds);

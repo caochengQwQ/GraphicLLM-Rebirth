@@ -59,7 +59,7 @@
   color: var(--accent-primary);
 }
 
-@container (max-width: 660px) {
+@container (max-width: 810px) {
   .reading-toolbar {
     flex-wrap: wrap;
     gap: 4px;
@@ -173,6 +173,8 @@
   --tag-size: 24px;
   --capsule: min(calc(100% - 16px), calc((var(--tag-size) + 4px) * var(--count) + 2px));
   position: absolute;
+  /* 高于未激活浮窗，同层的边缘胶囊和激活浮窗按 DOM 顺序覆盖。 */
+  z-index: 3;
   display: flex;
   align-items: center;
   width: var(--capsule);
@@ -191,7 +193,6 @@
 
 .reading-capsule[data-edge] {
   margin-top: 0;
-  z-index: 1;
 }
 
 .reading-capsule[data-edge='above'] {

@@ -59,7 +59,13 @@ export function usePlacement(
       x: insets.left + margin,
       y: top,
       width: middle - margin * 2,
-      height: Math.max(1, view.size.height - top - 64),
+      height: Math.max(
+        1,
+        view.size.height -
+          top -
+          (view.root.current?.querySelector<HTMLElement>('.zoom-controls')?.offsetHeight || 40) -
+          26,
+      ),
     };
     const canvas = store.getCanvas(canvasId) ?? view.canvas;
     return referenceQuestionPlacement(

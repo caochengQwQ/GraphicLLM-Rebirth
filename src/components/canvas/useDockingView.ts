@@ -257,7 +257,7 @@ export function useDockingView(
   };
 
   const revealEditor = () => {
-    if (!matchMedia('(pointer: coarse)').matches) return;
+    if (!dock.insets.left && !dock.insets.right && !matchMedia('(pointer: coarse)').matches) return;
     const editor = document.activeElement;
     const element = root.current;
     if (
@@ -269,18 +269,25 @@ export function useDockingView(
     )
       return;
     const area = element.getBoundingClientRect();
+    const card = editor.closest('.node-window');
+    if (!card) return;
     const box = editor.getBoundingClientRect();
-    const left = area.left + dock.insets.left + 24;
-    const right = area.right - dock.insets.right - 24;
-    const dx = box.right > right ? right - box.right : Math.max(0, left - box.left);
-    const visibleHeight = Math.min(box.height, Math.max(40, area.height - 144));
-    const dy =
-      box.top < area.top + 80
-        ? area.top + 80 - box.top
-        : Math.min(0, area.bottom - 64 - box.top - visibleHeight);
-    if (dx || dy) {
+    const rect = card.getBoundingClientRect();
+    const left = area.left + dock.insets.left + 12;
+    const right = area.right - dock.insets.right - 12;
+    const footer = card.querySelector('.node-footer')?.getBoundingClientRect();
+    const tools = element.querySelector('.zoom-controls')?.getBoundingClientRect();
+    const top = area.top + toolbarHeight + 32;
+    const bottom = Math.min(area.bottom - 12, tools?.height ? tools.top - 10 : area.bottom - 64);
+    const target = rect.width <= right - left ? rect : box;
+    const dx = target.right > right ? right - target.right : Math.max(0, left - target.left);
+    const first = rect.height <= bottom - top ? rect.top : box.top;
+    const last = footer?.bottom ?? box.bottom;
+    const dy = Math.min(Math.max(0, top - first), bottom - last);
+    const moveY = last - first > bottom - top ? top - first : dy;
+    if (dx || moveY) {
       const v = view().viewport;
-      updateViewport({ ...v, x: v.x + dx, y: v.y + dy });
+      updateViewport({ ...v, x: v.x + dx, y: v.y + moveY });
     }
   };
 

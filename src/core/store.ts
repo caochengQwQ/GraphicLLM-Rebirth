@@ -304,13 +304,16 @@ export class WorkspaceStore {
     this.emit();
   }
 
-  view(id: string, update: (view: CanvasViewState) => CanvasViewState) {
+  view(id: string, update: (view: CanvasViewState) => CanvasViewState, immediate = false) {
     const canvas = this.getCanvas(id);
     if (!canvas) return;
     const next = update(canvas.view);
     if (next === canvas.view) return;
     this.saveView(next);
-    this.emit([{ table: 'view_state', id, value: cleanView(next, this.state.document.nodesById) }]);
+    this.emit(
+      [{ table: 'view_state', id, value: cleanView(next, this.state.document.nodesById) }],
+      immediate,
+    );
   }
 
   dock(canvasId: string, nodeId: string, side?: keyof CanvasViewState['dock']) {
@@ -332,13 +335,17 @@ export class WorkspaceStore {
 
   nodeView(canvasId: string, nodeId: string, patch: Partial<NodeViewState>) {
     if (this.state.document.nodesById[nodeId]?.canvasId !== canvasId) return;
-    this.view(canvasId, (view) => {
-      const previous = view.nodes[nodeId] ?? defaultNodeView;
-      const next = { ...previous, ...patch };
-      return Object.keys(changedFields(previous, next)[0]).length
-        ? { ...view, nodes: { ...view.nodes, [nodeId]: next } }
-        : view;
-    });
+    this.view(
+      canvasId,
+      (view) => {
+        const previous = view.nodes[nodeId] ?? defaultNodeView;
+        const next = { ...previous, ...patch };
+        return Object.keys(changedFields(previous, next)[0]).length
+          ? { ...view, nodes: { ...view.nodes, [nodeId]: next } }
+          : view;
+      },
+      patch.pageIndex !== undefined,
+    );
   }
 
   private saveView(view: CanvasViewState) {
@@ -510,12 +517,15 @@ export class WorkspaceStore {
     this.emit(writes);
   }
 
-  canUndo = () =>
-    !this.state.interaction.readOnly &&
-    this.history.can(this.state.document.workspace.activeCanvasId, 'undo');
-  canRedo = () =>
-    !this.state.interaction.readOnly &&
-    this.history.can(this.state.document.workspace.activeCanvasId, 'redo');
+  private canEditHistory(command: HistoryCommand) {
+    const id = this.state.document.workspace.activeCanvasId;
+    return (
+      !this.state.interaction.readOnly &&
+      this.history.can(id, command, this.state.viewStateByCanvasId[id]?.reading?.nodeId)
+    );
+  }
+  canUndo = () => this.canEditHistory('undo');
+  canRedo = () => this.canEditHistory('redo');
 
   latestEdit = (canvasId: string) => this.history.latest(canvasId);
 
@@ -530,7 +540,7 @@ export class WorkspaceStore {
 
   executeHistoryCommand(command: HistoryCommand, scope: FocusScope = this.state.interaction.focusScope) {
     const { document, interaction } = this.state;
-    if (interaction.readOnly || scope === 'input') return;
+    if (interaction.readOnly || scope === 'input' || !this.canEditHistory(command)) return;
     const canvas = this.getCanvas(document.workspace.activeCanvasId);
     if (!canvas) return;
     this.applyHistory(canvas, this.history.take(canvas.id, command));

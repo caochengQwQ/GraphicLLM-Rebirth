@@ -4,7 +4,7 @@ export type AppShortcut = 'newTab' | 'closeTab' | 'reopenTab' | 'undo' | 'redo' 
 export function shortcutFor(
   event: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'isComposing'>,
 ): AppShortcut | undefined {
-  if (event.isComposing || event.altKey || !(event.metaKey || event.ctrlKey)) return;
+  if (event.isComposing || event.altKey || event.metaKey === event.ctrlKey) return;
   switch (event.key.toLowerCase()) {
     case 't':
       return event.shiftKey ? 'reopenTab' : 'newTab';

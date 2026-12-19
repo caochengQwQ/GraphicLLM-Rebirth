@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { Minus, PanelLeft, PanelRight, PenLine, Plus, Undo2 } from 'lucide-react';
+import { Minus, PanelLeft, PanelRight, PenLine, Plus, Undo2, Eraser, Palette, Redo2 } from 'lucide-react';
 import { modalOpen, resolveFocusScope } from '../../core/shortcuts';
 import { executeHistoryCommand, store } from '../../core/store';
 import { READING_PAGE_WIDTH } from '../../core/reading';
 import type { Canvas, GraphNode, Point, ReadingViewState } from '../../core/types';
 import { persistSelectionSources, regionSource, textAtPoint } from '../../services/selection';
+import { FloatingMenu } from '../FloatingMenu';
+import { PenOptions } from '../PenOptions';
 import { NodeSearch } from '../NodeSearch';
 import type { PenSettings } from '../canvas/useInkGestures';
 import { ReadingInkLayer, useReadingInk } from './ReadingInkLayer';
@@ -12,7 +14,7 @@ import { ReadingHighlights, ReadingPaper, useReadingAnchors } from './ReadingPap
 import { ReadingDialogs } from './ReadingDialogs';
 import type { DialogOptions } from './ReadingPopover';
 import { ReadingSelection } from './ReadingSelection';
-import { leaveReading, readingActions, updateReading } from './readingActions';
+import { leaveReading, readingActions, returnToCanvas, updateReading } from './readingActions';
 import { useReadingViewport } from './useReadingViewport';
 import './reading.css';
 
@@ -36,7 +38,9 @@ export function ReadingView({
 }) {
   const { readOnly } = options;
   const container = useRef<HTMLDivElement>(null);
-  const [brush, setBrush] = useState(false);
+  const [brush, setBrush] = useState<'pen' | 'eraser'>();
+  const paletteAnchor = useRef<HTMLButtonElement>(null);
+  const [palette, setPalette] = useState(false);
   const [hover, setHover] = useState<string>();
   const [focus, setFocus] = useState<string>();
   const [region, setRegion] = useState<{
@@ -49,7 +53,7 @@ export function ReadingView({
     active: boolean;
   }>();
   const tap = useRef<{ id: number; x: number; y: number }>(undefined);
-  const view = useReadingViewport(canvas.id, reading);
+  const view = useReadingViewport(canvas.id, reading, doc);
   const { zoom, scroll, paper } = view;
   const anchors = useReadingAnchors(view, canvas.nodes, doc);
   const actions = readingActions(canvas, doc, reading);
@@ -85,7 +89,7 @@ export function ReadingView({
           return;
         }
         if (cur.brush) {
-          setBrush(false);
+          setBrush(undefined);
           event.preventDefault();
         }
         return;
@@ -112,7 +116,10 @@ export function ReadingView({
       const key = event.key.toLowerCase();
       if (!cur.readOnly && key === 'p') {
         event.preventDefault();
-        setBrush((prev) => !prev);
+        setBrush((prev) => (prev === 'pen' ? undefined : 'pen'));
+      } else if (!cur.readOnly && key === 'e') {
+        event.preventDefault();
+        setBrush('eraser');
       } else if (key === 'f') {
         event.preventDefault();
         updateReading(cur.canvasId, { fit: !cur.reading.fit });
@@ -121,8 +128,19 @@ export function ReadingView({
         window.dispatchEvent(new Event('graphicllm:open-help'));
       }
     };
+    const pencil = (event: Event) => {
+      if (latestKey.current.readOnly || modalOpen()) return;
+      const action = (event as CustomEvent).detail;
+      if (action === 'eraser' || action === 'previous')
+        setBrush((prev) => (prev === 'eraser' ? 'pen' : 'eraser'));
+      else if (action === 'palette') setPalette((open) => !open);
+    };
+    window.addEventListener('graphicllm:pencil', pencil);
     window.addEventListener('keydown', keydown);
-    return () => window.removeEventListener('keydown', keydown);
+    return () => {
+      window.removeEventListener('graphicllm:pencil', pencil);
+      window.removeEventListener('keydown', keydown);
+    };
   }, []);
   return (
     <div className="reading-view" ref={container}>
@@ -138,28 +156,79 @@ export function ReadingView({
           >
             分屏
           </button>
-          <button onClick={() => leaveReading(canvas.id)}>画布</button>
+          <button onClick={() => returnToCanvas(canvas.id, container.current)}>画布</button>
         </div>
         <strong title={doc.title}>{doc.title}</strong>
         <div className="reading-controls">
           <button
             className="icon-button"
-            title="画笔"
+            title="画笔 (P) · 手写笔可直接书写"
             aria-label="画笔"
             disabled={readOnly}
-            aria-pressed={brush}
-            onClick={() => setBrush(!brush)}
+            aria-pressed={brush === 'pen'}
+            onClick={() => setBrush(brush === 'pen' ? undefined : 'pen')}
           >
             <PenLine size={17} />
           </button>
           <button
             className="icon-button"
-            title="撤销"
+            title="橡皮擦 (E)"
+            aria-label="橡皮擦"
+            disabled={readOnly}
+            aria-pressed={brush === 'eraser'}
+            onClick={() => setBrush(brush === 'eraser' ? undefined : 'eraser')}
+          >
+            <Eraser size={17} />
+          </button>
+          <button
+            ref={paletteAnchor}
+            className="icon-button"
+            title="画笔设置"
+            aria-label="画笔设置"
+            disabled={readOnly}
+            aria-expanded={palette}
+            onClick={() => setPalette(!palette)}
+          >
+            <Palette size={17} />
+          </button>
+          <FloatingMenu
+            open={palette && !readOnly}
+            close={() => setPalette(false)}
+            anchor={paletteAnchor}
+            label="画笔设置"
+            className="pen-palette"
+          >
+            <PenOptions
+              ink={{
+                ...pen,
+                setColor: (c) => {
+                  pen.setColor(c);
+                  setBrush('pen');
+                },
+                setWidth: (w) => {
+                  pen.setWidth(w);
+                  setBrush('pen');
+                },
+              }}
+            />
+          </FloatingMenu>
+          <button
+            className="icon-button"
+            title="撤销当前文档笔迹"
             aria-label="撤销"
             disabled={!store.canUndo()}
             onClick={() => executeHistoryCommand('undo')}
           >
             <Undo2 size={17} />
+          </button>
+          <button
+            className="icon-button"
+            aria-label="重做"
+            title="重做当前文档笔迹"
+            disabled={!store.canRedo()}
+            onClick={() => executeHistoryCommand('redo')}
+          >
+            <Redo2 size={17} />
           </button>
           <i className="tool-divider" />
           <button
@@ -287,7 +356,7 @@ export function ReadingView({
                   if (tapped) closeLoose();
                 }}
               >
-                <ReadingPaper doc={doc} scroll={scroll} readOnly={readOnly} />
+                <ReadingPaper zoom={zoom} doc={doc} scroll={scroll} readOnly={readOnly} />
                 <ReadingHighlights
                   anchors={anchors}
                   pins={reading.pins}
@@ -340,9 +409,13 @@ export function ReadingView({
             }}
             onPointerDown={(event) => event.preventDefault()}
             onClick={() => {
-              const source = regionSource(region.surface, [region.startClient, region.endClient], 'rect');
-              const anchorY =
-                ((region.startPaper.y + region.endPaper.y) / 2) / Math.max(1, view.paperHeight);
+              const source = regionSource(
+                region.surface,
+                [region.startClient, region.endClient],
+                'rect',
+                canvas.ink,
+              );
+              const anchorY = (region.startPaper.y + region.endPaper.y) / 2 / Math.max(1, view.paperHeight);
               setRegion(undefined);
               if (!source || source.sourceId !== doc.id) return;
               if (source.selection.pageIndex === undefined) {
@@ -361,6 +434,7 @@ export function ReadingView({
         {!readOnly && !brush && !region && (
           <ReadingSelection
             docId={doc.id}
+            ink={canvas.ink}
             view={view}
             onAsk={(source, y) => setFocus(actions.ask(source, y))}
             onError={onError}

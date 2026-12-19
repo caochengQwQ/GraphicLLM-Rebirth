@@ -67,11 +67,15 @@ $\includegraphics{https://images.example.test/private.png}$`);
   });
 
   it('renders LaTeX \\(...\\) and \\[...\\] delimiters via KaTeX while leaving code untouched', () => {
-    const html = render(String.raw`令 \(u=XT\)：\(X''+\lambda X=0\)，代码块 ` + '`\\(x\\)`' + String.raw`
+    const html = render(
+      String.raw`令 \(u=XT\)：\(X''+\lambda X=0\)，代码块 ` +
+        '`\\(x\\)`' +
+        String.raw`
 
 \[
 T'' + (\lambda + 1)T = 0
-\]`);
+\]`,
+    );
     expect(html).toContain('katex-mathml');
     expect(html).toContain('katex-display');
     expect(html).toContain('<span class="mord mathnormal">λ</span>');
