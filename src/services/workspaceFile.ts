@@ -179,11 +179,12 @@ export function prepareImport(
       seq: block.seq + seqOffset,
       parentIds: block.parentIds.map(remapFrozen),
       selection: block.selection && mapSelection(block.selection),
+      inkLink: block.inkLink && { ...block.inkLink, strokeId: remap(block.inkLink.strokeId) },
     })),
   }));
   const ink = data.ink.map((stroke) => ({
     ...stroke,
-    id: uid(),
+    id: remap(stroke.id),
     canvasId: remap(stroke.canvasId),
     anchor: stroke.anchor && {
       ...stroke.anchor,

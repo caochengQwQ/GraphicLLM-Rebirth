@@ -1,14 +1,5 @@
 import { useRef, type RefObject } from 'react';
-import {
-  ChevronDown,
-  Eraser,
-  Fingerprint,
-  Hand,
-  MoreHorizontal,
-  MousePointer2,
-  Redo2,
-  Undo2,
-} from 'lucide-react';
+import { ChevronDown, Eraser, Hand, MoreHorizontal, MousePointer2, Redo2, Undo2 } from 'lucide-react';
 import { executeHistoryCommand, store } from '../../core/store';
 import { PenOptions } from '../PenOptions';
 import { FloatingMenu } from '../FloatingMenu';
@@ -25,8 +16,6 @@ export function CanvasToolbar({
   menuAnchor,
   tool,
   setTool,
-  fingerInk,
-  setFingerInk,
   palette,
   setPalette,
   ink,
@@ -37,8 +26,6 @@ export function CanvasToolbar({
   menuAnchor: RefObject<HTMLButtonElement | null>;
   tool: CanvasTool;
   setTool: (tool: CanvasTool) => void;
-  fingerInk: boolean;
-  setFingerInk: (value: boolean) => void;
   palette: boolean;
   setPalette: (value: boolean) => void;
   ink: InkGestures;
@@ -138,17 +125,6 @@ export function CanvasToolbar({
         setOpen={setPalette}
         canvas
       />
-      {(tool === 'pen' || tool === 'eraser') && (
-        <TooltipButton
-          className="touch-only"
-          tooltip="触控绘图"
-          placement="bottom"
-          aria-pressed={fingerInk}
-          onClick={() => setFingerInk(!fingerInk)}
-        >
-          <Fingerprint size={18} />
-        </TooltipButton>
-      )}
       <TooltipButton
         tooltip="橡皮擦 (E)"
         placement="bottom"

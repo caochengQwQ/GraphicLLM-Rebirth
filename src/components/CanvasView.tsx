@@ -15,6 +15,7 @@ import { CanvasMenu } from './canvas/CanvasMenu';
 import { CanvasStart } from './canvas/CanvasStart';
 import { CanvasToolbar } from './canvas/CanvasToolbar';
 import { ArrowPreview, EdgeLayer } from './canvas/EdgeLayer';
+import { InkCitations } from './canvas/InkCitations';
 import { SelectionOverlay } from './canvas/SelectionOverlay';
 import { useCanvasClipboard } from './canvas/useCanvasClipboard';
 import { useCanvasListeners } from './canvas/useCanvasListeners';
@@ -66,21 +67,6 @@ export function CanvasView(props: Props) {
   const [tool, setToolState] = useState<CanvasTool>('select');
   const lastTool = useRef<CanvasTool>('pen');
   const [palette, setPalette] = useState(false);
-  const [fingerInk, setFingerInkState] = useState(() => {
-    try {
-      return localStorage.getItem('graphicllm:fingerInk') === '1';
-    } catch {
-      return false;
-    }
-  });
-  const setFingerInk = (next: boolean) => {
-    setFingerInkState(next);
-    try {
-      localStorage.setItem('graphicllm:fingerInk', next ? '1' : '0');
-    } catch {
-      // ignore storage quota/sandbox errors
-    }
-  };
   const [preview, setPreview] = useState<Map<string, Partial<GraphNode>>>();
   const [centeredSearch, setCenteredSearch] = useState<number>();
   const canvas = useMemo(
@@ -124,7 +110,7 @@ export function CanvasView(props: Props) {
     selection,
     ink,
     tool,
-    fingerInk,
+    fingerInk: props.pen.fingerInk,
     setPreview,
     resetWheel: () => wheelGesture.current.reset(),
   });
@@ -345,8 +331,6 @@ export function CanvasView(props: Props) {
         menuAnchor={menuAnchor}
         tool={tool}
         setTool={setTool}
-        fingerInk={fingerInk}
-        setFingerInk={setFingerInk}
         palette={palette}
         setPalette={setPalette}
         ink={ink}
@@ -383,6 +367,7 @@ export function CanvasView(props: Props) {
           } as CSSProperties
         }
       >
+        <InkCitations nodes={shown} view={view} />
         {shown.filter((node) => !view.dock.rects.has(node.id)).map(renderNode)}
       </div>
       <div key={`dock-${canvas.id}`} className="dock-layer" data-undocking={floating?.side}>
@@ -394,6 +379,7 @@ export function CanvasView(props: Props) {
         root={root}
         rects={view.display}
         selected={ink.loop.ready() ? [] : selectedInkIds}
+        hiddenId={ink.loop.hiddenId}
         width={view.size.width}
         height={view.size.height}
       />

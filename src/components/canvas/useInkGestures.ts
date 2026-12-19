@@ -20,8 +20,8 @@ import {
 } from '../../core/ink';
 import { store } from '../../core/store';
 import type { PenSettings } from '../PenOptions';
+import { findPressedLoop } from '../../core/penLoop';
 import { usePenLoop } from '../usePenLoop';
-import { createQuestion } from '../../core/graph';
 import { uid, lastAnswered, wholeSource, type InkPoint, type InkStroke, type Point } from '../../core/types';
 import type { InkLayerHandle } from '../InkLayer';
 import { clientPoint, type DockingView } from './useDockingView';
@@ -30,7 +30,6 @@ import type { CanvasSelection } from './useSelection';
 
 export type PenStroke = {
   kind: 'ink';
-  circled?: 'selection' | 'empty';
   points: InkPoint[];
   surface?: HTMLElement;
   attachment: InkAttachment | null;
@@ -107,19 +106,27 @@ export function useInkGestures(
       color,
     };
     layer.current?.preview(stroke.points, stroke.color, stroke.width);
+    if (pen.hold)
+      loop.press(
+        client,
+        () => {
+          const canvas = store.getCanvas(canvasId);
+          if (!canvas || !view.root.current?.isConnected) return;
+          return findPressedLoop(canvas.ink, geometry, stroke.attachment?.anchor, client, zoom);
+        },
+        () => layer.current?.preview(),
+      );
     return stroke;
   };
 
   const samplePen = (stroke: PenStroke, event: PointerEvent) => {
     const samples = event.getCoalescedEvents?.();
-    const previousLength = stroke.points.length;
     for (const sample of samples?.length ? samples : [event]) {
       const point = stroke.geometry.sample(clientPoint(sample), sample.pressure);
       const prior = stroke.points[stroke.points.length - 1];
       if (distance(point, prior) * stroke.zoom >= 0.45) stroke.points.push(point);
     }
     layer.current?.preview(stroke.points, stroke.color, stroke.width);
-    return previousLength !== stroke.points.length;
   };
 
   const limits = (stroke: PenStroke) =>
@@ -152,63 +159,35 @@ export function useInkGestures(
     return { raw, editId };
   };
 
-  const pauseEnclosure = (stroke: PenStroke, point: Point) => {
-    if (!pen.hold || stroke.points.length < 5) return;
-    const base = view.root.current;
-    if (!base) return;
-    loop.track(
-      point,
-      () => {
-        const origin = view.toClient({ x: 0, y: 0 });
-        return stroke.points.map((p) => ({
-          x: origin.x + p.x * stroke.zoom,
-          y: origin.y + p.y * stroke.zoom,
-        }));
-      },
-      (polygon, stop) => {
-        if (!base.isConnected || store.get().document.workspace.activeCanvasId !== canvasId) return false;
-        const origin = view.toClient({ x: 0, y: 0 });
-        const points = polygon.map((p) => ({
-          x: (p.x - origin.x) / stroke.zoom,
-          y: (p.y - origin.y) / stroke.zoom,
-        }));
-        const rect = bounds(polygon);
-        const center = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
-        const surface = stroke.surface ?? center?.closest<HTMLElement>('[data-source-surface]') ?? undefined;
-        const selected = selection.finishRegion(points, 'lasso', surface, polygon);
-        stroke.circled = selected ? 'selection' : 'empty';
-        layer.current?.preview();
-        shaft.current = undefined;
-        if (selected) {
-          const { raw } = commit(stroke);
-          const recognized = store.canvas(
-            canvasId,
-            (c) => ({ ...c, ink: c.ink.filter((s) => s.id !== raw.id) }),
-            '停笔圈选',
-          );
-          if (recognized) showCorrection(recognized, view.toWorld(stop));
-        }
-        return true;
-      },
-    );
-  };
-
   const releaseLoop = (stroke: PenStroke, client: Point) => {
     const result = loop.finish(client);
     if (!result) return false;
+    layer.current?.preview();
+    shaft.current = undefined;
+    const canvas = store.getCanvas(canvasId);
+    if (!canvas?.ink.some((s) => s.id === result.id)) return true;
+    const origin = view.toClient({ x: 0, y: 0 });
+    const points = result.polygon.map((p) => ({
+      x: (p.x - origin.x) / stroke.zoom,
+      y: (p.y - origin.y) / stroke.zoom,
+    }));
+    const rect = bounds(result.polygon);
+    const center = window.document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    const surface = stroke.surface ?? center?.closest<HTMLElement>('[data-source-surface]') ?? undefined;
+    const selected = selection.finishRegion(points, 'lasso', surface, result.polygon, result.id);
+    if (!selected) return true;
+    const recognized = store.canvas(
+      canvasId,
+      (c) => ({ ...c, ink: c.ink.filter((s) => s.id !== result.id) }),
+      '再次按住圈选',
+    );
     if (!result.dragged) {
-      if (stroke.circled === 'empty') commit(stroke);
+      if (recognized) showCorrection(recognized, view.toWorld(result.origin));
       return true;
     }
     setCorrection(undefined);
     const at = view.toWorld(client);
     const { interaction, document } = store.get();
-    if (stroke.circled === 'empty') {
-      const node = createQuestion(view.canvas, [], at);
-      store.canvas(canvasId, (c) => ({ ...c, nodes: [...c.nodes, node] }), '圈选引出空白问题');
-      store.interact({ selectedNodeIds: [node.id], selectedInkIds: [] });
-      return true;
-    }
     const source = interaction.activeSelection;
     const sources = source
       ? [source]
@@ -230,15 +209,16 @@ export function useInkGestures(
           undefined,
           source ? projectPointToNodeEdge(bounds(result.polygon), result.origin) : undefined,
         );
-    } else if (interaction.selectedInkIds.length) question(at);
+    } else if (interaction.selectedInkIds.length) question(at, points, view.toWorld(result.origin));
     return true;
   };
 
   const finishInterrupted = (stroke: PenStroke) => {
+    const selecting = loop.ready();
     clearPause();
     shaft.current = undefined;
     layer.current?.preview();
-    if (stroke.circled !== 'selection') commit(stroke);
+    if (!selecting) commit(stroke);
   };
 
   const finishPen = (stroke: PenStroke) => {
@@ -379,10 +359,10 @@ export function useInkGestures(
     store.interact({ selectedInkIds: copies.map(({ id }) => id), selectedNodeIds: [] });
   };
 
-  const question = (preferred?: Point) => {
+  const question = (preferred?: Point, polygon?: Point[], start?: Point) => {
     const geometry = captureGeometry();
     const strokes = selectedStrokes();
-    const rect = inkBounds(strokes, geometry);
+    const rect = polygon ? bounds(polygon) : inkBounds(strokes, geometry);
     if (!rect) return;
     const image = document.createElement('canvas');
     const scale = Math.min(2, 1600 / Math.max(rect.width, rect.height));
@@ -392,11 +372,30 @@ export function useInkGestures(
     context.fillStyle = '#FFFFFF';
     context.fillRect(0, 0, image.width, image.height);
     context.setTransform(scale, 0, 0, scale, -rect.x * scale, -rect.y * scale);
+    if (polygon) {
+      context.beginPath();
+      for (const p of polygon) context.lineTo(p.x, p.y);
+      context.closePath();
+      context.clip();
+    }
     for (const stroke of strokes)
       for (const points of segments(stroke, geometry)) drawInk(context, points, stroke.color, stroke.width);
+    const first = strokes.find((s) => !s.anchor && s.points.length);
+    const inkLink = first && {
+      strokeId: first.id,
+      at: { x: first.points[0].x, y: first.points[0].y },
+      from: start ?? { x: rect.x + rect.width, y: rect.y + rect.height / 2 },
+    };
     window.dispatchEvent(
       new CustomEvent('graphicllm:capture-local', {
-        detail: { id: uid(), image: image.toDataURL('image/png'), mode: 'question', question: '', preferred },
+        detail: {
+          id: uid(),
+          image: image.toDataURL('image/png'),
+          mode: 'question',
+          question: '',
+          preferred,
+          excerpt: { rect, polygon, inkLink },
+        },
       }),
     );
   };
@@ -411,7 +410,6 @@ export function useInkGestures(
     clearPause,
     beginPen,
     samplePen,
-    pauseEnclosure,
     finishPen,
     finishInterrupted,
     beginErase,

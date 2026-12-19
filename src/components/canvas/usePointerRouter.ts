@@ -310,7 +310,6 @@ export function usePointerRouter({
           ? ink.beginPen(event.nativeEvent, surface)
           : ink.beginErase(view.toWorld(client)),
       );
-      if (action.current?.kind === 'ink') ink.pauseEnclosure(action.current, client);
       return;
     }
 
@@ -432,8 +431,7 @@ export function usePointerRouter({
     const active = action.current;
     if (!active || active.kind === 'text') return;
     if (active.kind === 'ink') {
-      if (ink.loop.move(client)) return;
-      if (ink.samplePen(active, event.nativeEvent)) ink.pauseEnclosure(active, client);
+      if (!ink.loop.move(client, event.nativeEvent)) ink.samplePen(active, event.nativeEvent);
       return;
     }
     if (active.kind === 'erase') {
@@ -554,7 +552,8 @@ export function usePointerRouter({
     if (stroke?.kind !== 'ink' && stroke?.kind !== 'erase') return false;
     action.current = undefined;
     owner.current = undefined;
-    dispose();
+    clearLongPress();
+    flush(false);
     releaseCapture(current.id);
     // 中断时只保存已经采到的轨迹，不用下一笔的坐标补线，也不执行手势。
     if (stroke.kind === 'ink') ink.finishInterrupted(stroke);

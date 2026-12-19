@@ -164,20 +164,7 @@ test('阅读笔迹绑定文本，撤销后重画并回到画布查看', async ({
   await expect
     .poll(async () => (await state(page)).ink[0]?.anchor)
     .toMatchObject({ kind: 'text', sourceId: 'left' });
-  await expect
-    .poll(() =>
-      page
-        .locator('.ink-layer canvas')
-        .first()
-        .evaluate((el) => {
-          const canvas = el as HTMLCanvasElement;
-          return canvas
-            .getContext('2d')!
-            .getImageData(0, 0, 400, 200)
-            .data.some((value) => value !== 0);
-        }),
-    )
-    .toBe(true);
+  await expect(page.locator('.node-scroll .document-ink path')).toBeInViewport();
   await enter(page);
   await expect(page.locator('.reading-ink')).toHaveAttribute('data-ink-count', '1');
 });

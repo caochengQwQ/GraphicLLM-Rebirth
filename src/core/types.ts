@@ -98,6 +98,8 @@ export interface FrozenContextBlock {
   assetId?: string;
   imageAssetId?: string;
   selection?: SourceSelection;
+  // 自由笔迹不属于文档节点。快照保留提问时的内容，笔画标识用于在画布上定位。
+  inkLink?: { strokeId: string; at: Point; from: Point };
 }
 
 export interface Turn {

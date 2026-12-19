@@ -17,7 +17,7 @@
   gap: 8px;
   padding: 12px;
   grid-template-columns: minmax(0, 1fr);
-  max-height: min(500px, calc(100dvh - 36px));
+  max-height: min(570px, calc(100dvh - 36px));
 }
 .pen-section-title,
 .pen-switch {
@@ -35,7 +35,7 @@
 .pen-presets,
 .palette-colors {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 5px;
 }
 .pen-presets {
@@ -50,8 +50,8 @@
   flex-direction: column;
   gap: 4px;
   font-size: 12px;
-
   min-height: 58px;
+  padding: 4px;
 }
 .pen-presets button[aria-pressed='true'] {
   background: var(--accent-soft);
@@ -143,4 +143,60 @@
 }
 .pen-switch[aria-checked='true'] i::after {
   transform: translateX(15px);
+}
+
+.pen-preset-actions,
+.pen-name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.pen-preset-actions button:last-child {
+  color: var(--accent-primary);
+  font-weight: 600;
+}
+.pen-presets {
+  max-height: 132px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.pen-presets span,
+.pen-name span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pen-name input,
+.pen-name span {
+  min-width: 0;
+  flex: 1;
+  font-size: 14px;
+}
+.pen-name button {
+  flex: none;
+  padding-inline: 8px;
+}
+.pen-preset-actions button[aria-label] {
+  min-width: 35px;
+}
+.pen-custom-color {
+  appearance: none;
+  -webkit-appearance: none;
+  align-self: center;
+  justify-self: center;
+  width: 34px;
+  height: 34px;
+  padding: 4px;
+  border: 0;
+  border-radius: 50%;
+  background: conic-gradient(#e45c5c, #ffce4b, #58bd6c, #38b0d4, #715ddd, #e45c5c);
+  cursor: pointer;
+}
+.pen-custom-color::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+.pen-custom-color::-webkit-color-swatch {
+  border: 2px solid white;
+  border-radius: 50%;
 }

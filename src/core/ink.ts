@@ -19,6 +19,7 @@ export interface InkAttachment {
 }
 
 export interface InkGeometry {
+  projection: (anchor: InkAnchor) => { origin: Point; surface: SurfaceLayout } | undefined;
   sample: (point: Point, pressure: number) => InkPoint;
   project: (point: InkPoint, stroke?: InkStroke, clipped?: boolean) => InkPoint | undefined;
   attachment: (point: Point) => InkAttachment | undefined;
@@ -183,6 +184,7 @@ export function inkGeometry(root: HTMLElement, canvas: Canvas): InkGeometry {
       return { ...world(p), pressure: Math.max(0.08, Math.min(1, pressure || 0.5)) };
     },
     attachment,
+    projection,
     anchor(stroke, attached = stroke.points[0] ? attachment(client(stroke.points[0])) : undefined) {
       if (!attached) return stroke;
       const { anchor, start, surface } = attached;
@@ -247,10 +249,9 @@ export function segments(stroke: InkStroke, geometry: Pick<InkGeometry, 'project
   if (current.length) result.push(current);
   return result;
 }
-export function inkPath(points: InkPoint[], width = 3, complete = true): Path2D {
-  const path = new Path2D();
-  if (!points.length) return path;
-  const outline = getStroke(
+function inkOutline(points: InkPoint[], width: number, complete: boolean) {
+  if (!points.length) return [];
+  return getStroke(
     points.map((p) => [p.x, p.y, p.pressure]),
     {
       size: width,
@@ -261,6 +262,21 @@ export function inkPath(points: InkPoint[], width = 3, complete = true): Path2D 
       last: complete,
     },
   );
+}
+export function inkVector(points: InkPoint[], width: number) {
+  const outline = inkOutline(points, width, true);
+  if (!outline.length) return '';
+  let d = `M${outline[0][0]} ${outline[0][1]}`;
+  for (let i = 1; i < outline.length; i++) {
+    const a = outline[i],
+      b = outline[(i + 1) % outline.length];
+    d += `Q${a[0]} ${a[1]} ${(a[0] + b[0]) / 2} ${(a[1] + b[1]) / 2}`;
+  }
+  return d + 'Z';
+}
+export function inkPath(points: InkPoint[], width = 3, complete = true): Path2D {
+  const path = new Path2D();
+  const outline = inkOutline(points, width, complete);
   if (!outline.length) return path;
   path.moveTo(outline[0][0], outline[0][1]);
   for (let i = 1; i < outline.length; i++) {

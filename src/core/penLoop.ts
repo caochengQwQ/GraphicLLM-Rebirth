@@ -1,9 +1,10 @@
-import { bounds, distance } from './geometry';
-import type { Point } from './types';
+import { distanceToSegment, freezeStroke, type InkGeometry } from './ink';
+import { bounds, distance, inPolygon } from './geometry';
+import type { InkStroke, InkAnchor, Point } from './types';
 
-// 按屏幕像素判断停笔，笔尖在小范围内抖动时不重新计时。
+// 再次按下后允许笔尖轻微抖动，离开该范围就只当作新笔画。
 export const HOLD_RADIUS = 7;
-export const HOLD_DELAY = 180;
+export const HOLD_DELAY = 130;
 export const HOLD_TRANSITION = 170;
 export const PULL_DISTANCE = 16;
 
@@ -68,4 +69,43 @@ export function closePenLoop(samples: Point[]): Point[] | undefined {
   }
   points.push(first);
   return points;
+}
+
+// 只在第二次按住时检查已提交的笔迹。使用当前视图的投影，滚动或缩放后依然能命中。
+export function findPressedLoop(
+  ink: InkStroke[],
+  geometry: InkGeometry,
+  anchor: InkAnchor | undefined,
+  point: Point,
+  zoom: number,
+) {
+  const down = geometry.sample(point, 1);
+  for (let i = ink.length - 1; i >= 0; i--) {
+    const stroke = ink[i];
+    const source = stroke.anchor;
+    if (stroke.points.length < 5 || source?.sourceId !== anchor?.sourceId || source?.kind !== anchor?.kind)
+      continue;
+    if (source?.kind === 'page' && anchor?.kind === 'page' && source.pageIndex !== anchor.pageIndex) continue;
+    if (source?.kind === 'text' && anchor?.kind === 'text' && source.turnId !== anchor.turnId) continue;
+    const body = freezeStroke(stroke, geometry);
+    if (!body) continue;
+    const box = bounds(body.points);
+    const radius = 12 / zoom + stroke.width / 2;
+    if (
+      down.x < box.x - radius ||
+      down.y < box.y - radius ||
+      down.x > box.x + box.width + radius ||
+      down.y > box.y + box.height + radius
+    )
+      continue;
+    const polygon = closePenLoop(
+      body.points.map((p) => ({ x: point.x + (p.x - down.x) * zoom, y: point.y + (p.y - down.y) * zoom })),
+    );
+    if (!polygon) continue;
+    if (
+      polygon.some((p, k) => k > 0 && distanceToSegment(point, polygon[k - 1], p) <= radius * zoom) ||
+      (i === ink.length - 1 && inPolygon(point, polygon))
+    )
+      return { id: stroke.id, polygon };
+  }
 }

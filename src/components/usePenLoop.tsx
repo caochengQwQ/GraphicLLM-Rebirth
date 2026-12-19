@@ -1,18 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { bounds, distance } from '../core/geometry';
-import { closePenLoop, HOLD_DELAY, HOLD_RADIUS, HOLD_TRANSITION, PULL_DISTANCE } from '../core/penLoop';
+import { findPressedLoop, HOLD_DELAY, HOLD_RADIUS, HOLD_TRANSITION, PULL_DISTANCE } from '../core/penLoop';
 import type { Point } from '../core/types';
 import './penLoop.css';
 
-type Guide = { polygon: Point[]; origin: Point; angle: number; ready: boolean };
-type Pull = { origin: Point; polygon: Point[]; end: Point; dragged: boolean };
+type Guide = { id: string; polygon: Point[]; origin: Point; angle: number; ready: boolean };
+type Pull = { id: string; origin: Point; polygon: Point[]; end: Point; dragged: boolean };
 export function usePenLoop() {
   const [guide, setGuide] = useState<Guide>();
   const current = useRef<Guide>(undefined);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const pivot = useRef<Point>(undefined);
-  const tip = useRef<Point>(undefined);
   const arrow = useRef<SVGGElement>(null);
   const clear = () => {
     clearTimeout(timer.current);
@@ -21,35 +20,39 @@ export function usePenLoop() {
     current.current = undefined;
   };
   useEffect(() => () => clearTimeout(timer.current), []);
-  const track = (
-    point: Point,
-    path: () => Point[],
-    activate: (polygon: Point[], origin: Point) => boolean,
-  ) => {
-    tip.current = point;
-    if (pivot.current && distance(pivot.current, point) <= HOLD_RADIUS) return;
+  const press = (origin: Point, find: () => ReturnType<typeof findPressedLoop>, activated: () => void) => {
     clear();
-    pivot.current = point;
+    pivot.current = origin;
     timer.current = setTimeout(() => {
-      const polygon = closePenLoop(path());
-      if (!polygon) return;
-      const origin = tip.current!;
-      const box = bounds(polygon);
+      const found = find();
+      if (!found) return clear();
+      const box = bounds(found.polygon);
       const angle =
         (Math.atan2(origin.y - box.y - box.height / 2, origin.x - box.x - box.width / 2) * 180) / Math.PI;
-      const cue = { origin, polygon, angle, ready: false };
+      const cue = { ...found, origin, angle, ready: false };
       current.current = cue;
       setGuide(cue);
       timer.current = setTimeout(() => {
-        if (!activate(polygon, origin)) return clear();
+        activated();
         current.current = { ...cue, ready: true };
         setGuide(current.current);
       }, HOLD_TRANSITION);
     }, HOLD_DELAY);
   };
-  const move = (point: Point) => {
+  const move = (point: Point, event: PointerEvent) => {
     const state = current.current;
-    if (!state?.ready) return false;
+    if (!state?.ready) {
+      const start = pivot.current;
+      if (
+        start &&
+        (distance(start, point) > HOLD_RADIUS ||
+          event
+            .getCoalescedEvents?.()
+            .some((p) => distance(start, { x: p.clientX, y: p.clientY }) > HOLD_RADIUS))
+      )
+        clear();
+      return false;
+    }
     const el = arrow.current;
     if (el) {
       const delta = distance(state.origin, point);
@@ -91,5 +94,13 @@ export function usePenLoop() {
       </svg>,
       document.body,
     );
-  return { track, move, finish, clear, overlay, ready: () => !!current.current?.ready };
+  return {
+    press,
+    move,
+    finish,
+    clear,
+    overlay,
+    hiddenId: guide?.ready ? guide.id : undefined,
+    ready: () => !!current.current?.ready,
+  };
 }

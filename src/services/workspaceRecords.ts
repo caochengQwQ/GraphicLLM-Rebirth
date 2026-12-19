@@ -363,7 +363,7 @@ export function validateRecords(value: unknown): WorkspaceRecords {
     for (const block of node.frozenInputs ?? []) {
       assert(
         block &&
-          only(block, 'id seq parentIds sourceTitle kind text assetId imageAssetId selection') &&
+          only(block, 'id seq parentIds sourceTitle kind text assetId imageAssetId selection inkLink') &&
           stableId(block.id) &&
           !frozen.has(block.id) &&
           integer(block.seq) &&
@@ -377,6 +377,16 @@ export function validateRecords(value: unknown): WorkspaceRecords {
           optional(block.assetId, isHash) &&
           optional(block.imageAssetId, isHash),
       );
+      if (block.inkLink !== undefined) {
+        const link = block.inkLink;
+        assert(
+          record(link) &&
+            only(link, 'strokeId at from') &&
+            stableId(link.strokeId) &&
+            point(link.at) &&
+            point(link.from),
+        );
+      }
       frozen.add(block.id);
       if (block.selection) validateV2Selection(block.selection);
     }

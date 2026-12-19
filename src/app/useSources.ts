@@ -10,6 +10,8 @@ import {
   NODE_SIZES,
   type Canvas,
   type DocumentFormat,
+  type FrozenContextBlock,
+  type Rect,
   type Point,
   type Turn,
 } from '../core/types';
@@ -57,7 +59,11 @@ export function useSources({
   const { apiKey, sendHandler } = generation;
   const { setPage, setFocusId } = navigation;
   const sourcePosition = useRef<Point | undefined>(undefined);
-  const captureHandler = useRef<(item: CaptureItem, focus?: boolean) => Promise<boolean>>(async () => false);
+  type LocalCapture = CaptureItem & {
+    preferred?: Point;
+    excerpt?: { rect: Rect; polygon?: Point[]; inkLink?: FrozenContextBlock['inkLink'] };
+  };
+  const captureHandler = useRef<(item: LocalCapture, focus?: boolean) => Promise<boolean>>(async () => false);
   const openAdd = (at?: Point) => {
     if (readOnly) return;
     sourcePosition.current = at;
@@ -190,7 +196,8 @@ export function useSources({
     if (!active) return false;
     const v = active.view.viewport;
     const leftInset = active.view.dock.left ? active.view.dockSize.left : 0;
-    const drop = focus ? (input as { preferred?: Point }).preferred : undefined;
+    const drop = focus ? input.preferred : undefined;
+    const excerpt = focus ? input.excerpt : undefined;
     const preferred =
       drop && Number.isFinite(drop.x) && Number.isFinite(drop.y)
         ? drop
@@ -237,13 +244,33 @@ export function useSources({
       return false;
     node.captureId = item.id;
     if (item.mode === 'image') node.imageAssetId = asset.hash;
+    if (excerpt) {
+      node.frozenInputs = [
+        {
+          id: uid(),
+          seq: 0,
+          parentIds: [],
+          kind: 'image',
+          sourceTitle: '手写选区',
+          text: '引用内容为圈选的手写笔迹，见选区图片。',
+          selection: {
+            kind: excerpt.polygon ? 'lasso' : 'rect',
+            quote: '',
+            imageAssetId: asset.hash,
+            rects: [excerpt.rect],
+            polygon: excerpt.polygon,
+          },
+          inkLink: excerpt.inkLink,
+        },
+      ];
+    }
     addNode(canvasId, node);
-    if (item.mode !== 'image') store.draft(node.id, item.question, [asset.hash]);
+    if (!excerpt && item.mode !== 'image') store.draft(node.id, item.question, [asset.hash]);
     setPage('canvas');
     if (focus) store.interact({ selectedInkIds: [], selectedNodeIds: [], activeSelection: undefined });
     setFocusId(focus && item.mode !== 'image' ? node.id : undefined);
     await flushNow();
-    showToast('已添加图片');
+    if (!excerpt) showToast('已添加图片');
     if (item.mode === 'ask') sendHandler.current(canvasId, node.id);
     return true;
   };

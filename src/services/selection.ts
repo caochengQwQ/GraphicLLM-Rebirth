@@ -200,6 +200,55 @@ export function selectedTextSource(ink: InkStroke[]): InputSource | undefined {
   }
   return { sourceId, selection: result };
 }
+// 对图片及文本上的批注按屏幕位置裁剪。原文另存为可检索的引用，不把圈线画进图片。
+function materialSnapshot(surface: HTMLElement, polygon: Point[], ink: InkStroke[]) {
+  const host = surface.closest<HTMLElement>('.reading-paper,.node-scroll');
+  if (!host) return;
+  const region = bounds(polygon);
+  if (region.width < 1 || region.height < 1) return;
+  const ids = new Set(
+    ink.filter((s) => s.anchor?.sourceId === surface.dataset.sourceSurface).map((s) => s.id),
+  );
+  const paths = [...host.querySelectorAll<SVGPathElement>('.document-ink path')].filter(
+    (path) => ids.has(path.dataset.inkId!) && intersects(region, path.getBoundingClientRect()),
+  );
+  const images = [...surface.querySelectorAll('img')].filter(
+    (image) =>
+      image.complete &&
+      image.naturalWidth &&
+      (image.src.startsWith('blob:') || image.src.startsWith('data:')) &&
+      intersects(region, image.getBoundingClientRect()),
+  );
+  if (!paths.length && !images.length) return;
+  const canvas = document.createElement('canvas');
+  const scale = Math.min(2, 1600 / Math.max(region.width, region.height));
+  canvas.width = Math.ceil(region.width * scale);
+  canvas.height = Math.ceil(region.height * scale);
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.scale(scale, scale);
+  ctx.translate(-region.x, -region.y);
+  ctx.beginPath();
+  for (const p of polygon) ctx.lineTo(p.x, p.y);
+  ctx.closePath();
+  ctx.clip();
+  for (const image of images) {
+    const r = image.getBoundingClientRect();
+    ctx.drawImage(image, r.x, r.y, r.width, r.height);
+  }
+  for (const path of paths) {
+    const m = path.getScreenCTM();
+    if (!m) continue;
+    ctx.save();
+    ctx.transform(m.a, m.b, m.c, m.d, m.e, m.f);
+    ctx.fillStyle = path.getAttribute('fill') ?? '#1c1f22';
+    ctx.fill(new Path2D(path.getAttribute('d') ?? ''));
+    ctx.restore();
+  }
+  return canvas.toDataURL('image/png');
+}
+
 export function regionSource(
   surface: HTMLElement,
   clientPoints: Point[],
@@ -268,6 +317,9 @@ export function regionSource(
   if (surface.dataset.pageIndex !== undefined) {
     selection.pageIndex = Number(surface.dataset.pageIndex);
     const image = snapshot(surface, box, ink, kind === 'lasso' ? polygon : undefined);
+    if (image) snapshots.set(selection, image);
+  } else if (kind === 'lasso') {
+    const image = materialSnapshot(surface, clientPoints, ink);
     if (image) snapshots.set(selection, image);
   }
   return { sourceId, selection };

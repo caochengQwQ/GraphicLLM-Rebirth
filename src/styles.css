@@ -211,7 +211,7 @@ button:disabled {
   outline-offset: 2px;
 }
 
-input:not([type='checkbox'], [type='radio'], [type='range']),
+input:not([type='checkbox'], [type='radio'], [type='range'], [type='color']),
 select,
 textarea {
   border: 1px solid var(--border-default);
@@ -524,10 +524,6 @@ a {
 .canvas-toolbar > button[aria-expanded='true'] {
   background: var(--accent-soft);
   color: var(--accent-primary);
-}
-
-.canvas-toolbar .touch-only {
-  display: none;
 }
 
 .tool-divider,
@@ -929,6 +925,7 @@ a {
 }
 
 .node-scroll {
+  position: relative;
   padding: 16px 24px;
 }
 
@@ -2327,10 +2324,6 @@ kbd {
     font-size: 16px;
   }
 
-  .canvas-toolbar .touch-only {
-    display: inline-flex;
-  }
-
   .node-window {
     /* 卡片内的控件跟随整卡缩放，避免标题栏和底栏撑出小卡片。 */
     --node-button-size: 44px;
@@ -2903,4 +2896,39 @@ dialog.export-dialog {
 
 .canvas:is(.tool-pen, .tool-eraser) .edge-hit-path {
   pointer-events: none;
+}
+
+.document-ink {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+  user-select: none;
+  z-index: 5;
+}
+
+.selection-preview-image {
+  display: block;
+  margin-inline: auto;
+  max-width: 100%;
+  max-height: 60dvh;
+  object-fit: contain;
+}
+.selection-preview p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.reading-popover .reference-list {
+  max-height: 108px;
+  padding-inline: 10px;
+}
+.ink-citations {
+  position: absolute;
+  inset: 0 auto auto 0;
+  overflow: visible;
+  pointer-events: none;
+  color: var(--accent-primary);
 }

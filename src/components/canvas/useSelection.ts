@@ -38,10 +38,12 @@ export function useSelection(view: DockingView, onFocus: (id?: string) => void) 
     shape: RegionShape,
     surface?: HTMLElement,
     clientPoints?: Point[],
+    excludeInkId?: string,
   ) => {
     if (points.length < 2 || (points.length === 2 && distance(points[0], points[1]) < 2)) return;
+    const ink = excludeInkId ? view.canvas.ink.filter((s) => s.id !== excludeInkId) : view.canvas.ink;
     if (surface) {
-      const source = regionSource(surface, clientPoints ?? points.map(view.toClient), shape, view.canvas.ink);
+      const source = regionSource(surface, clientPoints ?? points.map(view.toClient), shape, ink);
       if (!source) return;
       window.getSelection()?.removeAllRanges();
       store.interact({ activeSelection: source, selectedNodeIds: [], selectedInkIds: [] });
@@ -60,7 +62,7 @@ export function useSelection(view: DockingView, onFocus: (id?: string) => void) 
       return corners.every(includes) ? [node.id] : [];
     });
     const geometry = inkGeometry(view.root.current!, view.canvas);
-    const selectedInkIds = view.canvas.ink
+    const selectedInkIds = ink
       .filter((stroke) => selectInk(segments(stroke, geometry), points, shape))
       .map((stroke) => stroke.id);
     store.interact({ activeSelection: undefined, selectedNodeIds, selectedInkIds });

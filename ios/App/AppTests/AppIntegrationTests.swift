@@ -63,18 +63,24 @@ import PDFKit
         })()
         """, timeout: 4)
 
-        // 在已写的短线上绕四分之三圈，保持接触并拖至空白处。
+        // 画完四分之三圈先抬笔，再按圈线，拖至空白处。
         let curve: [[CGFloat]] = (0...60).map { i in
             let angle = CGFloat(i - 60) * .pi / 40
             return [210 + 80 * cos(angle), 440 + 160 * sin(angle), 0.5]
         }
         controller.pencilContact(id: 41, phase: "down", width: width, samples: [curve[0]])
         controller.pencilContact(id: 41, phase: "move", width: width, samples: Array(curve.dropFirst()))
+        try await Task.sleep(nanoseconds: 450_000_000)
+        let plain = try await js("!document.querySelector('.pen-loop')") as? Bool
+        XCTAssertEqual(plain, true)
+        controller.pencilContact(id: 41, phase: "up", width: width, samples: [[290,440,0.4]])
+        try await waitFor("document.querySelector('.ink-layer')?.dataset.inkCount === '41'")
+        controller.pencilContact(id: 42, phase: "down", width: width, samples: [[290,440,0.5]])
         try await waitFor("!!document.querySelector('.pen-loop[data-ready=true]')", timeout: 3)
-        controller.pencilContact(id: 41, phase: "move", width: width, samples: [[520, 460, 0.5]])
+        controller.pencilContact(id: 42, phase: "move", width: width, samples: [[520, 460, 0.5]])
         try await waitFor("!!document.querySelector('.pen-loop[data-pulling]')", timeout: 3)
-        controller.pencilContact(id: 41, phase: "up", width: width, samples: [[520, 460, 0.4]])
-        try await waitFor("!!document.querySelector('.question-node .node-attached-image') && !document.querySelector('.pen-loop')", timeout: 4)
+        controller.pencilContact(id: 42, phase: "up", width: width, samples: [[520, 460, 0.4]])
+        try await waitFor("!!document.querySelector('.question-node .reference-chip-image') && !document.querySelector('.pen-loop')", timeout: 4)
     }
 
     func testPencilToolsAndIndependentCaptureWindow() async throws {

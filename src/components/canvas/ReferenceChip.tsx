@@ -1,4 +1,6 @@
-import type { CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
+import { Dialog } from '../Dialogs';
+import { useState, type CSSProperties } from 'react';
 import { referenceBackground, referenceColor, referenceColorSlot } from '../../core/references';
 import { useWorkspaceSelector } from '../../core/store';
 import type { GraphNode, SourceSelection } from '../../core/types';
@@ -13,9 +15,8 @@ export function ReferenceContent({ title, selection }: { title?: string; selecti
       {pageIndex !== undefined ? ` · 第 ${pageIndex + 1} 页` : ''}
       {imageAssetId ? (
         <AssetImage hash={imageAssetId} alt="引用选区截图" className="reference-chip-image" />
-      ) : (
-        quote && <small>{quote}</small>
-      )}
+      ) : null}
+      {quote && (!imageAssetId || pageIndex === undefined) && <small>{quote}</small>}
     </span>
   );
 }
@@ -64,6 +65,36 @@ export function ReferenceChip({
           ×
         </button>
       )}
+    </div>
+  );
+}
+
+export function SelectionPreview({
+  id,
+  title,
+  selection,
+}: {
+  id: string;
+  title: string;
+  selection: SourceSelection;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="reference-chip" data-citation-id={id}>
+      <button onClick={() => setOpen(true)} aria-label={'查看引用：' + title}>
+        <span className="ref-dot" />
+        <ReferenceContent title={title} selection={selection} />
+      </button>
+      {open &&
+        createPortal(
+          <Dialog title={title} close={() => setOpen(false)} className="selection-preview">
+            {selection.imageAssetId && (
+              <AssetImage hash={selection.imageAssetId} className="selection-preview-image" alt="引用选区" />
+            )}
+            {selection.quote && <p>{selection.quote}</p>}
+          </Dialog>,
+          document.body,
+        )}
     </div>
   );
 }

@@ -65,8 +65,8 @@ test('eraser sweeps strokes, undo restores them, and a marquee can move, copy an
   await page.getByRole('button', { name: '复制', exact: true }).click();
   await expect(page.locator('.ink-layer')).toHaveAttribute('data-ink-count', '3');
   await page.getByRole('button', { name: '引出提问', exact: true }).click();
-  await expect(page.locator('[data-kind=dialog] .node-attached-image')).toBeVisible();
-  await expect(page.locator('[data-kind=dialog] .reference-chip')).toHaveCount(0);
+  await expect(page.locator('[data-kind=dialog] .reference-chip-image')).toBeVisible();
+  await expect(page.locator('[data-kind=dialog] .reference-chip')).toContainText('手写选区');
 });
 
 test('a long stroke does not read layout or rebuild DOM per sample', async ({ page }) => {

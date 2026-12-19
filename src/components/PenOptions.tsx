@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { PenLine, ChevronDown, Check } from 'lucide-react';
+import { PenLine, ChevronDown, Check, Plus, Pencil, Trash2 } from 'lucide-react';
 import { INK_COLORS } from '../core/inkColors';
 import { FloatingMenu } from './FloatingMenu';
 import { TooltipButton } from './TooltipButton';
 import './penOptions.css';
 
-const presets: { label: string; color: (typeof INK_COLORS)[number]; width: number }[] = [
+type Preset = { label: string; color: string; width: number };
+const presets: Preset[] = [
   { label: '细记', color: INK_COLORS[0], width: 2 },
   { label: '书写', color: INK_COLORS[0], width: 3 },
   { label: '批注', color: INK_COLORS[2], width: 3 },
@@ -14,34 +15,37 @@ const presets: { label: string; color: (typeof INK_COLORS)[number]; width: numbe
 const minWidth = 0.5;
 const maxWidth = 12;
 const preference = 'graphicllm:pen-settings';
-const defaults = { presets, active: 1, hold: true, recognize: false };
+const defaults = { presets, active: 1, hold: true, recognize: false, fingerInk: false };
 function readSettings() {
   try {
-    const saved = JSON.parse(localStorage.getItem(preference) ?? 'null') as typeof defaults;
+    const saved = JSON.parse(localStorage.getItem(preference) ?? 'null') as typeof defaults | null;
+    const fingerInk = saved?.fingerInk ?? localStorage.getItem('graphicllm:fingerInk') === '1';
     if (
-      Number.isInteger(saved?.active) &&
-      presets[saved.active] &&
-      saved.presets.length === presets.length &&
-      saved.presets.every(
+      !saved ||
+      !Array.isArray(saved.presets) ||
+      saved.presets.length < presets.length ||
+      !saved.presets.every(
         (p) =>
-          INK_COLORS.includes(p.color) &&
+          typeof p?.label === 'string' &&
+          p.label.trim() &&
+          /^#[0-9a-f]{6}$/i.test(p.color) &&
           Number.isFinite(p.width) &&
           p.width >= minWidth &&
           p.width <= maxWidth,
       )
-    ) {
-      return {
-        ...defaults,
-        active: saved.active,
-        hold: saved.hold !== false,
-        recognize: saved.recognize === true,
-        presets: presets.map((p, i) => ({
-          ...p,
-          width: saved.presets[i].width,
-          color: saved.presets[i].color,
-        })),
-      };
-    }
+    )
+      return { ...defaults, fingerInk };
+    return {
+      active: Number.isInteger(saved.active) && saved.presets[saved.active] ? saved.active : defaults.active,
+      hold: saved.hold !== false,
+      recognize: saved.recognize === true,
+      fingerInk: fingerInk === true,
+      presets: saved.presets.map((p, i) => ({
+        label: presets[i]?.label ?? p.label,
+        width: p.width,
+        color: p.color,
+      })),
+    };
   } catch {
     /* 无法访问本地设置时使用默认值。 */
   }
@@ -88,6 +92,36 @@ export function PenOptions({
   canvas?: boolean;
 }) {
   const anchor = useRef<HTMLButtonElement>(null);
+  const [edit, setEdit] = useState<'add' | 'rename' | 'delete'>();
+  const [name, setName] = useState('');
+  useEffect(() => {
+    if (!open) setEdit(undefined);
+  }, [open]);
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const menu = list.current;
+    const selected = menu?.children[pen.active] as HTMLElement | undefined;
+    if (menu && selected) {
+      const offset = selected.getBoundingClientRect().top - menu.getBoundingClientRect().top;
+      if (offset < 0 || offset + selected.offsetHeight > menu.clientHeight) menu.scrollTop += offset;
+    }
+  }, [open, pen.active]);
+  const custom = pen.active >= presets.length;
+  const save = () => {
+    const label = name.trim();
+    if (edit === 'delete') {
+      pen.change({ presets: pen.presets.filter((_, i) => i !== pen.active), active: pen.active - 1 });
+    } else if (!label) return;
+    else if (edit === 'add') {
+      pen.change({
+        presets: [...pen.presets, { label, width: pen.width, color: pen.color }],
+        active: pen.presets.length,
+      });
+      select();
+    } else pen.customize({ label });
+    setEdit(undefined);
+  };
   const select = () => {
     if (!active) choose();
   };
@@ -127,14 +161,79 @@ export function PenOptions({
       >
         <div className="pen-section-title">
           <strong>画笔预设</strong>
-          <button onClick={() => pen.customize(presets[pen.active])}>重置当前笔</button>
+          <div className="pen-preset-actions">
+            {custom ? (
+              <>
+                <button
+                  aria-label="重命名画笔"
+                  onClick={() => {
+                    setName(pen.label);
+                    setEdit('rename');
+                  }}
+                >
+                  <Pencil size={15} />
+                </button>
+                <button aria-label="删除画笔" onClick={() => setEdit('delete')}>
+                  <Trash2 size={15} />
+                </button>
+              </>
+            ) : (
+              <button onClick={() => pen.customize(presets[pen.active])}>重置当前笔</button>
+            )}
+            <button
+              onClick={() => {
+                let n = 1;
+                while (pen.presets.some((p) => p.label === '自定义 ' + n)) n++;
+                setName('自定义 ' + n);
+                setEdit('add');
+              }}
+            >
+              <Plus size={16} />
+              添加画笔
+            </button>
+          </div>
         </div>
-        <div className="pen-presets">
+        {edit && (
+          <form
+            className="pen-name"
+            onSubmit={(e) => {
+              e.preventDefault();
+              save();
+            }}
+          >
+            {edit === 'delete' ? (
+              <span>删除「{pen.label}」？</span>
+            ) : (
+              <input
+                aria-label="画笔名称"
+                placeholder="画笔名称"
+                autoFocus
+                value={name}
+                maxLength={24}
+                onFocus={(e) => e.target.select()}
+                onChange={(e) => setName(e.target.value)}
+              />
+            )}
+            <button type="button" onClick={() => setEdit(undefined)}>
+              取消
+            </button>
+            <button
+              type="submit"
+              className={edit === 'delete' ? 'danger-action' : 'primary-button'}
+              disabled={edit !== 'delete' && !name.trim()}
+            >
+              {edit === 'delete' ? '确认删除' : '保存预设'}
+            </button>
+          </form>
+        )}
+        <div ref={list} className="pen-presets">
           {pen.presets.map((p, i) => (
             <button
-              key={p.label}
+              key={i}
+              title={p.label}
               aria-pressed={i === pen.active}
               onClick={() => {
+                setEdit(undefined);
                 pen.change({ active: i });
                 select();
               }}
@@ -148,7 +247,7 @@ export function PenOptions({
                   strokeWidth={p.width}
                 />
               </svg>
-              {p.label}
+              <span>{p.label}</span>
             </button>
           ))}
         </div>
@@ -167,6 +266,16 @@ export function PenOptions({
               {pen.color === color && <Check size={17} />}
             </button>
           ))}
+          <input
+            className="pen-custom-color"
+            type="color"
+            aria-label="自定义颜色"
+            value={pen.color}
+            onChange={(event) => {
+              pen.customize({ color: event.currentTarget.value.toUpperCase() });
+              select();
+            }}
+          />
         </div>
         <label className="pen-width">
           <span>粗细</span>
@@ -201,7 +310,7 @@ export function PenOptions({
         <button
           className="pen-switch"
           role="switch"
-          aria-label="停笔圈选并引出"
+          aria-label="按住圈线引出"
           aria-checked={pen.hold}
           onClick={() => {
             if (!pen.hold) select();
@@ -209,7 +318,22 @@ export function PenOptions({
           }}
         >
           <span>
-            停笔圈选并引出<small>画圈后停一下，不抬笔直接拖出箭头</small>
+            按住圈线引出<small>画圈抬笔，再按住圈线，选中后拖出箭头</small>
+          </span>
+          <i />
+        </button>
+        <button
+          className="pen-switch"
+          role="switch"
+          aria-label="触控手写"
+          aria-checked={pen.fingerInk}
+          onClick={() => {
+            if (!pen.fingerInk) select();
+            pen.change({ fingerInk: !pen.fingerInk });
+          }}
+        >
+          <span>
+            触控手写<small>开启后可用手指写字，关闭后用手指滚动</small>
           </span>
           <i />
         </button>

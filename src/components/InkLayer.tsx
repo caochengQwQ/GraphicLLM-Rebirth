@@ -1,7 +1,8 @@
-import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef } from 'react';
+import { forwardRef, useImperativeHandle, useLayoutEffect, useRef } from 'react';
 import type { Canvas, InkPoint, InkStroke, Point, Rect } from '../core/types';
+import { DocumentInk } from './DocumentInk';
 import { bounds } from '../core/geometry';
-import { drawInk, inkGeometry, inkPath, inkSurfaceKey, segments } from '../core/ink';
+import { drawInk, inkGeometry, inkPath, segments } from '../core/ink';
 import { DEFAULT_INK_COLOR, SELECTED_INK_COLOR } from '../core/inkColors';
 
 export interface InkLayerHandle {
@@ -14,28 +15,20 @@ interface Props {
   root: React.RefObject<HTMLDivElement | null>;
   rects: Map<string, Rect>;
   selected: string[];
+  hiddenId?: string;
   width: number;
   height: number;
 }
-
-const strokeKey = ({ anchor }: InkStroke) =>
-  anchor && inkSurfaceKey(anchor.sourceId, anchor.kind === 'page' ? anchor.pageIndex : undefined);
-
-const sameRect = (a: Rect | undefined, b: Rect) =>
-  a && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 
 export const InkLayer = forwardRef<InkLayerHandle, Props>(function InkLayer(props, ref) {
   const committed = useRef<HTMLCanvasElement>(null);
   const live = useRef<HTMLCanvasElement>(null);
   const latest = useRef(props);
   latest.current = props;
-  const frame = useRef(0);
+  const documents = useRef(new DocumentInk());
+  const lastLayout = useRef<Props>(undefined);
   const liveFrame = useRef(0);
-  const paths = useRef(new WeakMap<InkStroke, { version: number; paths: Path2D[]; bounds?: Rect }>());
-  const versions = useRef(new Map<string, number>());
-  const revision = useRef(0);
-  const dirty = useRef({ all: true, sources: new Set<string>(), keys: new Set<string>() });
-  const previous = useRef<Props | undefined>(undefined);
+  const paths = useRef(new WeakMap<InkStroke, Path2D>());
   const pending = useRef<{ points: InkPoint[]; color: string; width: number } | undefined>(undefined);
   const edits = useRef<{ hidden: Set<string>; replacements: InkStroke[] }>({
     hidden: new Set(),
@@ -58,65 +51,54 @@ export const InkLayer = forwardRef<InkLayerHandle, Props>(function InkLayer(prop
     return context;
   };
 
-  const paint = () => {
-    if (frame.current) return;
-    frame.current = requestAnimationFrame(() => {
-      frame.current = 0;
-      const { canvas, root, width, height, selected } = latest.current;
-      if (!root.current || !committed.current) return;
-      const layout = dirty.current;
-      const next = new Map<string, number>();
-      for (const stroke of [...canvas.ink, ...edits.current.replacements]) {
-        const key = strokeKey(stroke);
-        if (!key || next.has(key) || !stroke.anchor) continue;
-        const changed = layout.all || layout.keys.has(key) || layout.sources.has(stroke.anchor.sourceId);
-        next.set(key, changed ? ++revision.current : (versions.current.get(key) ?? ++revision.current));
-      }
-      versions.current = next;
-      dirty.current = { all: false, sources: new Set(), keys: new Set() };
-      const context = prepare(committed.current, { x: width, y: height });
-      const geometry = inkGeometry(root.current, canvas);
-      const visible = [
-        ...canvas.ink.filter((stroke) => !edits.current.hidden.has(stroke.id)),
-        ...edits.current.replacements,
-      ];
-      const selectedIds = new Set(selected);
-      const selectionCorners: Point[] = [];
-      for (const stroke of visible) {
-        const key = strokeKey(stroke);
-        const version = key ? (next.get(key) ?? 0) : 0;
-        let cached = paths.current.get(stroke);
-        if (!cached || cached.version !== version) {
-          const parts = segments(stroke, geometry);
-          cached = {
-            version,
-            paths: parts.map((points) => inkPath(points, stroke.width)),
-            bounds: parts.length ? bounds(parts.flat()) : undefined,
-          };
-          paths.current.set(stroke, cached);
+  const paint = (refreshDocuments = true) => {
+    const { canvas, root, width, height, selected, hiddenId } = latest.current;
+    if (!root.current || !committed.current) return;
+    const context = prepare(committed.current, { x: width, y: height });
+    const geometry = inkGeometry(root.current, canvas);
+    const visible = [
+      ...canvas.ink.filter((s) => s.id !== hiddenId && !edits.current.hidden.has(s.id)),
+      ...edits.current.replacements,
+    ];
+    const marked = new Set(selected);
+    if (refreshDocuments) documents.current.sync(visible, geometry, canvas.view.viewport.zoom, marked);
+    const corners: Point[] = [];
+    for (const stroke of visible) {
+      if (!stroke.anchor) {
+        let path = paths.current.get(stroke);
+        if (!path) {
+          path = inkPath(stroke.points, stroke.width);
+          paths.current.set(stroke, path);
         }
-        const marked = selectedIds.has(stroke.id);
-        context.fillStyle = marked ? SELECTED_INK_COLOR : stroke.color;
-        cached.paths.forEach((path) => context.fill(path));
-        if (marked && cached.bounds) {
-          const box = cached.bounds;
-          selectionCorners.push(box, { x: box.x + box.width, y: box.y + box.height });
+        context.fillStyle = marked.has(stroke.id) ? SELECTED_INK_COLOR : stroke.color;
+        context.fill(path);
+      }
+      if (marked.has(stroke.id)) {
+        for (const part of segments(stroke, geometry)) {
+          const box = bounds(part);
+          corners.push(box, { x: box.x + box.width, y: box.y + box.height });
         }
       }
-      if (selectionCorners.length) {
-        const rect = bounds(selectionCorners);
-        const zoom = canvas.view.viewport.zoom;
-        context.strokeStyle = SELECTED_INK_COLOR;
-        context.lineWidth = 1 / zoom;
-        context.setLineDash([5 / zoom, 4 / zoom]);
-        context.strokeRect(rect.x - 8, rect.y - 8, rect.width + 16, rect.height + 16);
-        context.setLineDash([]);
-      }
-    });
+    }
+    if (corners.length) {
+      const rect = bounds(corners);
+      const zoom = canvas.view.viewport.zoom;
+      context.strokeStyle = SELECTED_INK_COLOR;
+      context.lineWidth = 1 / zoom;
+      context.setLineDash([5 / zoom, 4 / zoom]);
+      context.strokeRect(rect.x - 8, rect.y - 8, rect.width + 16, rect.height + 16);
+      context.setLineDash([]);
+    }
   };
 
   const preview = (points?: InkPoint[], color: string = DEFAULT_INK_COLOR, width = 3) => {
     pending.current = points ? { points, color, width } : undefined;
+    if (!points) {
+      cancelAnimationFrame(liveFrame.current);
+      liveFrame.current = 0;
+      if (live.current) prepare(live.current, { x: latest.current.width, y: latest.current.height });
+      return;
+    }
     if (liveFrame.current) return;
     liveFrame.current = requestAnimationFrame(() => {
       liveFrame.current = 0;
@@ -137,67 +119,72 @@ export const InkLayer = forwardRef<InkLayerHandle, Props>(function InkLayer(prop
   }));
 
   useLayoutEffect(() => {
-    const old = previous.current;
-    if (old?.canvas.id !== props.canvas.id) {
-      versions.current.clear();
-      paths.current = new WeakMap();
-      edits.current = { hidden: new Set(), replacements: [] };
-      pending.current = undefined;
-      dirty.current.all = true;
-    } else {
-      if (old.canvas.view.viewport.zoom !== props.canvas.view.viewport.zoom) dirty.current.all = true;
-      for (const [id, rect] of props.rects)
-        if (!sameRect(old.rects.get(id), rect)) dirty.current.sources.add(id);
-      for (const id of old.rects.keys()) if (!props.rects.has(id)) dirty.current.sources.add(id);
-      const priorNodes = new Map(old.canvas.nodes.map((node) => [node.id, node]));
-      for (const node of props.canvas.nodes) {
-        const prior = priorNodes.get(node.id);
-        if (
-          prior?.archivedAt !== node.archivedAt ||
-          prior?.collapsed !== node.collapsed ||
-          old.canvas.view.nodes[node.id] !== props.canvas.view.nodes[node.id]
-        )
-          dirty.current.sources.add(node.id);
-      }
-    }
-    previous.current = props;
-    if (live.current && (old?.width !== props.width || old?.height !== props.height))
-      prepare(live.current, { x: props.width, y: props.height });
-    paint();
+    edits.current = { hidden: new Set(), replacements: [] };
+    preview();
+    return () => {
+      lastLayout.current = undefined;
+      documents.current.clear();
+      cancelAnimationFrame(liveFrame.current);
+      liveFrame.current = 0;
+    };
+  }, [props.canvas.id]);
+
+  // 与视口变换在同一次布局中提交，避免拖动时先移动卡片再补画笔迹。
+  useLayoutEffect(() => {
+    const prev = lastLayout.current;
+    lastLayout.current = props;
+    const old = prev?.canvas.view;
+    const view = props.canvas.view;
+    // 平移和滚动只改变容器在屏幕上的位置，文档内坐标保持不变。
+    const changed =
+      !prev ||
+      !old ||
+      prev.canvas.ink !== props.canvas.ink ||
+      prev.hiddenId !== props.hiddenId ||
+      prev.selected !== props.selected ||
+      old.viewport.zoom !== view.viewport.zoom ||
+      old.dock !== view.dock ||
+      props.rects.size !== prev.rects.size ||
+      [...props.rects].some(([id, rect]) => {
+        const last = prev.rects.get(id);
+        return (
+          rect.width !== last?.width ||
+          rect.height !== last.height ||
+          old.nodes[id]?.pdfZoom !== view.nodes[id]?.pdfZoom ||
+          old.nodes[id]?.rotation !== view.nodes[id]?.rotation
+        );
+      });
+    if (
+      changed ||
+      old?.viewport !== view.viewport ||
+      prev?.width !== props.width ||
+      prev.height !== props.height ||
+      props.selected.length
+    )
+      paint(changed);
   }, [
     props.canvas.id,
     props.canvas.ink,
     props.canvas.view,
     props.rects,
     props.selected,
+    props.hiddenId,
     props.width,
     props.height,
   ]);
 
-  useEffect(() => {
-    const element = props.root.current;
-    if (!element) return;
-    const invalidate = (event: Event) => {
-      if (!(event.target instanceof Element)) return;
-      const id = event.target.closest<HTMLElement>('.node-window')?.dataset.nodeId;
-      if (!id) return;
-      const page =
-        event.type === 'scroll'
-          ? undefined
-          : event.target.closest<HTMLElement>('[data-page-index]')?.dataset.pageIndex;
-      if (page === undefined) dirty.current.sources.add(id);
-      else dirty.current.keys.add(inkSurfaceKey(id, Number(page)));
-      paint();
+  useLayoutEffect(() => {
+    const root = props.root.current;
+    if (!root) return;
+    const scroll = () => {
+      if (latest.current.selected.length) paint();
     };
-    element.addEventListener('scroll', invalidate, true);
-    element.addEventListener('graphicllm:geometry', invalidate);
+    const refresh = () => paint();
+    root.addEventListener('graphicllm:geometry', refresh);
+    root.addEventListener('scroll', scroll, true);
     return () => {
-      element.removeEventListener('scroll', invalidate, true);
-      element.removeEventListener('graphicllm:geometry', invalidate);
-      cancelAnimationFrame(frame.current);
-      cancelAnimationFrame(liveFrame.current);
-      frame.current = 0;
-      liveFrame.current = 0;
+      root.removeEventListener('graphicllm:geometry', refresh);
+      root.removeEventListener('scroll', scroll, true);
     };
   }, [props.root]);
 

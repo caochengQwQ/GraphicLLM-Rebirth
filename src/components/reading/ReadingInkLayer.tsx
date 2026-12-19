@@ -1,15 +1,8 @@
 import { useLayoutEffect, useMemo, useRef, type PointerEvent } from 'react';
-import {
-  drawInk,
-  freezeStroke,
-  hitInk,
-  segments,
-  inkGeometry,
-  inkPath,
-  type InkAttachment,
-  type InkGeometry,
-} from '../../core/ink';
+import { drawInk, hitInk, segments, inkGeometry, type InkAttachment, type InkGeometry } from '../../core/ink';
+import { DocumentInk } from '../DocumentInk';
 import { capturePointer } from '../../services/pencilInput';
+import { findPressedLoop } from '../../core/penLoop';
 import { usePenLoop } from '../usePenLoop';
 import { contains, distance } from '../../core/geometry';
 import { store } from '../../core/store';
@@ -33,20 +26,19 @@ export function useReadingInk(
   pen: PenSettings,
   tool: 'pen' | 'eraser' | undefined,
   readOnly: boolean,
-  onLoop: (surface: HTMLElement, polygon: Point[], drop?: Point) => void,
+  onLoop: (surface: HTMLElement, polygon: Point[], excludeInkId: string, drop?: Point) => boolean,
 ) {
-  const { paper, zoom, width, height, x, top, paperHeight } = view;
+  const { paper, zoom, width, height, x, paperHeight } = view;
   const enabled = !!tool;
   const loop = usePenLoop();
   const erasing = useRef<Erasing>(undefined);
   const repaint = useRef<() => void>(() => {});
-  const committed = useRef<HTMLCanvasElement>(null);
+  const documents = useRef(new DocumentInk());
   const live = useRef<HTMLCanvasElement>(null);
   const pending = useRef<Pending>(undefined);
   const strokes = useMemo(() => canvas.ink.filter((s) => s.anchor?.sourceId === docId), [canvas.ink, docId]);
   const geometry = (sheet: HTMLElement) =>
     inkGeometry(sheet, { ...canvas, view: { ...canvas.view, viewport: { zoom, x: 0, y: 0 } } });
-  const paths = useRef(new WeakMap<InkStroke, Path2D>());
   const prepare = (layer: HTMLCanvasElement) => {
     const ctx = layer.getContext('2d')!;
     const dpr = Math.min(2, devicePixelRatio);
@@ -58,57 +50,28 @@ export function useReadingInk(
     return ctx;
   };
 
-  useLayoutEffect(() => {
-    paths.current = new WeakMap();
-  }, [paperHeight]);
+  useLayoutEffect(() => () => documents.current.clear(), [docId]);
   useLayoutEffect(() => {
     const sheet = paper.current;
-    if (!sheet || !committed.current) return;
+    if (!sheet) return;
     const paint = () => {
-      if (!committed.current) return;
-      const context = prepare(committed.current);
-      const layout = geometry(sheet);
-      for (const stroke of strokes) {
-        if (erasing.current?.removed.has(stroke.id)) continue;
-        let path = paths.current.get(stroke);
-        if (!path) {
-          const raw = freezeStroke(stroke, layout);
-          if (!raw) continue;
-          path = inkPath(raw.points, raw.width);
-          paths.current.set(stroke, path);
-        }
-        context.fillStyle = stroke.color;
-        context.fill(path);
-      }
+      const visible = strokes.filter((s) => s.id !== loop.hiddenId && !erasing.current?.removed.has(s.id));
+      documents.current.sync(visible, geometry(sheet), zoom);
     };
     repaint.current = paint;
-    const reflow = () => {
-      paths.current = new WeakMap();
-      paint();
-    };
     paint();
-    sheet.addEventListener('scroll', reflow, true);
-    sheet.addEventListener('load', reflow, true);
-    sheet.addEventListener('graphicllm:geometry', reflow, true);
+    sheet.addEventListener('load', paint, true);
+    sheet.addEventListener('graphicllm:geometry', paint, true);
     return () => {
-      sheet.removeEventListener('scroll', reflow, true);
-      sheet.removeEventListener('load', reflow, true);
-      sheet.removeEventListener('graphicllm:geometry', reflow, true);
+      sheet.removeEventListener('load', paint, true);
+      sheet.removeEventListener('graphicllm:geometry', paint, true);
     };
-  }, [strokes, paperHeight, zoom, x, top, width, height]);
-
-  const fingerInkEnabled = () => {
-    try {
-      return localStorage.getItem('graphicllm:fingerInk') === '1';
-    } catch {
-      return false;
-    }
-  };
+  }, [strokes, loop.hiddenId, paperHeight, zoom, width, height]);
 
   useLayoutEffect(() => {
     const sheet = paper.current;
     if (!sheet || readOnly) return;
-    const allowFinger = enabled && fingerInkEnabled();
+    const allowFinger = enabled && pen.fingerInk;
     sheet.style.touchAction = allowFinger ? 'none' : '';
     const stylus = (event: TouchEvent) => {
       if (
@@ -122,7 +85,7 @@ export function useReadingInk(
       sheet.style.touchAction = '';
       sheet.removeEventListener('touchstart', stylus);
     };
-  }, [readOnly, enabled]);
+  }, [readOnly, enabled, pen.fingerInk]);
 
   const preview = (stroke?: InkStroke) => {
     if (!live.current) return;
@@ -153,7 +116,7 @@ export function useReadingInk(
       !(
         event.pointerType === 'pen' ||
         (event.pointerType === 'mouse' && enabled && event.button === 0) ||
-        (event.pointerType === 'touch' && enabled && fingerInkEnabled())
+        (event.pointerType === 'touch' && enabled && pen.fingerInk)
       )
     )
       return false;
@@ -185,7 +148,18 @@ export function useReadingInk(
       width: pen.width / zoom,
       color: pen.color,
     };
-    pending.current = { id: event.pointerId, geometry: layout, attached, stroke };
+    const active = { id: event.pointerId, geometry: layout, attached, stroke };
+    pending.current = active;
+    if (pen.hold)
+      loop.press(
+        point,
+        () => {
+          const latest = store.getCanvas(canvas.id);
+          if (pending.current !== active || !latest) return;
+          return findPressedLoop(latest.ink, layout, attached.anchor, point, zoom);
+        },
+        () => preview(),
+      );
     preview(stroke);
     return true;
   };
@@ -200,7 +174,7 @@ export function useReadingInk(
     const active = pending.current;
     if (active?.id !== event.pointerId) return;
     const client = { x: event.clientX, y: event.clientY };
-    if (loop.move(client)) return;
+    if (loop.move(client, event.nativeEvent)) return;
     const samples = event.nativeEvent.getCoalescedEvents?.();
     for (const sample of samples?.length ? samples : [event]) {
       const point = { x: sample.clientX, y: sample.clientY };
@@ -212,24 +186,6 @@ export function useReadingInk(
       }
     }
     preview(active.stroke);
-    if (pen.hold && active.stroke.points.length >= 5 && event.type === 'pointermove') {
-      loop.track(
-        client,
-        () => {
-          const paperRect = paper.current?.getBoundingClientRect();
-          if (!paperRect) return [];
-          return active.stroke.points.map((p) => ({
-            x: paperRect.x + p.x * zoom,
-            y: paperRect.y + p.y * zoom,
-          }));
-        },
-        () => {
-          if (pending.current !== active) return false;
-          preview();
-          return true;
-        },
-      );
-    }
   };
   const complete = (id: number, save: boolean) => {
     const eraser = erasing.current;
@@ -247,9 +203,10 @@ export function useReadingInk(
     const active = pending.current;
     if (active?.id !== id) return;
     pending.current = undefined;
+    const selecting = loop.ready();
     loop.clear();
     preview();
-    if (!save) return;
+    if (!save || selecting) return;
     const stroke = active.geometry.anchor(active.stroke, active.attached);
     if (stroke.anchor)
       store.canvas(canvas.id, (current) => ({ ...current, ink: [...current.ink, stroke] }), '画笔');
@@ -266,20 +223,34 @@ export function useReadingInk(
       if (pull) {
         pending.current = undefined;
         preview();
-        onLoop(active.attached.surface.element, pull.polygon, pull.dragged ? pull.end : undefined);
+        if (
+          store.getCanvas(canvas.id)?.ink.some((s) => s.id === pull.id) &&
+          onLoop(
+            active.attached.surface.element.closest<HTMLElement>('[data-source-surface]') ??
+              active.attached.surface.element,
+            pull.polygon,
+            pull.id,
+            pull.dragged ? pull.end : undefined,
+          )
+        ) {
+          store.canvas(
+            canvas.id,
+            (c) => ({ ...c, ink: c.ink.filter((s) => s.id !== pull.id) }),
+            '再次按住圈选',
+          );
+        }
         return;
       }
     }
     if (event.type === 'pointerup') move(event);
     complete(event.pointerId, event.type === 'pointerup' || event.pointerType === 'pen');
   };
-  return { loop, start, move, finish, committed, live, size: { width, height }, count: strokes.length };
+  return { loop, start, move, finish, live, size: { width, height }, count: strokes.length };
 }
 
 export function ReadingInkLayer({ ink }: { ink: ReturnType<typeof useReadingInk> }) {
   return (
     <div className="reading-ink" aria-hidden="true" data-ink-count={ink.count}>
-      <canvas ref={ink.committed} style={ink.size} />
       <canvas ref={ink.live} style={ink.size} />
     </div>
   );

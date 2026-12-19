@@ -248,3 +248,93 @@ test('阅读中不撤销问题卡，分屏重做时草稿完整且露出在文�
   const dock = (await page.locator('.docked-left').boundingBox())!;
   await expect.poll(async () => (await card.boundingBox())!.x).toBeGreaterThanOrEqual(dock.x + dock.width);
 });
+
+test('画布手写圈选作为引用持久保存并且图片只发送一次', async ({ page }) => {
+  await page.goto('/');
+  await button(page, '新建画布').click();
+  await mockModel(page, '收到手写选区');
+  await button(page, '画笔').click();
+  await pen(page, [
+    [287, 295],
+    [312, 330],
+    [344, 287],
+  ]);
+  const circle = Array.from({ length: 49 }, (_, i) => [
+    315 + 75 * Math.cos((i * Math.PI) / 24),
+    310 + 56 * Math.sin((i * Math.PI) / 24),
+  ]);
+  await pen(page, circle);
+  await page.mouse.move(390, 310);
+  await page.mouse.down();
+  await expect(page.locator('.pen-loop[data-ready=true]')).toBeVisible();
+  await page.mouse.move(720, 370);
+  await page.mouse.up();
+  const ref = page.locator('.reference-chip');
+  await expect(ref).toContainText('手写选区');
+  await expect(page.locator('[data-ink-reference]')).toHaveCount(1);
+  await ref.getByRole('button').click();
+  await expect(page.locator('.selection-preview-image')).toBeVisible();
+  await page.locator('.selection-preview').getByLabel('关闭').click();
+  await page.locator('.question-node textarea').fill('这个符号是什么意思？');
+  await page.reload();
+  await expect(ref.locator('img')).toBeVisible();
+  await mockModel(page, '收到手写选区');
+  await page.locator('.question-node textarea').fill('这个符号是什么意思？');
+  const request = page.waitForRequest('https://model.test/v1/responses');
+  await button(page, '发送').click();
+  const payload = (await request).postData()!;
+  expect(payload).toContain('手写选区');
+  expect(payload).toContain('[FOCUS]');
+  expect(payload.match(/data:image\/png;base64,/g)).toHaveLength(1);
+  await expect(page.locator('.question-node')).toContainText('收到手写选区');
+  await expect(ref.locator('img')).toBeVisible();
+});
+
+test('圈选文档中的文字和手写，引用预览与模型请求同时包含两者', async ({ page }) => {
+  await page.goto('/');
+  await button(page, '新建画布').click();
+  await mockModel(page, '收到原文和笔迹');
+  await button(page, '导入文档').click();
+  await page.locator('dialog input[type=file]').setInputFiles({
+    name: '课堂笔记.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('第一行\n第二行\n第三行\n选中这里\n第五行\n第六行\n第七行\n第八行'),
+  });
+  const surface = page.locator('.node-content .plain-text-content').first();
+  const center = await surface.evaluate((el) => {
+    const text = el.firstChild!;
+    const offset = text.textContent!.indexOf('选中这里');
+    const range = document.createRange();
+    range.setStart(text, offset);
+    range.setEnd(text, offset + 4);
+    const r = range.getBoundingClientRect();
+    return { x: r.left + 35, y: r.top + r.height / 2 };
+  });
+  await button(page, '画笔').click();
+  const { x, y } = center;
+  await pen(page, [
+    [x + 2, y + 8],
+    [x + 12, y + 15],
+    [x + 21, y + 4],
+  ]);
+  await expect(page.locator('.document-ink path')).toHaveCount(1);
+  const circle = Array.from({ length: 49 }, (_, i) => [
+    x + 49 * Math.cos((i * Math.PI) / 24),
+    y + 22 * Math.sin((i * Math.PI) / 24),
+  ]);
+  await pen(page, circle);
+  await page.mouse.move(x + 49, y);
+  await page.mouse.down();
+  await expect(page.locator('.pen-loop[data-ready=true]')).toBeVisible();
+  await page.mouse.move(x + 515, y + 85);
+  await page.mouse.up();
+  const reference = page.locator('.question-node .reference-chip');
+  await expect(reference).toContainText('选中这里');
+  await expect(reference.locator('img')).toBeVisible();
+  await page.locator('.question-node textarea').fill('请看这个标记。');
+  const request = page.waitForRequest('https://model.test/v1/responses');
+  await button(page, '发送').click();
+  const payload = (await request).postData()!;
+  expect(payload.slice(payload.indexOf('[FOCUS]'))).toContain('选中这里');
+  expect(payload.match(/data:image\/png;base64,/g)).toHaveLength(1);
+});

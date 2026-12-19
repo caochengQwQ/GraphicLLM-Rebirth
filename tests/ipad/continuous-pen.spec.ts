@@ -68,7 +68,7 @@ for (const mode of ['画布', '阅读', '分屏']) {
 }
 
 for (const mode of ['画布', '阅读', '分屏']) {
-  test(mode + ' 笔尖轻颤时补全四分之三圈，不抬笔可直接拖出提问', async ({ page }) => {
+  test(mode + ' 画圈抬笔后再按圈线，补全四分之三圈并拖出带引用的提问', async ({ page }) => {
     const { x, y } = await open(page, mode);
     const pane = page.locator(
       mode === '阅读' ? '.reading-scroll' : mode === '分屏' ? '.pdf-scroll' : '.canvas',
@@ -98,14 +98,13 @@ for (const mode of ['画布', '阅读', '分屏']) {
     await expect(layer).toHaveAttribute('data-ink-count', '1');
     await send('down', 2, [points[0]]);
     await send('move', 2, points.slice(1));
+    await page.waitForTimeout(420);
+    await expect(page.locator('.pen-loop')).toHaveCount(0);
     await send('up', 2, [points.at(-1)!]);
     await page.waitForTimeout(420);
     await expect(layer).toHaveAttribute('data-ink-count', '2');
     await expect(page.locator('.pen-loop')).toHaveCount(0);
-    await page.getByRole('button', { name: '撤销', exact: true }).tap();
-    await expect(layer).toHaveAttribute('data-ink-count', '1');
-    await send('down', 3, [points[0]]);
-    await send('move', 3, points.slice(1));
+    await send('down', 3, [[cx + 75, cy, 0.55]]);
     for (let i = 0; i < 11; i++) {
       await send('move', 3, [[cx + 75 + (i % 3) - 1, cy + (i % 2), 0.6]]);
       await page.waitForTimeout(34);
@@ -128,7 +127,14 @@ for (const mode of ['画布', '阅读', '分屏']) {
     const draft = page.locator(mode === '阅读' ? '.reading-popover' : '.question-node');
     await expect(draft).toBeVisible();
     await expect(draft.locator('textarea')).toBeVisible();
-    if (mode === '画布') await expect(draft.locator('.node-attached-image')).toBeVisible();
+    await expect(draft.locator('.reference-chip-image')).toBeVisible();
+    await expect
+      .poll(async () => (await readingState(page)).canvases.at(-1)?.nodes.some((n) => n.kind === 'dialog'))
+      .toBe(true);
+    const node = (await readingState(page)).canvases.at(-1)!.nodes.find((n) => n.kind === 'dialog')!;
+    const citation = mode === '画布' ? node.frozenInputs?.[0] : node.references[0];
+    expect(citation?.selection?.kind).toBe('lasso');
+    expect(citation?.selection?.imageAssetId).toBeTruthy();
     await expect(layer).toHaveAttribute('data-ink-count', '1');
     await page.screenshot({ path: 'tmp/连续落笔/' + mode + '提问.png' });
   });
@@ -137,7 +143,7 @@ test('画笔下拉菜单分别保存预设和圈选开关', async ({ page }) => 
   await open(page, '画布');
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   await button('画笔设置').tap();
-  const hold = page.getByRole('switch', { name: '停笔圈选并引出' });
+  const hold = page.getByRole('switch', { name: '按住圈线引出' });
   await expect(hold).toBeChecked();
   await button('批注').tap();
   await button('墨水颜色 #7C3AED').tap();
@@ -153,13 +159,95 @@ test('画笔下拉菜单分别保存预设和圈选开关', async ({ page }) => 
   expect(Number(width)).toBeLessThan(5);
   await expect(page.locator('.pen-width line')).toHaveAttribute('stroke-width', width);
   await expect(page.locator('.pen-width output')).toHaveText(Number(width).toFixed(2) + ' px');
+  await button('添加画笔').tap();
+  await page.getByLabel('画笔名称').fill('紫色笔');
+  await button('保存预设').tap();
+  await expect(button('紫色笔')).toHaveAttribute('aria-pressed', 'true');
+  const finger = page.getByRole('switch', { name: '触控手写' });
+  await expect(finger).not.toBeChecked();
+  await finger.tap();
   await page.screenshot({ path: 'tmp/连续落笔/画笔菜单.png' });
   await hold.tap();
   await page.reload();
   await button('画笔设置').tap();
   await expect(hold).not.toBeChecked();
-  await expect(button('批注')).toHaveAttribute('aria-pressed', 'true');
+  await expect(finger).toBeChecked();
+  await expect(button('紫色笔')).toHaveAttribute('aria-pressed', 'true');
+  await button('重命名画笔').tap();
+  await page.getByLabel('画笔名称').fill('笔记紫');
+  await button('保存预设').tap();
+  await expect(button('笔记紫')).toBeVisible();
   await expect(slider).toHaveValue(width);
+  await button('删除画笔').tap();
+  await button('确认删除').tap();
+  await expect(button('笔记紫')).toHaveCount(0);
   await button('书写').tap();
   await expect(slider).toHaveValue('3');
+});
+
+for (const mode of ['阅读', '分屏']) {
+  test(mode + ' 文档滚动的每一帧笔迹与原页同位置', async ({ page }) => {
+    const { x, y } = await open(page, mode);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 80, y + 8, { steps: 8 });
+    await page.mouse.up();
+    const path = page.locator('.document-ink path').first();
+    await expect(path).toBeVisible();
+    const gaps = await path.evaluate(async (path) => {
+      const pane = path.closest('.reading-scroll,.pdf-scroll')!;
+      const paper = pane.querySelector('.pdf-page')!;
+      const delta = () => path.getBoundingClientRect().y - paper.getBoundingClientRect().y;
+      const start = delta(),
+        initial = pane.scrollTop;
+      const gaps: number[] = [];
+      for (let i = 1; i <= 18; i++) {
+        pane.scrollTop = initial + i * 6;
+        await new Promise(requestAnimationFrame);
+        gaps.push(Math.abs(delta() - start));
+      }
+      return { max: Math.max(...gaps), moved: pane.scrollTop - initial };
+    });
+    expect(gaps.moved).toBeGreaterThan(80);
+    expect(gaps.max).toBeLessThan(1);
+  });
+}
+
+test('阅读时触控手写切换立即生效，关闭后单指不留笔迹', async ({ page }) => {
+  const { x, y } = await open(page, '阅读');
+  const menu = page.getByRole('button', { name: '画笔设置', exact: true });
+  const toggle = page.getByRole('switch', { name: '触控手写' });
+  const sheet = page.locator('.reading-paper');
+  const drag = () =>
+    page.evaluate(
+      ({ x, y }) => {
+        const target = document.elementFromPoint(x, y)!;
+        for (const [i, type] of ['pointerdown', 'pointermove', 'pointerup'].entries()) {
+          target.dispatchEvent(
+            new PointerEvent(type, {
+              bubbles: true,
+              cancelable: true,
+              pointerType: 'touch',
+              pointerId: 32,
+              clientX: x + 20 * i,
+              clientY: y,
+              buttons: i === 2 ? 0 : 1,
+            }),
+          );
+        }
+      },
+      { x, y },
+    );
+  await menu.tap();
+  await toggle.tap();
+  await menu.tap();
+  await expect(sheet).toHaveCSS('touch-action', 'none');
+  await drag();
+  await expect(page.locator('.reading-ink')).toHaveAttribute('data-ink-count', '1');
+  await menu.tap();
+  await toggle.tap();
+  await menu.tap();
+  await expect(sheet).not.toHaveCSS('touch-action', 'none');
+  await drag();
+  await expect(page.locator('.reading-ink')).toHaveAttribute('data-ink-count', '1');
 });

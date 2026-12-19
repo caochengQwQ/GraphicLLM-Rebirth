@@ -144,9 +144,8 @@ export async function modelContext(
         file && kind !== 'whole' && pageIndex !== undefined && pageIndex >= 0 && pageIndex < file.pageCount
           ? { file, pageIndex }
           : undefined;
-      const regionImage =
-        allowImages && (kind === 'rect' || kind === 'lasso') && (selection.imageAssetId || pdfPage);
-      if (regionImage) focus.quote = '';
+      // PDF 截图已经包含原文。文本页的图片仅含圈内批注，原文仍需一并发送。
+      if (allowImages && pdfPage && (kind === 'rect' || kind === 'lasso')) focus.quote = '';
       else if (file && kind !== 'whole') focus.quote = take(info.quote, true);
       return { focus, selection, pdfPage };
     });

@@ -86,15 +86,13 @@ test('handwriting remains attached to the correct page in a continuous document'
     await page.mouse.up();
   };
   const visibleInk = () =>
-    page
-      .locator('.ink-layer canvas')
-      .first()
-      .evaluate((element) => {
-        const canvas = element as HTMLCanvasElement;
-        return [...canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data].some(
-          (value, i) => i % 4 === 3 && value > 0,
-        );
-      });
+    pdf.locator('.document-ink path').evaluateAll((paths) =>
+      paths.some((path) => {
+        const box = path.getBoundingClientRect();
+        const frame = path.closest('.pdf-scroll')!.getBoundingClientRect();
+        return box.width > 0 && box.top < frame.bottom && box.bottom > frame.top;
+      }),
+    );
   await draw(0);
   await expect.poll(visibleInk).toBe(true);
   await pdf.locator('.pdf-scroll').evaluate((element) => {

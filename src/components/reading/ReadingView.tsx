@@ -76,16 +76,30 @@ export function ReadingView({
       onError((error as Error).message);
     }
   };
-  const ink = useReadingInk(view, canvas, doc.id, pen, brush, readOnly, (surface, polygon, drop) => {
-    const sheet = paper.current?.getBoundingClientRect();
-    const source = regionSource(surface, polygon, 'lasso', canvas.ink);
-    if (!source || !sheet) return;
-    const points = polygon.map((p) => ({ x: (p.x - sheet.x) / zoom, y: (p.y - sheet.y) / zoom }));
-    const box = bounds(points);
-    const relativeY = (box.y + box.height / 2) / Math.max(1, view.paperHeight);
-    if (drop) void askLoop(source, relativeY, drop);
-    else setLoopSelection({ source, points, relativeY });
-  });
+  const ink = useReadingInk(
+    view,
+    canvas,
+    doc.id,
+    pen,
+    brush,
+    readOnly,
+    (surface, polygon, excludeInkId, drop) => {
+      const sheet = paper.current?.getBoundingClientRect();
+      const source = regionSource(
+        surface,
+        polygon,
+        'lasso',
+        canvas.ink.filter((s) => s.id !== excludeInkId),
+      );
+      if (!source || !sheet) return false;
+      const points = polygon.map((p) => ({ x: (p.x - sheet.x) / zoom, y: (p.y - sheet.y) / zoom }));
+      const box = bounds(points);
+      const relativeY = (box.y + box.height / 2) / Math.max(1, view.paperHeight);
+      if (drop) void askLoop(source, relativeY, drop);
+      else setLoopSelection({ source, points, relativeY });
+      return true;
+    },
+  );
   const closeLoose = () => {
     const loose = reading.open.filter((id) => reading.pins[id] === undefined);
     if (loose.length) actions.close(loose);

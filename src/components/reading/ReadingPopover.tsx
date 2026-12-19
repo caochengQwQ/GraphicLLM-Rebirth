@@ -4,6 +4,7 @@ import { placeReadingPopover, READING_POPOVER_WIDTH } from '../../core/reading';
 import { store, useNode, useNodeDraft, useNodeRun } from '../../core/store';
 import { MODEL_REQUIRED, type Point, type ReadingViewState } from '../../core/types';
 import { Markdown } from '../Markdown';
+import { SelectionPreview } from '../canvas/ReferenceChip';
 import { AssetImage } from '../AssetImage';
 import { useStickyBottomScroll } from '../useStickyBottomScroll';
 import { readingColor, type Anchor } from './ReadingPaper';
@@ -60,7 +61,8 @@ export function ReadingPopover({
   const placeholder = dialog.turns.length ? '继续追问…' : '输入问题…';
   const blocked = readOnly || !!run || dialog.turns.some((t) => t.status === 'error');
   const canSend = !blocked && configured && draft?.text.trim();
-  const currentSourceId = dialog.references.find((ref) => ref.id === anchor.referenceId)?.sourceId;
+  const currentReference = dialog.references.find((ref) => ref.id === anchor.referenceId);
+  const currentSourceId = currentReference?.sourceId;
   const otherSources = new Set(
     dialog.references.map((ref) => ref.sourceId).filter((sid) => sid && sid !== currentSourceId),
   );
@@ -179,6 +181,15 @@ export function ReadingPopover({
           <X size={16} />
         </button>
       </header>
+      {currentReference && currentReference.selection.kind !== 'whole' && (
+        <div className="reference-list">
+          <SelectionPreview
+            id={currentReference.id}
+            title={store.get().document.nodesById[currentReference.sourceId]?.title ?? '引用选区'}
+            selection={currentReference.selection}
+          />
+        </div>
+      )}
       {edge && (
         <button className="reading-jump" onClick={onJump}>
           {edge === 'above' ? '原文在上方 · 点此跳回' : '原文在下方 · 点此跳回'}

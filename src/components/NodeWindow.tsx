@@ -43,7 +43,7 @@ import { PdfView } from './PdfView';
 import { FloatingMenu } from './FloatingMenu';
 import type { ReferenceHighlight } from '../core/references';
 import { NodeMaterial } from './canvas/NodeMaterial';
-import { ReferenceChip, ReferenceContent } from './canvas/ReferenceChip';
+import { ReferenceChip, SelectionPreview } from './canvas/ReferenceChip';
 import { useReadingPosition } from '../services/readingPosition';
 import { useStickyBottomScroll } from './useStickyBottomScroll';
 import { AssetImage } from './AssetImage';
@@ -413,9 +413,12 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
           {node.frozenInputs?.map(
             (block) =>
               block.selection && (
-                <div key={block.id} className="reference-chip" data-citation-id={block.id}>
-                  <ReferenceContent title={block.sourceTitle} selection={block.selection} />
-                </div>
+                <SelectionPreview
+                  key={block.id}
+                  id={block.id}
+                  title={block.sourceTitle}
+                  selection={block.selection}
+                />
               ),
           )}
         </div>

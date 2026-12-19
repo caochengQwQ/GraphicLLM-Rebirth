@@ -228,28 +228,8 @@ test('an archived upstream source links to the archive entry', async ({ page }) 
 });
 
 async function inkCenter(layer: Locator) {
-  return layer.evaluate((element) => {
-    const canvas = element as HTMLCanvasElement;
-    const context = canvas.getContext('2d')!;
-    const { width, height } = canvas;
-    const { data } = context.getImageData(0, 0, width, height);
-    const rect = canvas.getBoundingClientRect();
-    let x = 0;
-    let y = 0;
-    let count = 0;
-    for (let i = 3; i < data.length; i += 4) {
-      if (data[i] < 120) continue;
-      const pixel = (i - 3) / 4;
-      x += pixel % width;
-      y += Math.floor(pixel / width);
-      count++;
-    }
-    if (count)
-      return {
-        x: rect.x + ((x / count) * rect.width) / width,
-        y: rect.y + ((y / count) * rect.height) / height,
-      };
-  });
+  const r = await layer.boundingBox();
+  return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : undefined;
 }
 
 test('text ink stays within four CSS pixels of its character after reflow and another turn', async ({
@@ -268,7 +248,7 @@ test('text ink stays within four CSS pixels of its character after reflow and an
   await mockModel(page, 'The next answer leaves the existing text anchored.');
   const card = page.locator('[data-node-id="branch"]');
   const paragraph = card.locator('.dialog-turn').first().locator('.node-content p');
-  const layer = page.locator('.ink-layer canvas').first();
+  const layer = card.locator('.document-ink path').first();
   const glyph = await glyphAt(paragraph, answer.indexOf('with', 100) + 2);
   const point = { x: glyph.x + glyph.width * 0.35, y: glyph.y + glyph.height / 2 };
   await page.getByRole('button', { name: '画笔', exact: true }).click();
@@ -386,11 +366,11 @@ test('a two-stroke arrow first undoes to its original ink then removes both stro
   await expect(page.locator('.ink-layer')).toHaveAttribute('data-ink-count', '0');
 });
 
-test('a paused closed stroke becomes a selection and the correction keeps the ink', async ({ page }) => {
+test('抬笔后再按住已有圈线转成选区，纠正操作恢复原笔迹', async ({ page }) => {
   await loadReadingWorkspace(page, workspaceFixture());
   await page.getByRole('button', { name: '画笔', exact: true }).click();
   await page.getByRole('button', { name: '画笔设置', exact: true }).click();
-  await expect(page.getByRole('switch', { name: '停笔圈选并引出' })).toBeChecked();
+  await expect(page.getByRole('switch', { name: '按住圈线引出' })).toBeChecked();
   await page.getByRole('button', { name: '画笔设置', exact: true }).click();
   const surface = (await page.locator('[data-node-id="reading-notes"] .node-content').boundingBox())!;
   const points = Array.from({ length: 27 }, (_, i) => ({
@@ -400,10 +380,16 @@ test('a paused closed stroke becomes a selection and the correction keeps the in
   await page.mouse.move(points[0].x, points[0].y);
   await page.mouse.down();
   for (const point of points.slice(1)) await page.mouse.move(point.x, point.y);
+  await page.waitForTimeout(420);
+  await expect(page.locator('.pen-loop')).toHaveCount(0);
+  await page.mouse.up();
+  await page.mouse.move(points[13].x, points[13].y);
+  await page.mouse.down();
+  await expect(page.locator('.pen-loop[data-ready=true]')).toBeVisible();
+  await page.mouse.up();
   const keep = page.getByRole('button', { name: '保留为笔迹', exact: true });
   await expect(keep).toBeVisible();
   await expect(page.locator('.selection-popover')).toBeVisible();
-  await page.mouse.up();
   await keep.click();
   await expect(keep).toHaveCount(0);
   await expect(page.locator('.selection-popover')).toHaveCount(0);
