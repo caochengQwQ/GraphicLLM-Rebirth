@@ -39,7 +39,7 @@ import {
   type Reference,
 } from '../../core/types';
 import { findSurface, selectionRects } from '../../services/selection';
-import { EdgeInspector, useEdgeDisplayPrefs } from './EdgeInspector';
+import { EdgeInspector, annotationScale, useEdgeDisplayPrefs } from './EdgeInspector';
 import type { DockingView } from './useDockingView';
 import type { AnchorField } from './useLayoutDrag';
 import type { PointerRouter } from './usePointerRouter';
@@ -289,13 +289,19 @@ export function measureEdge(view: DockingView, edge: VisibleEdge) {
     if (end > x) occluders.push({ ...nr, x, width: end - x });
   }
   const mid = curvePointAt(from, to, 0.5, route, from.dir, toDir);
-  const labelPos =
+  const labelAnchor =
     edge.reference.labelT === undefined
       ? mid
       : curvePointAt(from, to, edge.reference.labelT, route, from.dir, toDir);
+  // 缩到很小时让短连线的注释让开两个端点，并保留中间控制点的触控区域。
+  const lift = edge.reference.label
+    ? Math.max(22 * annotationScale(zoom), 42 - Math.hypot(to.x - from.x, to.y - from.y) * zoom * 0.12)
+    : 0;
+  const labelPos = { x: labelAnchor.x, y: labelAnchor.y - lift / zoom };
   return {
     edge,
     ink,
+    labelAnchor,
     from,
     to,
     toDir,
@@ -308,6 +314,60 @@ export function measureEdge(view: DockingView, edge: VisibleEdge) {
     occluders,
     labelPos,
   };
+}
+
+// SVG 的父组已有画布缩放，这里只补偿超过上下限的部分。
+function EdgeLabel({
+  text,
+  position,
+  zoom,
+  onPointerDown,
+  span,
+  room,
+}: {
+  text: string;
+  position: Point;
+  zoom: number;
+  span: number;
+  room: number;
+  onPointerDown: (event: PointerEvent) => void;
+}) {
+  const node = useRef<SVGTextElement>(null);
+  const [width, setWidth] = useState(54);
+  const limit = Math.max(
+    48,
+    Math.min(180, Math.floor(Math.min(span * zoom - 24, room * 2 - 10) / annotationScale(zoom)) - 20),
+  );
+  useLayoutEffect(() => {
+    const el = node.current!;
+    el.textContent = text;
+    if (el.getComputedTextLength() > limit) {
+      const chars = Array.from(text);
+      let low = 0,
+        high = chars.length;
+      while (low < high) {
+        const mid = Math.ceil((low + high) / 2);
+        el.textContent = chars.slice(0, mid).join('') + '…';
+        if (el.getComputedTextLength() <= limit) low = mid;
+        else high = mid - 1;
+      }
+      el.textContent = chars.slice(0, low).join('') + '…';
+    }
+    setWidth(Math.max(54, Math.ceil(el.getComputedTextLength()) + 20));
+  }, [text, limit]);
+  return (
+    <g
+      className="edge-label-pill"
+      data-controls
+      aria-label={text}
+      transform={`translate(${position.x} ${position.y}) scale(${annotationScale(zoom) / zoom})`}
+      onPointerDown={onPointerDown}
+    >
+      <title>{text}</title>
+      <rect x={-width / 2} y={-12} width={width} height={24} rx={12} />
+      <text ref={node} y={4} textAnchor="middle" />
+    </g>
+  );
 }
 
 export function EdgeLayer({
@@ -409,6 +469,7 @@ export function EdgeLayer({
       if (!moved && Math.hypot(e.clientX - startX, e.clientY - startY) < 4) return;
       moved = true;
       const world = view.toWorld({ x: e.clientX, y: e.clientY });
+      world.y += item.labelAnchor.y - item.labelPos.y;
       const nextT = nearestCurveT(item.from, item.to, world, item.route, item.from.dir, item.toDir);
       updateReference(item.edge.to.id, item.edge.reference.id, { labelT: nextT });
     };
@@ -421,6 +482,7 @@ export function EdgeLayer({
     window.addEventListener('pointerup', onUp);
   };
   const v = canvas.view.viewport;
+  const screen = (p: Point) => ({ x: p.x * v.zoom + v.x, y: p.y * v.zoom + v.y });
   const zIndex = edgePrefs.edgeOnTop ? 5 : 0;
   const editingItem = editingEdgeId ? measured.find((m) => m.edge.id === editingEdgeId) : undefined;
   return (
@@ -461,7 +523,7 @@ export function EdgeLayer({
           const d = curve(from, to, route, from.dir, toDir);
           const markerId = edge.reference.color ? `custom-arrow-${edge.id}` : `reference-arrow-${slot}`;
           const edgeText = edge.reference.label?.trim();
-          const pillW = edgeText ? Math.min(200, Math.max(54, edgeText.length * 13 + 22)) : 0;
+
           return (
             <g
               key={edge.id}
@@ -547,12 +609,14 @@ export function EdgeLayer({
                   );
                 })}
               {edgeText && (
-                <g className="edge-label-pill" data-controls onPointerDown={(e) => startLabelDrag(e, item)}>
-                  <rect x={labelPos.x - pillW / 2} y={labelPos.y - 12} width={pillW} height="24" rx="12" />
-                  <text x={labelPos.x} y={labelPos.y + 4} textAnchor="middle">
-                    {edgeText}
-                  </text>
-                </g>
+                <EdgeLabel
+                  position={labelPos}
+                  span={spanLen}
+                  room={Math.min(screen(labelPos).x, view.size.width - screen(labelPos).x)}
+                  zoom={v.zoom}
+                  text={edgeText}
+                  onPointerDown={(e) => startLabelDrag(e, item)}
+                />
               )}
               {!readOnly && edge.collapsedIds.length > 0 && (
                 <g
@@ -577,11 +641,27 @@ export function EdgeLayer({
       </svg>
       {!readOnly && editingItem && (
         <EdgeInspector
-          x={Math.max(
-            12,
-            Math.min((view.root.current?.clientWidth ?? 1200) - 260, editingItem.mid.x * v.zoom + v.x - 120),
-          )}
-          y={Math.max(56, editingItem.mid.y * v.zoom + v.y - 110)}
+          key={editingItem.edge.id}
+          stage={view.size}
+          zoom={v.zoom}
+          topInset={view.toolbarHeight + 36}
+          anchor={screen(editingItem.labelPos)}
+          avoid={[
+            editingItem.mid,
+            editingItem.from,
+            editingItem.to,
+            ...editingItem.manualWaypoints,
+            ...Array.from({ length: 11 }, (_, i) =>
+              curvePointAt(
+                editingItem.from,
+                editingItem.to,
+                (i + 1) / 12,
+                editingItem.route,
+                editingItem.from.dir,
+                editingItem.toDir,
+              ),
+            ),
+          ].map((p) => screen(p))}
           reference={editingItem.edge.reference}
           defaultColor={referenceColor(referenceColorSlot(editingItem.edge.referenceIndex))}
           prefs={edgePrefs}

@@ -1,6 +1,6 @@
-import { useState, useSyncExternalStore } from 'react';
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { X } from 'lucide-react';
-import type { Reference } from '../../core/types';
+import type { Reference, Point, Rect } from '../../core/types';
 
 const EDGE_PRESET_COLORS = ['#0F766E', '#2563EB', '#D97706', '#E11D48', '#7C3AED', '#475569'];
 
@@ -59,9 +59,57 @@ export function useEdgeDisplayPrefs(): [EdgeDisplayPrefs, (next: EdgeDisplayPref
   return [prefs, saveEdgeDisplayPrefs];
 }
 
+export const annotationScale = (zoom: number) => Math.min(1.15, Math.max(0.72, zoom));
+
+type Size = Pick<Rect, 'width' | 'height'>;
+
+// 先尝试上下两侧，再尝试左右。使用缩放后的实际尺寸，避开注释、端点和曲线。
+function panelPosition(
+  stage: Size,
+  panel: Size,
+  anchor: Point,
+  avoid: Point[],
+  scale: number,
+  topInset: number,
+) {
+  const width = panel.width * scale,
+    height = panel.height * scale;
+  const edge = 8;
+  const gap = 16 * scale + 12;
+  const left = anchor.x - width / 2,
+    top = anchor.y - height / 2;
+  const maxLeft = stage.width - width - edge,
+    maxTop = stage.height - height - edge;
+  const minTop = maxTop >= topInset ? topInset : edge;
+  const candidates = [
+    { x: left, y: anchor.y - height - gap },
+    { x: left, y: Math.max(anchor.y + gap, avoid[0].y + 16) },
+    { x: left, y: anchor.y + gap },
+    { x: anchor.x + 110 * scale + 8, y: top },
+    { x: anchor.x - width - 110 * scale - 8, y: top },
+  ];
+  return candidates
+    .map(({ x, y }) => {
+      const l = Math.max(edge, Math.min(maxLeft, x));
+      const zoomBar = l + width > stage.width - 264 && maxTop > minTop + 70 ? 70 : 0;
+      const t = Math.max(minTop, Math.min(maxTop - zoomBar, y));
+      const covers = (p: Point, dx: number, dy: number) =>
+        p.x > l - dx && p.x < l + width + dx && p.y > t - dy && p.y < t + height + dy;
+      const cost =
+        (covers(anchor, 116, 16) ? 10000 : 0) +
+        avoid.reduce((n, p, i) => n + (covers(p, 10, 10) ? (i < 3 ? 1000 : 50) : 0), 0) +
+        Math.hypot(l - x, t - y);
+      return { left: l, top: t, cost };
+    })
+    .sort((a, b) => a.cost - b.cost)[0];
+}
+
 export interface EdgeInspectorProps {
-  x: number;
-  y: number;
+  anchor: Point;
+  avoid: Point[];
+  stage: Size;
+  topInset: number;
+  zoom: number;
   reference: Reference;
   defaultColor: string;
   prefs: EdgeDisplayPrefs;
@@ -71,8 +119,11 @@ export interface EdgeInspectorProps {
 }
 
 export function EdgeInspector({
-  x,
-  y,
+  anchor,
+  avoid,
+  stage,
+  topInset,
+  zoom,
   reference,
   defaultColor,
   prefs,
@@ -80,6 +131,28 @@ export function EdgeInspector({
   onUpdate,
   onClose,
 }: EdgeInspectorProps) {
+  const panel = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState<Size>({ width: 272, height: 172 });
+  useLayoutEffect(() => {
+    const el = panel.current!;
+    const measure = () =>
+      setSize((old) =>
+        old.width === el.offsetWidth && old.height === el.offsetHeight
+          ? old
+          : { width: el.offsetWidth, height: el.offsetHeight },
+      );
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    measure();
+    return () => observer.disconnect();
+  }, []);
+  // 窄屏上给连线本身留出空间，不让设置框随放大占满视口。
+  const verticalSpace = Math.max(anchor.y - topInset, stage.height - Math.max(anchor.y, avoid[0].y) - 78);
+  const fit = stage.width < 600 || stage.height < 600 ? (verticalSpace - 10) / (size.height + 16) : 1.15;
+  const scale = annotationScale(
+    Math.min(zoom, (stage.width * 0.65) / size.width, (stage.height * 0.38) / size.height, fit),
+  );
+  const { left, top } = panelPosition(stage, size, anchor, avoid, scale, topInset);
   const [label, setLabel] = useState(reference.label ?? '');
   const opacity = reference.opacity ?? 1;
   const activeColor = reference.color ?? defaultColor;
@@ -95,7 +168,16 @@ export function EdgeInspector({
     <div
       className="edge-inspector"
       data-controls
-      style={{ left: x, top: y }}
+      ref={panel}
+      role="group"
+      aria-label="连线设置"
+      style={{
+        left,
+        top,
+        transform: `scale(${scale})`,
+        maxWidth: (stage.width - 16) / scale,
+        maxHeight: (stage.height - 16) / scale,
+      }}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
     >
@@ -106,39 +188,30 @@ export function EdgeInspector({
               key={hex}
               type="button"
               className={`edge-color-dot ${activeColor.toLowerCase() === hex.toLowerCase() ? 'active' : ''}`}
-              style={{ background: hex }}
+              style={{ color: hex }}
+              aria-pressed={activeColor.toLowerCase() === hex.toLowerCase()}
               title={`颜色 ${hex}`}
               aria-label={`连线颜色 ${hex}`}
               onClick={() => onUpdate({ color: hex })}
             />
           ))}
         </div>
-        <label className="edge-inspector-opacity" title="连线透明度">
-          <span>{Math.round(opacity * 100)}%</span>
-          <input
-            type="range"
-            min={0.2}
-            max={1}
-            step={0.05}
-            value={opacity}
-            aria-label="连线透明度"
-            onChange={(e) => onUpdate({ opacity: Number(e.target.value) })}
-          />
-        </label>
         <button type="button" className="icon-button" aria-label="关闭连线设置" onClick={onClose}>
-          <X size={13} />
+          <X size={16} />
         </button>
       </div>
       <div className="edge-inspector-row">
         <input
           type="text"
           className="edge-label-input"
-          placeholder="输入连线注释（如：推导依据）"
+          aria-label="连线注释"
+          placeholder="输入连线注释"
           maxLength={40}
           value={label}
           onChange={(e) => setLabel(e.target.value)}
           onBlur={commitLabel}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
             if (e.key === 'Enter') {
               commitLabel();
               onClose();
@@ -148,15 +221,28 @@ export function EdgeInspector({
           }}
         />
       </div>
+      <label className="edge-inspector-opacity edge-opacity-main" title="连线透明度">
+        <span>透明度</span>
+        <input
+          type="range"
+          min={0.2}
+          max={1}
+          step={0.05}
+          value={opacity}
+          aria-label="连线透明度"
+          onChange={(e) => onUpdate({ opacity: Number(e.target.value) })}
+        />
+        <span>{Math.round(opacity * 100)}%</span>
+      </label>
       <div className="edge-inspector-divider" />
       <div className="edge-inspector-toggles">
-        <label className="edge-toggle">
+        <label className="edge-toggle" title="跨节点重合段自动淡化">
           <input
             type="checkbox"
             checked={prefs.edgeOnTop}
             onChange={(e) => onPrefsChange({ ...prefs, edgeOnTop: e.target.checked })}
           />
-          <span>箭头置顶（跨节点淡化）</span>
+          <span>箭头置顶</span>
         </label>
         <div className="edge-inspector-row">
           <label className="edge-toggle">
