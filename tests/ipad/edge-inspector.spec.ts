@@ -210,3 +210,66 @@ test('单击空白处加点，控制点标签随拖动、增删和刷新保留',
   await page.getByRole('button', { name: '撤销', exact: true }).tap();
   await expect(tag).toHaveAttribute('aria-label', '引理一');
 });
+
+test('控制点标签和整线注释可分别拖到首尾，取消不保存，一次拖动只撤销一次', async ({ page }) => {
+  const { records, target } = edgeWorkspace();
+  target.references[0].label = '整线';
+  target.references[0].routes = [{ x: 350, y: 520, label: '条件' }];
+  await loadReadingWorkspace(page, records);
+  const tag = page.locator('[data-waypoint-label]');
+  const label = page.locator('.edge-label-pill:not([data-waypoint-label])');
+  const line = page.locator('.edge-line');
+  const d = await line.getAttribute('d');
+  const center = async (el: typeof tag) => {
+    const r = (await el.boundingBox())!;
+    return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+  };
+  const original = await center(tag);
+  const [start, end] = await line.evaluate((el) => {
+    const path = el as SVGPathElement;
+    return [0, path.getTotalLength()].map((len) => {
+      const p = path.getPointAtLength(len).matrixTransform(path.getScreenCTM()!);
+      return { x: Math.round(p.x), y: Math.round(p.y) };
+    });
+  });
+  const left = { x: start.x + 10, y: start.y - 58 };
+  const right = { x: end.x - 10, y: end.y + 48 };
+  const pen = async (phase: string, point: typeof left) =>
+    tag.dispatchEvent('pointer' + phase, {
+      pointerType: 'pen',
+      pointerId: 42,
+      isPrimary: true,
+      button: 0,
+      clientX: point.x + 9,
+      clientY: point.y,
+    });
+  await pen('down', original);
+  await pen('move', left);
+  await expect.poll(() => center(tag)).toEqual(left);
+  await pen('cancel', left);
+  await expect.poll(() => center(tag)).toEqual(original);
+  await pen('down', original);
+  await pen('move', left);
+  await pen('up', left);
+  await expect.poll(() => center(tag)).toEqual(left);
+  const before = await center(label);
+  await page.mouse.move(before.x, before.y);
+  await page.mouse.down();
+  await page.mouse.move(right.x, right.y, { steps: 10 });
+  await page.mouse.up();
+  await expect.poll(() => center(label)).toEqual(right);
+  await expect(page.locator('.edge-inspector')).toHaveCount(0);
+  await expect(line).toHaveAttribute('d', d!);
+  await page.screenshot({ path: 'tmp/连续落笔/箭头两侧标签.png' });
+  await page.getByRole('button', { name: '撤销', exact: true }).tap();
+  await expect.poll(() => center(label)).toEqual(before);
+  await expect.poll(() => center(tag)).toEqual(left);
+  await page.getByRole('button', { name: '重做', exact: true }).tap();
+  await expect.poll(() => center(label)).toEqual(right);
+  await page.reload();
+  await expect.poll(() => center(tag)).toEqual(left);
+  await expect.poll(() => center(label)).toEqual(right);
+  await expect(line).toHaveAttribute('d', d!);
+  await tag.tap();
+  await expect(page.getByRole('textbox', { name: '控制点标签' })).toHaveValue('条件');
+});

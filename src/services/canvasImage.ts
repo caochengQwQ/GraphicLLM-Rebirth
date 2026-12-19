@@ -4,6 +4,7 @@ import {
   chooseEdgeSides,
   curvePointAt,
   curveSegments,
+  edgeLabelPosition,
   edgePortPoint,
   edgeSideNormal,
 } from '../core/geometry';
@@ -83,13 +84,15 @@ export function encodeCanvasImage(
     const fromDir = edgeSideNormal(ink?.side ?? fromPort?.side ?? (fromRight ? 'right' : 'left'));
     const toDir = edgeSideNormal(toPort?.side ?? (toRight ? 'right' : 'left'));
     const curves = curveSegments(start, end, route, fromDir, toDir);
-    const at = reference.label && curvePointAt(start, end, reference.labelT ?? 0.5, route, fromDir, toDir);
-    const labels = route.flatMap(({ x, y, label }) => {
+    const mid = curvePointAt(start, end, 0.5, route, fromDir, toDir);
+    const at = reference.label && edgeLabelPosition(start, curves, reference, { x: mid.x, y: mid.y - 22 }, 1);
+    const labels = route.flatMap((wp) => {
+      const { x, y, label } = wp;
       if (!label) return [];
       const below = at && Math.abs(at.x - x) < 180 && Math.abs(at.y - y) < 55;
-      return [{ x, y: y + (below ? 30 : -30), label }];
+      return [{ ...edgeLabelPosition(start, curves, wp, { x, y: y + (below ? 30 : -30) }, 1), label }];
     });
-    if (at && reference.label) labels.push({ x: at.x, y: at.y - 22, label: reference.label });
+    if (at && reference.label) labels.push({ ...at, label: reference.label });
     return [
       {
         start,

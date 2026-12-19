@@ -7,6 +7,8 @@ import { clientPoint } from './useDockingView';
 type PressOptions = {
   onTap?: () => void;
   onDrag?: (point: Point) => void;
+  onDrop?: (point: Point) => void;
+  onDragEnd?: () => void;
   onHold?: () => void;
   onDoubleTap?: (point: Point) => void;
   waypoint?: number;
@@ -85,6 +87,7 @@ export function useEdgePress(canvasId: string, enabled: boolean) {
     signal.addEventListener('abort', () => {
       window.clearTimeout(timer);
       pending.current = undefined;
+      if (dragging) options.onDragEnd?.();
     });
     let dragging = false;
     const move = (e: globalThis.PointerEvent) => {
@@ -100,7 +103,8 @@ export function useEdgePress(canvasId: string, enabled: boolean) {
       controller.abort();
       // iPad 上触摸和笔不一定合成 dblclick，按同一条线、同一控制点识别双击。
       const point = clientPoint(e);
-      if (dragging || distance(point, origin) > 6) return;
+      if (dragging) return options.onDrop?.(point);
+      if (distance(point, origin) > 6) return;
       if (nativeDoubleClick.current || !options.onDoubleTap) return options.onTap?.();
       const time = e.timeStamp;
       if (

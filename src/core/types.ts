@@ -69,10 +69,18 @@ export interface InkLink {
   from: Point;
 }
 
-export type EdgeWaypoint = Point & { label?: string };
-export const MAX_EDGE_WAYPOINTS = 24;
+export interface EdgeLabelPlacement {
+  /** 曲线上的位置，从起点 0 到终点 1。 */
+  labelT?: number;
+  /** 以标签自身的缩放比例计量相对曲线的偏移。 */
+  labelOffset?: Point;
+}
 
-export interface Reference {
+export type EdgeWaypoint = Point & EdgeLabelPlacement & { label?: string };
+export const MAX_EDGE_WAYPOINTS = 24;
+export const MAX_LABEL_OFFSET = 96;
+
+export interface Reference extends EdgeLabelPlacement {
   inkLink?: InkLink;
   id: string;
   sourceId: string;
@@ -88,8 +96,6 @@ export interface Reference {
   opacity?: number;
   /** 可选连线中间文字注释。 */
   label?: string;
-  /** 可选连线文字注释沿曲线比例位置，范围 [0.05, 0.95]。 */
-  labelT?: number;
 }
 
 export type InputSource = Pick<Reference, 'sourceId' | 'selection' | 'inkLink'>;

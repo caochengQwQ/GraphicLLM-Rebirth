@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { chooseSelectionSide, curvePointAt, nearestCurveT, rectsOverlap } from '../../src/core/geometry';
+import {
+  chooseSelectionSide,
+  curvePointAt,
+  curveSegments,
+  placeEdgeLabel,
+  edgeLabelPosition,
+  nearestCurveT,
+  rectsOverlap,
+} from '../../src/core/geometry';
 
 describe('edge clarity geometry', () => {
   it('evaluates curvePointAt endpoints and midpoint cleanly', () => {
@@ -12,13 +20,40 @@ describe('edge clarity geometry', () => {
     expect(mid.x).toBeLessThan(150);
   });
 
-  it('finds nearestCurveT along the curve within [0.1, 0.9]', () => {
+  it('可以沿曲线一直拖到首尾', () => {
     const from = { x: 0, y: 0 };
     const to = { x: 300, y: 0 };
     const tEarly = nearestCurveT(from, to, { x: 60, y: 0 });
     const tLate = nearestCurveT(from, to, { x: 240, y: 0 });
     expect(tEarly).toBeLessThan(0.35);
     expect(tLate).toBeGreaterThan(0.65);
+    expect(nearestCurveT(from, to, from)).toBe(0);
+    expect(nearestCurveT(from, to, to)).toBe(1);
+  });
+
+  it('多段曲线两侧独立放置标签，拖得过远时限制间距，兼容旧注释', () => {
+    const from = { x: 0, y: 0 },
+      to = { x: 440, y: 0 };
+    const route = [
+      { x: 120, y: 130 },
+      { x: 300, y: -80 },
+    ];
+    const segments = curveSegments(from, to, route);
+    for (const t of [0, 0.04, 0.45, 0.79, 0.99, 1]) {
+      const p = curvePointAt(from, to, t, route);
+      for (const dy of [-42, 42]) {
+        const target = { x: p.x, y: p.y + dy };
+        const pos = placeEdgeLabel(from, segments, target, 1.2);
+        const placed = edgeLabelPosition(from, segments, pos, from, 1.2);
+        expect(placed.x).toBeCloseTo(target.x);
+        expect(placed.y).toBeCloseTo(target.y);
+      }
+    }
+    const straight = curveSegments(from, to);
+    const far = placeEdgeLabel(from, straight, { x: 220, y: 500 }, 1);
+    expect(edgeLabelPosition(from, straight, far, from, 1)).toEqual({ x: 220, y: 96 });
+    const old = edgeLabelPosition(from, straight, { labelT: 0.3 }, { x: 220, y: -22 }, 1);
+    expect(old).toEqual({ ...curvePointAt(from, to, 0.3), y: -22 });
   });
 
   it('detects rectangle overlaps accurately for crossing-node dimming', () => {

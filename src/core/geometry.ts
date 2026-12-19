@@ -1,4 +1,11 @@
-import type { EdgePort, EdgeSide, Point, Rect } from './types';
+import {
+  MAX_LABEL_OFFSET,
+  type EdgeLabelPlacement,
+  type EdgePort,
+  type EdgeSide,
+  type Point,
+  type Rect,
+} from './types';
 
 export const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 export function bounds(points: Point[]): Rect {
@@ -420,8 +427,11 @@ export function curvePointAt(
   fromDir?: EdgeDirection,
   toDir?: EdgeDirection,
 ): Point {
+  return pointOnSegments(from, curveSegments(from, to, route, fromDir, toDir), t);
+}
+
+function pointOnSegments(from: Point, segments: Cubic[], t: number) {
   const clamped = Math.max(0, Math.min(1, t));
-  const segments = curveSegments(from, to, route, fromDir, toDir);
   const segCount = segments.length;
   const scaled = clamped * segCount;
   const idx = Math.min(segCount - 1, Math.floor(scaled));
@@ -443,19 +453,53 @@ export function nearestCurveT(
   fromDir?: EdgeDirection,
   toDir?: EdgeDirection,
 ): number {
-  let bestT = 0.5;
+  return projectCurve(from, curveSegments(from, to, route, fromDir, toDir), target);
+}
+
+// 各段分别采样，再细化最近处。保留首尾候选，短曲线段也能贴近落点。
+function projectCurve(from: Point, segments: Cubic[], target: Point) {
+  const steps = 20 * segments.length;
+  let bestT = 0;
   let bestDist = Infinity;
-  const steps = 28;
-  for (let i = 2; i <= steps - 2; i++) {
-    const t = i / steps;
-    const pt = curvePointAt(from, to, t, route, fromDir, toDir);
-    const d = (pt.x - target.x) ** 2 + (pt.y - target.y) ** 2;
+  const sample = (t: number) => {
+    const p = pointOnSegments(from, segments, t);
+    const d = (p.x - target.x) ** 2 + (p.y - target.y) ** 2;
     if (d < bestDist) {
       bestDist = d;
       bestT = t;
     }
+  };
+  for (let i = 0; i <= steps; i++) sample(i / steps);
+  for (let i = 1; i <= 12; i++) {
+    const center = bestT;
+    const step = 1 / (steps * 2 ** i);
+    sample(Math.max(0, center - step));
+    sample(Math.min(1, center + step));
   }
-  return Math.max(0.1, Math.min(0.9, bestT));
+  return bestT;
+}
+
+export function placeEdgeLabel(from: Point, segments: Cubic[], target: Point, scale: number) {
+  const labelT = projectCurve(from, segments, target);
+  const anchor = pointOnSegments(from, segments, labelT);
+  const offset = delta(anchor, target);
+  const factor = 1 / Math.max(scale, distance(anchor, target) / MAX_LABEL_OFFSET);
+  return { labelT, labelOffset: { x: offset.x * factor, y: offset.y * factor } };
+}
+
+export function edgeLabelPosition(
+  from: Point,
+  segments: Cubic[],
+  placement: EdgeLabelPlacement,
+  fallback: Point,
+  scale: number,
+) {
+  if (placement.labelT === undefined) return fallback;
+  const anchor = pointOnSegments(from, segments, placement.labelT);
+  if (placement.labelOffset) return along(anchor, placement.labelOffset, scale);
+  // 兼容旧版只记录曲线位置的连线注释。
+  const mid = pointOnSegments(from, segments, 0.5);
+  return along(anchor, delta(mid, fallback), 1);
 }
 
 export function rectsOverlap(a: Rect, b: Rect): boolean {

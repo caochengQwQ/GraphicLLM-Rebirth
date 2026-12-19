@@ -1,5 +1,5 @@
 import { READING_PIN_COLORS, READING_ZOOM_MAX, READING_ZOOM_MIN } from '../core/reading';
-import { MAX_EDGE_WAYPOINTS, NODE_MIN_SIZE, type WorkspaceRecords } from '../core/types';
+import { MAX_EDGE_WAYPOINTS, MAX_LABEL_OFFSET, NODE_MIN_SIZE, type WorkspaceRecords } from '../core/types';
 import type { LegacyWorkspace } from './migrations';
 
 export function assert(condition: unknown, message = '工作区文件格式不正确。'): asserts condition {
@@ -19,8 +19,19 @@ export const isHash = (value: unknown): value is string => string(value) && /^[0
 const stableId = (value: unknown): value is string =>
   string(value) && value.length > 0 && !Object.hasOwn(Object.prototype, value);
 const point = (value: unknown) => record(value) && finite(value.x) && finite(value.y);
-const edgeWaypoint = (v: unknown) =>
-  record(v) && point(v) && optional(v.label, (label) => string(label) && label.length <= 80);
+const edgeLabel = (v: { label?: unknown; labelT?: unknown; labelOffset?: unknown }) =>
+  optional(v.label, (label) => string(label) && label.length <= 80) &&
+  optional(v.labelT, (t) => finite(t) && t >= 0 && t <= 1) &&
+  optional(
+    v.labelOffset,
+    (p) =>
+      record(p) &&
+      only(p, 'x y') &&
+      finite(p.x) &&
+      finite(p.y) &&
+      Math.hypot(p.x, p.y) <= MAX_LABEL_OFFSET + 1e-6,
+  );
+const edgeWaypoint = (v: unknown) => record(v) && point(v) && edgeLabel(v);
 const edgePort = (v: unknown) =>
   record(v) &&
   only(v, 'side offset') &&
@@ -350,7 +361,7 @@ export function validateRecords(value: unknown): WorkspaceRecords {
         ref &&
           only(
             ref,
-            'id sourceId selection inkLink route routes fromAnchor toAnchor color opacity label labelT',
+            'id sourceId selection inkLink route routes fromAnchor toAnchor color opacity label labelT labelOffset',
           ) &&
           stableId(ref.id) &&
           !refs.has(ref.id) &&
@@ -364,8 +375,7 @@ export function validateRecords(value: unknown): WorkspaceRecords {
           optional(ref.toAnchor, edgePort) &&
           optional(ref.color, (c) => string(c) && c.length <= 40) &&
           optional(ref.opacity, (v) => finite(v) && v >= 0.1 && v <= 1) &&
-          optional(ref.label, (s) => string(s) && s.length <= 80) &&
-          optional(ref.labelT, (v) => finite(v) && v >= 0.05 && v <= 0.95),
+          edgeLabel(ref),
       );
       refs.add(ref.id);
       validateV2Selection(ref.selection);

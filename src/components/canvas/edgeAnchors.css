@@ -175,10 +175,6 @@
   }
 }
 
-.edge-label-pill[data-waypoint-label] {
-  cursor: pointer;
-}
-
 [data-waypoint] .route-handle {
   stroke-width: 2.25px;
 }

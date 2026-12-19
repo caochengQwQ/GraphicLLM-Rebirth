@@ -18,9 +18,11 @@ import {
   curveSegments,
   curvePointAt,
   edgeAnchor,
+  edgeLabelPosition,
   edgePortPoint,
   edgeSideNormal,
   nearestCurveT,
+  placeEdgeLabel,
   rectsOverlap,
   rotatePoint,
   selectionPortPoint,
@@ -289,19 +291,21 @@ export function measureEdge(view: DockingView, edge: VisibleEdge) {
     if (end > x) occluders.push({ ...nr, x, width: end - x });
   }
   const mid = curvePointAt(from, to, 0.5, route, from.dir, toDir);
-  const labelAnchor =
-    edge.reference.labelT === undefined
-      ? mid
-      : curvePointAt(from, to, edge.reference.labelT, route, from.dir, toDir);
   // 缩到很小时让短连线的注释让开两个端点，并保留中间控制点的触控区域。
   const lift = edge.reference.label
     ? Math.max(22 * annotationScale(zoom), 42 - Math.hypot(to.x - from.x, to.y - from.y) * zoom * 0.12)
     : 0;
-  const labelPos = { x: labelAnchor.x, y: labelAnchor.y - lift / zoom };
+  const labelPos = edgeLabelPosition(
+    from,
+    segments,
+    edge.reference,
+    { x: mid.x, y: mid.y - lift / zoom },
+    annotationScale(zoom) / zoom,
+  );
   return {
     edge,
     ink,
-    labelAnchor,
+    segments,
     from,
     to,
     toDir,
@@ -424,7 +428,9 @@ export function EdgeLayer({
   const updateReference = (
     targetId: string,
     referenceId: string,
-    patch: Partial<Pick<Reference, 'color' | 'opacity' | 'label' | 'labelT' | 'route' | 'routes'>>,
+    patch: Partial<
+      Pick<Reference, 'color' | 'opacity' | 'label' | 'labelT' | 'labelOffset' | 'route' | 'routes'>
+    >,
   ) =>
     store.canvas(canvas.id, (current) => ({
       ...current,
@@ -456,11 +462,40 @@ export function EdgeLayer({
       route: undefined,
     });
   };
-  const dragLabel = (point: Point, item: MeasuredEdge) => {
-    const world = view.toWorld(point);
-    world.y += item.labelAnchor.y - item.labelPos.y;
-    const labelT = nearestCurveT(item.from, item.to, world, item.route, item.from.dir, item.toDir);
-    updateReference(item.edge.to.id, item.edge.reference.id, { labelT });
+  const [preview, setPreview] = useState<{ id: string; waypoint?: number; position: Point }>();
+  const pressLabel = (event: PointerEvent, item: MeasuredEdge, position: Point, waypoint?: number) => {
+    const { edge, from, segments } = item;
+    const start = clientPoint(event);
+    const zoom = canvas.view.viewport.zoom;
+    const scale = annotationScale(zoom) / zoom;
+    // 按下时保留手指与标签中心的距离，拖动只预览，抬起时写入一次历史。
+    const placement = (p: Point) =>
+      placeEdgeLabel(
+        from,
+        segments,
+        {
+          x: position.x + (p.x - start.x) / zoom,
+          y: position.y + (p.y - start.y) / zoom,
+        },
+        scale,
+      );
+    press(event, edge.id, {
+      onTap: waypoint === undefined ? undefined : () => select(edge.id, waypoint),
+      onDrag: (p) =>
+        setPreview({
+          id: edge.id,
+          waypoint,
+          position: edgeLabelPosition(from, segments, placement(p), position, scale),
+        }),
+      onDragEnd: () => setPreview(undefined),
+      onDrop: (p) => {
+        const patch = placement(p);
+        if (waypoint === undefined) return updateReference(edge.to.id, edge.reference.id, patch);
+        const routes = [...waypoints(edge.reference)];
+        routes[waypoint] = { ...routes[waypoint], ...patch };
+        updateReference(edge.to.id, edge.reference.id, { routes, route: undefined });
+      },
+    });
   };
   const v = canvas.view.viewport;
   const screen = (p: Point) => ({ x: p.x * v.zoom + v.x, y: p.y * v.zoom + v.y });
@@ -507,7 +542,9 @@ export function EdgeLayer({
           <EdgeMarker id="arrowhead" color="var(--accent-primary)" />
         </defs>
         {measured.map((item) => {
-          const { edge, from, to, toDir, route, mid, offscreen, occluders, labelPos } = item;
+          const { edge, from, to, toDir, route, mid, offscreen, occluders } = item;
+          const moving = preview?.id === edge.id ? preview : undefined;
+          const labelPos = moving && moving.waypoint === undefined ? moving.position : item.labelPos;
           const slot = referenceColorSlot(edge.referenceIndex);
           const strokeColor = edge.reference.color ?? referenceColor(slot);
           const spanLen = Math.hypot(to.x - from.x, to.y - from.y);
@@ -642,7 +679,16 @@ export function EdgeLayer({
                   Math.abs(wp.y - labelPos.y) * v.zoom < 55;
                 const lift = Math.max(30, 30 * annotationScale(v.zoom));
                 const below = nearLabel || screen(wp).y < view.toolbarHeight + lift + 42;
-                const position = { x: wp.x, y: wp.y + (below ? lift : -lift) / v.zoom };
+                const position =
+                  moving?.waypoint === idx
+                    ? moving.position
+                    : edgeLabelPosition(
+                        from,
+                        item.segments,
+                        wp,
+                        { x: wp.x, y: wp.y + (below ? lift : -lift) / v.zoom },
+                        annotationScale(v.zoom) / v.zoom,
+                      );
                 return (
                   <EdgeLabel
                     key={idx}
@@ -651,8 +697,8 @@ export function EdgeLayer({
                     position={position}
                     zoom={v.zoom}
                     span={220 / v.zoom}
-                    room={Math.min(screen(wp).x, view.size.width - screen(wp).x)}
-                    onPointerDown={(e) => press(e, edge.id, { onTap: () => select(edge.id, idx) })}
+                    room={Math.min(screen(position).x, view.size.width - screen(position).x)}
+                    onPointerDown={(e) => pressLabel(e, item, position, idx)}
                   />
                 );
               })}
@@ -663,7 +709,7 @@ export function EdgeLayer({
                   room={Math.min(screen(labelPos).x, view.size.width - screen(labelPos).x)}
                   zoom={v.zoom}
                   text={edgeText}
-                  onPointerDown={(e) => press(e, edge.id, { onDrag: (point) => dragLabel(point, item) })}
+                  onPointerDown={(e) => pressLabel(e, item, labelPos)}
                 />
               )}
               {!readOnly && edge.collapsedIds.length > 0 && (
