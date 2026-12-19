@@ -45,6 +45,7 @@ import type { ReferenceHighlight } from '../core/references';
 import { NodeMaterial } from './canvas/NodeMaterial';
 import { ReferenceChip, ReferenceContent } from './canvas/ReferenceChip';
 import { useReadingPosition } from '../services/readingPosition';
+import { useStickyBottomScroll } from './useStickyBottomScroll';
 import { AssetImage } from './AssetImage';
 import { Markdown } from './Markdown';
 import { imageFromFile } from '../services/capture';
@@ -234,6 +235,12 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
       observer.disconnect();
     };
   }, [node?.kind, node?.title, questionMatchesTitle]);
+  useStickyBottomScroll(scrollRef, {
+    turns: node?.kind === 'dialog' ? node.turns : undefined,
+    run,
+    contentRef: turnList,
+    initial: 'preserve',
+  });
   if (!node) return null;
   const dialog = node.kind === 'dialog';
   const error = node.turns.some((turn) => turn.status === 'error');

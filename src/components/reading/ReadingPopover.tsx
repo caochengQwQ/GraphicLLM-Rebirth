@@ -5,6 +5,7 @@ import { store, useNode, useNodeDraft, useNodeRun } from '../../core/store';
 import { MODEL_REQUIRED, type Point, type ReadingViewState } from '../../core/types';
 import { Markdown } from '../Markdown';
 import { AssetImage } from '../AssetImage';
+import { useStickyBottomScroll } from '../useStickyBottomScroll';
 import { readingColor, type Anchor } from './ReadingPaper';
 
 export type DialogOptions = {
@@ -105,10 +106,11 @@ export function ReadingPopover({
   useLayoutEffect(() => {
     if (focus) input.current?.focus({ preventScroll: true });
   }, [focus]);
-  useLayoutEffect(() => {
-    const element = turns.current;
-    if (element) element.scrollTop = element.scrollHeight;
-  }, [dialog.turns, run?.streamingAnswer]);
+  useStickyBottomScroll(turns, {
+    turns: dialog.turns,
+    run,
+    initial: 'bottom',
+  });
 
   const move = (event: PointerEvent) => {
     const active = drag.current;

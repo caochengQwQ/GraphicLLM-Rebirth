@@ -1220,6 +1220,7 @@ a {
 .dialog-turns {
   display: grid;
   gap: 16px;
+  overflow-anchor: none;
 }
 
 .dialog-turn {
