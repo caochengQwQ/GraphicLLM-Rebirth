@@ -43,7 +43,7 @@ import { PdfView } from './PdfView';
 import { FloatingMenu } from './FloatingMenu';
 import type { ReferenceHighlight } from '../core/references';
 import { NodeMaterial } from './canvas/NodeMaterial';
-import { ReferenceChip } from './canvas/ReferenceChip';
+import { ReferenceChip, ReferenceContent } from './canvas/ReferenceChip';
 import { useReadingPosition } from '../services/readingPosition';
 import { AssetImage } from './AssetImage';
 import { Markdown } from './Markdown';
@@ -403,16 +403,14 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
               onRemove={() => update({ references: node.references.filter((item) => item.id !== ref.id) })}
             />
           ))}
-          {node.frozenInputs
-            ?.filter((block) => block.selection)
-            .map((block) => (
-              <div key={block.id} className="reference-chip" data-citation-id={block.id}>
-                <span>
-                  {block.sourceTitle}
-                  {block.selection?.quote && <small>{block.selection.quote}</small>}
-                </span>
-              </div>
-            ))}
+          {node.frozenInputs?.map(
+            (block) =>
+              block.selection && (
+                <div key={block.id} className="reference-chip" data-citation-id={block.id}>
+                  <ReferenceContent title={block.sourceTitle} selection={block.selection} />
+                </div>
+              ),
+          )}
         </div>
       ) : null}
       {props.search}

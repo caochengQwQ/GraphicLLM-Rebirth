@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
 import { Pin, PinOff, X } from 'lucide-react';
 import { placeReadingPopover, READING_POPOVER_WIDTH } from '../../core/reading';
 import { store, useNode, useNodeDraft, useNodeRun } from '../../core/store';
-import { MODEL_REQUIRED, type Point } from '../../core/types';
+import { MODEL_REQUIRED, type Point, type ReadingViewState } from '../../core/types';
 import { Markdown } from '../Markdown';
 import { AssetImage } from '../AssetImage';
 import { readingColor, type Anchor } from './ReadingPaper';
@@ -16,6 +16,8 @@ export type DialogOptions = {
 export function ReadingPopover({
   anchor,
   color,
+  side,
+  capsuleYs,
   free,
   edge,
   offsetIndex = 0,
@@ -32,6 +34,8 @@ export function ReadingPopover({
 }: DialogOptions & {
   anchor: Anchor;
   color?: number;
+  side?: ReadingViewState['popoverSide'];
+  capsuleYs: number[];
   free?: Point;
   edge?: 'above' | 'below';
   offsetIndex?: number;
@@ -76,9 +80,16 @@ export function ReadingPopover({
       const base = stage.getBoundingClientRect();
       const rect = tag.getBoundingClientRect();
       const position = placeReadingPopover({
-        tagRect: { left: rect.left - base.left, right: rect.right - base.left, top: rect.top - base.top },
+        tagRect: {
+          left: rect.left - base.left,
+          right: rect.right - base.left,
+          top: rect.top - base.top,
+          height: rect.height,
+        },
+        capsuleYs,
         viewport: { width: stage.clientWidth, height: stage.clientHeight, topInset: 0 },
         popoverSize: element.getBoundingClientRect(),
+        side,
         free: moving ?? free,
         offsetIndex,
         edge,

@@ -102,7 +102,6 @@ export async function modelContext(
     (total, [, file]) => total + estimateTokens(file.overview),
     0,
   );
-  const runTool = createPdfTools(files);
   const urls = new Map<string, Promise<string>>();
   const encode = (hash: string) => {
     const existing = urls.get(hash);
@@ -129,37 +128,42 @@ export async function modelContext(
     return pages;
   };
   const croppedImages = new Map<SourceSelection, Promise<string>>();
-  const build = async (tools: boolean): Promise<ModelContext> => {
+  const build = async (tools: boolean, allowImages: boolean): Promise<ModelContext> => {
     signal.throwIfAborted();
     const take = fileBudget(budget.reserveFiles - localFileTokens);
     const fileEvidence: string[] = [];
     const renderedImages: string[] = [];
-    const focusEntries = (tools || initialTurn ? plan.initialFocuses : []).map(({ info, selection }) => {
+    const focuses = initialTurn
+      ? plan.initialFocuses
+      : plan.initialFocuses.filter(({ selection }) => !allowImages && selection.imageAssetId);
+    const focusEntries = focuses.map(({ info, selection }) => {
       const file = files.get(info.sourceId);
       const focus: ContextFocus = { ...info };
-      if (file && info.kind !== 'whole') focus.quote = take(info.quote, true);
-      return { focus, selection, file };
+      const { pageIndex, kind } = info;
+      const pdfPage =
+        file && kind !== 'whole' && pageIndex !== undefined && pageIndex >= 0 && pageIndex < file.pageCount
+          ? { file, pageIndex }
+          : undefined;
+      const regionImage =
+        allowImages && (kind === 'rect' || kind === 'lasso') && (selection.imageAssetId || pdfPage);
+      if (regionImage) focus.quote = '';
+      else if (file && kind !== 'whole') focus.quote = take(info.quote, true);
+      return { focus, selection, pdfPage };
     });
     const nearby: { sourceId: string; page: DocumentPage }[] = [];
     const sent = new Set<string>();
     const pageKey = (sourceId: string, pageIndex: number) => JSON.stringify([sourceId, pageIndex]);
-    for (const { focus, file, selection } of focusEntries) {
-      const { pageIndex, sourceId, kind } = focus;
-      if (
-        !file ||
-        kind === 'whole' ||
-        pageIndex === undefined ||
-        pageIndex < 0 ||
-        pageIndex >= file.pageCount
-      )
-        continue;
+    for (const { focus, pdfPage, selection } of focusEntries) {
+      if (!pdfPage) continue;
+      const { file, pageIndex } = pdfPage;
+      const { sourceId, kind } = focus;
       const pages = await loadPages(
         file.hash,
         tools ? pageIndex : Math.max(0, pageIndex - 1),
         tools ? pageIndex : Math.min(file.pageCount - 1, pageIndex + 1),
       );
       const page = pages.find((row) => row.pageIndex === pageIndex);
-      if (page?.text && (!tools || kind === 'text' || !selection.imageAssetId)) {
+      if (page?.text && (!allowImages || !tools || kind === 'text' || !selection.imageAssetId)) {
         focus.pageText = take(page.text, true) || undefined;
         if (focus.pageText === page.text) sent.add(pageKey(sourceId, pageIndex));
       }
@@ -167,7 +171,8 @@ export async function modelContext(
         nearby.push(
           ...pages.filter((row) => row.pageIndex !== pageIndex).map((page) => ({ sourceId, page })),
         );
-      if (initialTurn && !selection.imageAssetId && (kind !== 'text' || !page?.text)) {
+      if (!initialTurn) fileEvidence.push(JSON.stringify(focus));
+      if (allowImages && initialTurn && !selection.imageAssetId && (kind !== 'text' || !page?.text)) {
         const pending = croppedImages.get(selection) ?? readPdfImage(file.hash, pageIndex, crop(selection));
         croppedImages.set(selection, pending);
         renderedImages.push(await pending);
@@ -211,7 +216,7 @@ export async function modelContext(
       ).flat();
       const query = [
         question,
-        ...focusEntries.filter(({ file }) => file).map(({ selection }) => selection.quote),
+        ...focusEntries.filter(({ pdfPage }) => pdfPage).map(({ focus }) => focus.quote),
       ].join('\n');
       for (const { source, snippet } of searchDocumentPages(corpus, query))
         appendPassage(source.sourceId, source.pageIndex, snippet);
@@ -225,12 +230,14 @@ export async function modelContext(
         question,
         fileEvidence.length ? [`[FILE PASSAGES]\n${fileEvidence.join('\n')}`] : [],
       ),
-      upstreamImages,
-      turnImages: [...renderedImages, ...turnImages],
+      upstreamImages: allowImages ? upstreamImages : [],
+      turnImages: allowImages ? [...renderedImages, ...turnImages] : [],
       workspaceId,
       firstLayer2BlockId: blocks[0]?.id,
-      runTool,
+      runTool: createPdfTools(files, allowImages),
+      withoutTools: tools && files.size ? () => build(false, allowImages) : undefined,
+      withoutImages: allowImages ? () => build(tools, false) : undefined,
     };
   };
-  return { ...(await build(true)), ...(files.size ? { withoutTools: () => build(false) } : {}) };
+  return build(true, true);
 }

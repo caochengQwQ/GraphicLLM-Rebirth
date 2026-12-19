@@ -315,6 +315,83 @@ it('retries a tool rejection once with local evidence and remembers the base URL
   expect(request(3).tools).toHaveLength(2);
 });
 
+it.each(['chat', 'responses'] as const)(
+  '%s 拒绝图片后保留工具，按服务与模型缓存纯文本回落',
+  async (protocol) => {
+    const config = settings(protocol, `text-only-${protocol}`);
+    const withoutImages = vi.fn(async () => ({ ...context, tail: '选区和整页文本' }));
+    const input = { ...context, upstreamImages: [image], turnImages: [image], withoutImages };
+    const rejection = protocol === 'chat' ? 'Unsupported image_url' : 'unknown variant input_image';
+    fetchMock
+      .mockResolvedValueOnce(new Response(rejection, { status: protocol === 'chat' ? 400 : 422 }))
+      .mockImplementation(async () => answer());
+    for (const provider of [
+      config,
+      { ...config, baseUrl: `${config.baseUrl}/` },
+      { ...config, model: '另一个模型' },
+    ])
+      await generate(provider, 'key', input, signal(), vi.fn());
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(withoutImages).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(request(0))).toContain(image);
+    expect(request(1).tools).toHaveLength(2);
+    expect(JSON.stringify(request(1))).not.toContain('image_url');
+    expect(JSON.stringify(request(1))).toContain('选区和整页文本');
+    expect(request(2)).toEqual(request(1));
+    expect(JSON.stringify(request(3))).toContain(image);
+  },
+);
+
+it.each([true, false])('图片和工具依次被拒绝时保留先前的回落状态，图片优先拒绝为 %s', async (imagesFirst) => {
+  const config = settings('responses', `both-${imagesFirst}`);
+  const imageError = new Response('Model does not support images', { status: 400 });
+  const toolError = new Response('Function tools unsupported', { status: 422 });
+  fetchMock
+    .mockResolvedValueOnce(imagesFirst ? imageError : toolError)
+    .mockResolvedValueOnce(imagesFirst ? toolError : imageError)
+    .mockImplementation(async () => answer());
+  const input = { ...context, turnImages: [image] };
+  await generate(config, 'key', input, signal(), vi.fn());
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+  expect(!!request(1).tools).toBe(imagesFirst);
+  expect(JSON.stringify(request(1)).includes(image)).toBe(!imagesFirst);
+  expect(request(2)).not.toHaveProperty('tools');
+  expect(JSON.stringify(request(2))).not.toContain(image);
+});
+
+it('只有 PDF 工具返回的图片被拒绝时也能回落，保留文本工具', async () => {
+  const config = settings('responses', 'tool-image');
+  const call = () =>
+    events({
+      type: 'response.completed',
+      response: { output: [outputCall('read', 'read_pages', readImage)] },
+    });
+  fetchMock
+    .mockResolvedValueOnce(call())
+    .mockResolvedValueOnce(new Response('Vision not supported', { status: 422 }))
+    .mockResolvedValueOnce(call())
+    .mockResolvedValueOnce(answer());
+  const input = {
+    ...context,
+    runTool: async () => ({ text: '截图', image }),
+    withoutImages: async () => ({ ...context, runTool: async () => ({ text: '页面文本' }) }),
+  };
+  await generate(config, 'key', input, signal(), vi.fn());
+  expect(JSON.stringify(request(1))).toContain(image);
+  expect(request(3).tools).toHaveLength(2);
+  expect(JSON.stringify(request(3))).not.toContain(image);
+  expect(JSON.stringify(request(3))).toContain('页面文本');
+});
+
+it('纯文本重试仍被拒绝时直接返回错误，不再禁用工具', async () => {
+  fetchMock.mockImplementation(async () => new Response('Unsupported input_image', { status: 400 }));
+  const config = settings('responses', 'repeated-image-error');
+  await expect(
+    generate(config, 'key', { ...context, turnImages: [image] }, signal(), vi.fn()),
+  ).rejects.toThrow('400');
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+});
+
 it('sends the hashed cache key only with a first material block on an OpenAI host or preset', async () => {
   const planned = { ...context, workspaceId: 'work', firstLayer2BlockId: 'file' };
   const expected = createHash('sha256').update('work:file').digest('hex').slice(0, 32);

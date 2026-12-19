@@ -11,7 +11,7 @@ export const READING_POPOVER_WIDTH = 340;
 export const READING_POPOVER_MARGIN = 12;
 
 export function defaultReadingView(nodeId: string): ReadingViewState {
-  return { nodeId, zoom: 1, fit: true, scrollTop: 0, pins: {}, open: [], free: {} };
+  return { nodeId, popoverSide: 'right', zoom: 1, fit: true, scrollTop: 0, pins: {}, open: [], free: {} };
 }
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max));
@@ -86,27 +86,36 @@ export function nearestPinnedAnchor<T extends ReadingAnchor>(
 }
 
 export function placeReadingPopover(input: {
-  tagRect: { left: number; right: number; top: number };
+  tagRect: { left: number; right: number; top: number; height?: number };
+  capsuleYs?: number[];
   viewport: { width: number; height: number; topInset: number };
   popoverSize: { width: number; height: number };
+  side?: ReadingViewState['popoverSide'];
   free?: Point;
   offsetIndex?: number;
   edge?: 'above' | 'below';
 }): Point {
-  const { tagRect, viewport, popoverSize, free, offsetIndex = 0, edge } = input;
+  const { tagRect, viewport, popoverSize, side = 'right', free, offsetIndex = 0, edge } = input;
   const maxX = Math.max(READING_POPOVER_MARGIN, viewport.width - popoverSize.width - READING_POPOVER_MARGIN);
   const minY = viewport.topInset + 8;
   const maxY = Math.max(minY, viewport.height - popoverSize.height);
-  const right = tagRect.right + 10;
-  const preferredRight = right <= maxX;
-  const baseX = clamp(
-    free?.x ?? (preferredRight ? right : tagRect.left - popoverSize.width - 10),
-    READING_POPOVER_MARGIN,
-    maxX,
-  );
-  const baseY = clamp(free?.y ?? tagRect.top - 10, minY, maxY);
+  const targetX = side === 'right' ? tagRect.right + 10 : tagRect.left - popoverSize.width - 10;
+  const baseX = clamp(free?.x ?? targetX, READING_POPOVER_MARGIN, maxX);
+  let targetY = tagRect.top - 10;
+  if (!free && tagRect.height && baseX < tagRect.right && baseX + popoverSize.width > tagRect.left) {
+    // 贴边后与胶囊横向重叠时，给当前标签和附近的切换按钮留出空间。
+    const above = tagRect.top - popoverSize.height - 8;
+    let below = tagRect.top + tagRect.height + 8;
+    for (const y of input.capsuleYs ?? []) {
+      const next = y + tagRect.height / 2 + 8;
+      if (next > maxY || next > tagRect.top + popoverSize.height) break;
+      below = Math.max(below, next);
+    }
+    targetY = below > maxY && above >= minY ? above : below;
+  }
+  const baseY = clamp(free?.y ?? targetY, minY, maxY);
   if (free || offsetIndex <= 0) return { x: baseX, y: baseY };
-  const dx = (preferredRight ? -24 : 24) * offsetIndex;
+  const dx = (side === 'right' ? -24 : 24) * offsetIndex;
   const dy = (edge === 'below' ? -32 : 32) * offsetIndex;
   return {
     x: clamp(baseX + dx, READING_POPOVER_MARGIN, maxX),

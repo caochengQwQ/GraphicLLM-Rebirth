@@ -193,8 +193,11 @@ it('validates inherited tool scope, read ranges and schema order before accessin
   expect(statuses).toHaveBeenLastCalledWith('正在查阅《Report》第 1 页…');
 });
 
-it('renders one requested crop through PDFium and limits the longest rendered edge to 1280 pixels', async () => {
-  const bitmap = vi.fn(async (blob: Blob) => ({ ...JSON.parse(await blob.text()), close: vi.fn() }));
+function mockImageRendering() {
+  const bitmap = vi.fn(async (blob: Blob) => ({
+    ...(blob.type === 'image/png' ? { width: 320, height: 160 } : JSON.parse(await blob.text())),
+    close: vi.fn(),
+  }));
   const canvas = {
     width: 0,
     height: 0,
@@ -203,6 +206,11 @@ it('renders one requested crop through PDFium and limits the longest rendered ed
   };
   vi.stubGlobal('createImageBitmap', bitmap);
   vi.stubGlobal('document', { createElement: () => canvas });
+  return { bitmap, canvas };
+}
+
+it('renders one requested crop through PDFium and limits the longest rendered edge to 1280 pixels', async () => {
+  const { bitmap, canvas } = mockImageRendering();
   const runner = createPdfTools(
     new Map([['file-node', { hash: 'pdf-hash', title: 'Report', pageCount: 8 }]]),
   );
@@ -243,8 +251,76 @@ function pdfContext(count: number, selection: 'whole' | 'text', pageIndex = 1) {
   );
   manifests.set(file.assetId, describePdf(file.assetId, count, pages, []));
   storedPages.set(file.assetId, pages);
-  return { prepare, pages };
+  return { prepare, pages, dialog };
 }
+
+it.each(['rect', 'lasso'] as const)(
+  '%s 优先使用选区截图，禁用图片时恢复选区与页文，独立组合工具开关',
+  async (kind) => {
+    const { bitmap } = mockImageRendering();
+    const { prepare, dialog } = pdfContext(6, 'text', 2);
+    dialog.references[0].selection = { kind, pageIndex: 2, quote: '公式文本层', imageAssetId: '截图' };
+    io.getAsset.mockResolvedValue({ hash: '截图', mimeType: 'image/png', data: new ArrayBuffer(1) });
+    const normal = await prepare();
+    expect(normal.turnImages).toEqual(['data:image/png;base64,AQ==']);
+    expect(normal.tail).not.toContain('公式文本层');
+    const local = await normal.withoutTools!();
+    expect(local.turnImages).toEqual(normal.turnImages);
+    expect(local.tail).not.toContain('公式文本层');
+    const text = await normal.withoutImages!();
+    expect(text).toMatchObject({ turnImages: [], upstreamImages: [] });
+    expect(text.tail).toContain('公式文本层');
+    expect(text.tail).toContain('"pageText":"Page 3 content');
+    const args = { source_id: 'file-node', start_page: 3, end_page: 3, mode: 'image' };
+    const result = await text.runTool!('read_pages', JSON.stringify(args), vi.fn());
+    expect(result.image).toBeUndefined();
+    expect(result.text).toContain('Page 3 content');
+    const both = await local.withoutImages!();
+    expect(both).toMatchObject({ turnImages: [], upstreamImages: [] });
+    expect(both.tail).toContain('公式文本层');
+    expect(both.tail).toContain('Page 2 content');
+    expect(both.tail).toContain('Page 3 content');
+    expect((await text.withoutTools!()).tail).toBe(both.tail);
+    expect(bitmap).toHaveBeenCalledTimes(1);
+  },
+);
+
+it('追问回落时将上游截图替换为文件摘录，不重复首轮焦点', async () => {
+  mockImageRendering();
+  const { prepare, dialog } = pdfContext(6, 'text', 2);
+  dialog.references[0].selection = { kind: 'rect', pageIndex: 2, quote: '上游选区', imageAssetId: '截图' };
+  dialog.turns.push({
+    id: '首轮',
+    seq: 1,
+    question: '问题',
+    answer: '回答',
+    status: 'answered',
+    createdAt: '',
+  });
+  io.getAsset.mockResolvedValue({ hash: '截图', mimeType: 'image/png', data: new ArrayBuffer(1) });
+  const normal = await prepare('追问');
+  expect(normal.upstreamImages).toHaveLength(1);
+  const text = await normal.withoutImages!();
+  expect(text).toMatchObject({ upstreamImages: [], turnImages: [] });
+  expect(text.tail).not.toContain('[FOCUS]');
+  expect(text.tail).toContain('[FILE PASSAGES]');
+  expect(text.tail).toContain('上游选区');
+  expect(text.tail).toContain('Page 3 content');
+});
+
+it('没有已存截图时按需裁剪 PDF，文本回落不再裁图', async () => {
+  const { bitmap } = mockImageRendering();
+  const { prepare, dialog } = pdfContext(6, 'text', 2);
+  dialog.references[0].selection = { kind: 'rect', pageIndex: 2, quote: '裁剪区域' };
+  const normal = await prepare();
+  expect(normal.turnImages).toHaveLength(1);
+  expect(normal.tail).not.toContain('裁剪区域');
+  const text = await normal.withoutImages!();
+  expect(text.turnImages).toEqual([]);
+  expect(text.tail).toContain('裁剪区域');
+  expect(text.tail).toContain('Page 3 content');
+  expect(bitmap).toHaveBeenCalledTimes(1);
+});
 
 it('expands an eligible short text PDF only in the fragment context and keeps whole and tool-free references at the overview', async () => {
   const selected = await pdfContext(3, 'text').prepare();

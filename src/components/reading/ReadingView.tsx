@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Minus, PenLine, Plus, Undo2 } from 'lucide-react';
+import { Minus, PanelLeft, PanelRight, PenLine, Plus, Undo2 } from 'lucide-react';
 import { modalOpen, resolveFocusScope } from '../../core/shortcuts';
 import { executeHistoryCommand, store } from '../../core/store';
 import { READING_PAGE_WIDTH } from '../../core/reading';
@@ -57,6 +57,14 @@ export function ReadingView({
   const closeLoose = () => {
     const loose = reading.open.filter((id) => reading.pins[id] === undefined);
     if (loose.length) actions.close(loose);
+  };
+  const finishRegion = (tapped = false) => {
+    setRegion((prev) => {
+      if (!prev?.active) return prev;
+      const { startPaper, endPaper } = prev;
+      if (tapped || Math.hypot(endPaper.x - startPaper.x, endPaper.y - startPaper.y) < 12) return;
+      return { ...prev, active: false };
+    });
   };
   const latestKey = useRef({ zoom, brush, reading, actions, view, readOnly, canvasId: canvas.id });
   latestKey.current = { zoom, brush, reading, actions, view, readOnly, canvasId: canvas.id };
@@ -174,6 +182,23 @@ export function ReadingView({
           <button aria-pressed={reading.fit} onClick={() => updateReading(canvas.id, { fit: !reading.fit })}>
             适应宽度
           </button>
+          <i className="tool-divider" />
+          {(['left', 'right'] as const).map((side) => {
+            const label = side === 'left' ? '浮窗居左' : '浮窗居右';
+            const Icon = side === 'left' ? PanelLeft : PanelRight;
+            return (
+              <button
+                key={side}
+                className="icon-button"
+                title={label}
+                aria-label={label}
+                aria-pressed={(reading.popoverSide ?? 'right') === side}
+                onClick={() => updateReading(canvas.id, { popoverSide: side })}
+              >
+                <Icon size={17} />
+              </button>
+            );
+          })}
         </div>
       </header>
       {find && closeFind && (
@@ -205,6 +230,7 @@ export function ReadingView({
                   tap.current = undefined;
                   const point = { x: event.clientX, y: event.clientY };
                   if (ink.start(event, point)) return;
+                  if (event.isPrimary) tap.current = { id: event.pointerId, ...point };
                   if (!readOnly && !brush && event.button === 0 && paper.current) {
                     const surface = (event.target as Element)?.closest<HTMLElement>('[data-source-surface]');
                     if (surface && (event.altKey || !textAtPoint(surface, point))) {
@@ -226,7 +252,6 @@ export function ReadingView({
                     }
                   }
                   if (region) setRegion(undefined);
-                  tap.current = event.isPrimary ? { id: event.pointerId, ...point } : undefined;
                 }}
                 onPointerMove={(event) => {
                   if (region?.active && region.pointerId === event.pointerId && paper.current) {
@@ -244,35 +269,22 @@ export function ReadingView({
                   ink.finish(event);
                 }}
                 onLostPointerCapture={(event) => {
-                  if (region?.active && region.pointerId === event.pointerId) {
-                    setRegion((prev) =>
-                      prev && Math.hypot(prev.endPaper.x - prev.startPaper.x, prev.endPaper.y - prev.startPaper.y) >= 12
-                        ? { ...prev, active: false }
-                        : undefined,
-                    );
-                  }
+                  if (region?.active && region.pointerId === event.pointerId) finishRegion();
                   ink.finish(event);
                 }}
                 onPointerUp={(event) => {
+                  const start = tap.current;
+                  tap.current = undefined;
+                  const tapped =
+                    start?.id === event.pointerId &&
+                    Math.hypot(event.clientX - start.x, event.clientY - start.y) <= 6;
                   if (region?.active && region.pointerId === event.pointerId) {
                     if (paper.current?.hasPointerCapture(event.pointerId)) {
                       paper.current.releasePointerCapture(event.pointerId);
                     }
-                    setRegion((prev) =>
-                      prev && Math.hypot(prev.endPaper.x - prev.startPaper.x, prev.endPaper.y - prev.startPaper.y) >= 12
-                        ? { ...prev, active: false }
-                        : undefined,
-                    );
-                    return;
-                  }
-                  ink.finish(event);
-                  const start = tap.current;
-                  tap.current = undefined;
-                  if (
-                    start?.id === event.pointerId &&
-                    Math.hypot(event.clientX - start.x, event.clientY - start.y) <= 6
-                  )
-                    closeLoose();
+                    finishRegion(tapped);
+                  } else ink.finish(event);
+                  if (tapped) closeLoose();
                 }}
               >
                 <ReadingPaper doc={doc} scroll={scroll} readOnly={readOnly} />

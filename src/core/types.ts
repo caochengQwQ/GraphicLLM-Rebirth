@@ -168,6 +168,7 @@ export interface NodeViewState {
 
 export interface ReadingViewState {
   nodeId: string;
+  popoverSide?: 'left' | 'right';
   zoom: number;
   fit: boolean;
   scrollTop: number;

@@ -22,7 +22,16 @@ import { readingWorkspace } from '../fixtures/reading';
 
 it('阅读视图默认适应宽度，各文档的悬浮窗状态相互独立', () => {
   const reading = defaultReadingView('left');
-  expect(reading).toEqual({ nodeId: 'left', zoom: 1, fit: true, scrollTop: 0, pins: {}, open: [], free: {} });
+  expect(reading).toEqual({
+    nodeId: 'left',
+    popoverSide: 'right',
+    zoom: 1,
+    fit: true,
+    scrollTop: 0,
+    pins: {},
+    open: [],
+    free: {},
+  });
   reading.open.push('whole');
   expect(defaultReadingView('right').open).toEqual([]);
 });
@@ -75,37 +84,66 @@ it('视口两端的锚点仍可见，边缘胶囊保留颜色并能跳回对应�
   expect(nearestPinnedAnchor(pinned, 'below', 2, 30)).toBeUndefined();
 });
 
-it('悬浮窗优先靠右，空间不足翻到左侧，拖动位置和自动位置均限制在视口中', () => {
-  const input = {
-    tagRect: { left: 510, right: 538, top: 160 },
-    viewport: { width: 900, height: 600, topInset: 50 },
-    popoverSize: { width: READING_POPOVER_WIDTH, height: 240 },
-  };
-  expect(placeReadingPopover(input)).toEqual({ x: 548, y: 150 });
-  expect(placeReadingPopover({ ...input, tagRect: { left: 511, right: 539, top: 20 } })).toEqual({
-    x: 161,
+const popoverInput = {
+  tagRect: { left: 510, right: 538, top: 160 },
+  viewport: { width: 900, height: 600, topInset: 50 },
+  popoverSize: { width: READING_POPOVER_WIDTH, height: 240 },
+};
+
+it.each([
+  [1800, 475, 1350, 110],
+  [1440, 295, 1088, 12],
+  [1280, 215, 928, 12],
+  [760, 36, 408, 12],
+  [364, 23, 12, 12],
+])('视口宽 %i 时浮窗默认靠右，左右空间不足时贴同侧边界', (width, gutter, rightX, leftX) => {
+  const input = { ...popoverInput, viewport: { ...popoverInput.viewport, width } };
+  const tagAt = (x: number) => ({ left: x - 15, right: x + 15, top: 160 });
+  const right = { ...input, tagRect: tagAt(width - gutter) };
+  expect(placeReadingPopover(right)).toEqual({ x: rightX, y: 150 });
+  expect(placeReadingPopover({ ...right, side: 'right' }).x).toBe(rightX);
+  expect(placeReadingPopover({ ...input, tagRect: tagAt(gutter), side: 'left' }).x).toBe(leftX);
+});
+
+it('右侧只差一像素时仍靠右，顶部避开工具栏', () => {
+  expect(placeReadingPopover(popoverInput).x).toBe(548);
+  expect(placeReadingPopover({ ...popoverInput, tagRect: { left: 511, right: 539, top: 20 } })).toEqual({
+    x: 548,
     y: 58,
   });
-  expect(placeReadingPopover({ ...input, viewport: { ...input.viewport, width: 364 } }).x).toBe(12);
+});
+
+it('贴边后纵向避开同侧标签，保留切换对话和跳回原文的入口', () => {
+  const input = {
+    ...popoverInput,
+    tagRect: { left: 730, right: 760, top: 9, height: 30 },
+    capsuleYs: [24, 100, 450],
+  };
+  expect(placeReadingPopover(input)).toEqual({ x: 548, y: 123 });
+  expect(placeReadingPopover({ ...input, free: { x: 548, y: 65 } })).toEqual({ x: 548, y: 65 });
+  const bottom = { left: 100, right: 186, top: 562, height: 30 };
+  expect(placeReadingPopover({ ...input, tagRect: bottom, side: 'left', edge: 'below' })).toEqual({
+    x: 12,
+    y: 314,
+  });
+  const wide = { ...input, viewport: { ...input.viewport, width: 1200 } };
+  expect(placeReadingPopover(wide)).toEqual({ x: 770, y: 58 });
+});
+
+it('同组浮窗从选定侧向内错开，底部浮窗向上错开', () => {
+  const right = { ...popoverInput, tagRect: { left: 730, right: 760, top: 580 }, edge: 'below' } as const;
+  expect(placeReadingPopover(right)).toEqual({ x: 548, y: 360 });
+  expect(placeReadingPopover({ ...right, offsetIndex: 1 })).toEqual({ x: 524, y: 328 });
+  const left = { ...popoverInput, tagRect: { left: 140, right: 170, top: 160 }, side: 'left' } as const;
+  expect(placeReadingPopover(left)).toEqual({ x: 12, y: 150 });
+  expect(placeReadingPopover({ ...left, offsetIndex: 2 })).toEqual({ x: 60, y: 214 });
+});
+
+it.each(['left', 'right'] as const)('浮窗选择 %s 时仍保留手动位置，仅限制在视口内', (side) => {
+  const input = { ...popoverInput, side, offsetIndex: 2 };
   expect(placeReadingPopover({ ...input, free: { x: 75, y: 230 } })).toEqual({ x: 75, y: 230 });
   expect(placeReadingPopover({ ...input, free: { x: -10, y: 0 } })).toEqual({ x: 12, y: 58 });
   expect(placeReadingPopover({ ...input, free: { x: 800, y: 550 } })).toEqual({ x: 548, y: 360 });
-  const below0 = placeReadingPopover({
-    tagRect: { left: 510, right: 538, top: 580 },
-    viewport: { width: 900, height: 600, topInset: 0 },
-    popoverSize: { width: READING_POPOVER_WIDTH, height: 240 },
-    offsetIndex: 0,
-    edge: 'below',
-  });
-  const below1 = placeReadingPopover({
-    tagRect: { left: 510, right: 538, top: 580 },
-    viewport: { width: 900, height: 600, topInset: 0 },
-    popoverSize: { width: READING_POPOVER_WIDTH, height: 240 },
-    offsetIndex: 1,
-    edge: 'below',
-  });
-  expect(below1.y).toBe(below0.y - 32);
-  expect(below1.x).toBe(below0.x - 24);
 });
 
 it('只取同画布未归档对话中第一条匹配文档的引用', () => {
@@ -135,6 +173,10 @@ it('旧视图和包含阅读状态的视图均通过记录校验', () => {
   expect(validateRecords(records)).toBe(records);
   const current = readingRecords();
   expect(validateRecords(current)).toBe(current);
+  current.viewStates[0].reading!.popoverSide = 'left';
+  expect(validateRecords(current)).toBe(current);
+  delete current.viewStates[0].reading!.popoverSide;
+  expect(validateRecords(current)).toBe(current);
   for (const zoom of [0.5, 2.4]) {
     current.viewStates[0].reading = { ...defaultReadingView('left'), zoom, fit: false, scrollTop: 32.5 };
     expect(validateRecords(current)).toBe(current);
@@ -143,6 +185,7 @@ it('旧视图和包含阅读状态的视图均通过记录校验', () => {
 
 it.each([
   ['多余字段', { extra: true }],
+  ['无效浮窗方向', { popoverSide: 'auto' }],
   ['不存在的文档', { nodeId: 'missing' }],
   ['对话充当文档', { nodeId: 'whole' }],
   ['缩放过小', { zoom: 0.49 }],

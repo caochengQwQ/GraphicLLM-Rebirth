@@ -11,7 +11,10 @@ import {
   type ReadingViewState,
 } from '../../core/types';
 
-const remembered = new Map<string, Pick<ReadingViewState, 'pins' | 'free' | 'zoom' | 'fit' | 'scrollTop'>>();
+const remembered = new Map<
+  string,
+  Pick<ReadingViewState, 'pins' | 'free' | 'zoom' | 'fit' | 'scrollTop' | 'popoverSide'>
+>();
 
 export function enterReading(canvasId: string, nodeId: string) {
   store.interact({ activeSelection: undefined, arrowState: { kind: 'idle' }, contextMenu: undefined });
@@ -29,9 +32,7 @@ export function enterReading(canvasId: string, nodeId: string) {
     ? Object.fromEntries(Object.entries(saved.free).filter(([id]) => Object.hasOwn(pins, id)))
     : {};
   const base = defaultReadingView(nodeId);
-  const next: ReadingViewState = saved
-    ? { ...base, zoom: saved.zoom, fit: saved.fit, scrollTop: saved.scrollTop, pins, free }
-    : base;
+  const next: ReadingViewState = saved ? { ...base, ...saved, pins, free } : base;
   store.view(canvasId, (view) => ({ ...view, reading: next }));
 }
 
@@ -70,6 +71,7 @@ export function leaveReading(
   remembered.set(`${canvasId}:${reading.nodeId}`, {
     pins,
     free,
+    popoverSide: reading.popoverSide ?? 'right',
     zoom: reading.zoom,
     fit: reading.fit,
     scrollTop: reading.scrollTop,

@@ -24,7 +24,8 @@ export function ReadingDialogs({
   focus?: string;
   onHover: (id?: string) => void;
 }) {
-  const { pins, open } = reading;
+  const { pins, open, popoverSide = 'right' } = reading;
+  const tagX = popoverSide === 'left' ? view.x : view.x + view.pageWidth;
   const { top, height, zoom, jump } = view;
   const bottom = top + height;
   const [activeId, setActiveId] = useState<string>();
@@ -41,6 +42,7 @@ export function ReadingDialogs({
   );
   const visible = items.filter((item) => item.anchorY >= top && item.anchorY <= bottom);
   const visibleGroups = groupReadingTags(visible);
+  const capsuleYs = visibleGroups.map((group) => group.y - top);
   const groupKeyById = new Map<string, string>();
   for (const group of visibleGroups) {
     const key = `group:${group.items[0].dialogId}`;
@@ -79,7 +81,7 @@ export function ReadingDialogs({
         data-edge={direction}
         style={
           {
-            '--tag-x': view.x + view.pageWidth + 'px',
+            '--tag-x': tagX + 'px',
             '--count': group.length + Number(!!direction),
             top: direction ? undefined : y - top,
           } as CSSProperties
@@ -138,6 +140,8 @@ export function ReadingDialogs({
             {...options}
             anchor={item}
             color={item.colorIndex}
+            side={popoverSide}
+            capsuleYs={capsuleYs}
             free={reading.free[id]}
             edge={edge}
             offsetIndex={offsetById.get(id) ?? 0}

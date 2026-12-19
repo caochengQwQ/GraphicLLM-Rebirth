@@ -464,7 +464,8 @@ export function validateRecords(value: unknown): WorkspaceRecords {
     assert(finite(view.referenceOpacity) && view.referenceOpacity >= 0 && view.referenceOpacity <= 1);
     const { reading } = view;
     if (reading !== undefined) {
-      assert(record(reading) && only(reading, 'nodeId zoom fit scrollTop pins open free'));
+      assert(record(reading) && only(reading, 'nodeId popoverSide zoom fit scrollTop pins open free'));
+      assert(optional(reading.popoverSide, (side) => side === 'left' || side === 'right'));
       const doc = nodes.get(reading.nodeId);
       assert(doc?.canvasId === view.canvasId && doc.kind === 'document');
       assert(

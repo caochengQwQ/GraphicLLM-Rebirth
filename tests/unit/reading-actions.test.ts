@@ -29,6 +29,18 @@ function session(readOnly = false) {
   return { store, writes, id, doc, canvas, view, actions, source };
 }
 
+it('重新进入阅读时恢复浮窗方向，其他文档仍默认靠右', () => {
+  const { id, doc, view, store } = session();
+  updateReading(id, { popoverSide: 'left' });
+  validateRecords(store.records());
+  leaveReading(id);
+  enterReading(id, 'right');
+  expect(view().popoverSide).toBe('right');
+  leaveReading(id);
+  enterReading(id, doc.id);
+  expect(view().popoverSide).toBe('left');
+});
+
 it('阅读中的固定、拖动和切换对话只改变视图，取消固定清除位置', () => {
   const { store, actions, view } = session();
   actions().toggle('whole');

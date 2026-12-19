@@ -60,6 +60,7 @@ export interface ModelContext {
   firstLayer2BlockId?: string;
   runTool?: PdfToolRunner;
   withoutTools?: () => Promise<ModelContext>;
+  withoutImages?: () => Promise<ModelContext>;
 }
 
 export interface RequestStats {
@@ -347,7 +348,12 @@ const IDLE_TIMEOUT = 90_000;
 const MAX_TOOL_ROUNDS = 20;
 const MAX_PARALLEL_CALLS = 4;
 const noTools = new Set<string>();
+const noImages = new Set<string>();
 const noInclude = new Set<string>();
+const unsupportedImages = (detail: string) =>
+  /image_url|input_image|\bvision\b|multimodal|does not support image|image.*(?:not supported|unsupported)|unsupported.*image|unknown variant.*image|\bexpected\b.*\btext\b/i.test(
+    detail,
+  );
 const unsupportedInclude = (detail: string) =>
   /\binclude\b|reasoning\.encrypted_content/i.test(detail) &&
   /unknown|unsupported|not supported|does not support|invalid|unexpected|unrecogni[sz]ed|extra|not (allowed|permitted)/i.test(
@@ -493,14 +499,23 @@ async function complete(
   const includeKey = JSON.stringify([address, settings.model.trim()]);
   let activeContext = context;
   let allowTools = tools && !noTools.has(providerModel);
-  const build = async () =>
-    requestBody(settings, activeContext, {
+  let allowImages = !noImages.has(providerModel);
+  let hasImages = false;
+  const build = async () => {
+    if (!allowTools && activeContext.withoutTools) activeContext = await activeContext.withoutTools();
+    if (!allowImages) {
+      activeContext = activeContext.withoutImages
+        ? await activeContext.withoutImages()
+        : { ...activeContext, upstreamImages: [], turnImages: [] };
+    }
+    hasImages = activeContext.upstreamImages.length > 0 || activeContext.turnImages.length > 0;
+    return requestBody(settings, activeContext, {
       tools: allowTools,
       include: !noInclude.has(includeKey),
       cacheKey: await promptCacheKey(settings, activeContext),
       temperature,
     });
-  if (tools && !allowTools && context.withoutTools) activeContext = await context.withoutTools();
+  };
   let body = await build();
   let rounds = 0;
   while (true) {
@@ -515,18 +530,17 @@ async function complete(
         delete body.include;
         continue;
       }
-      if (
-        allowTools &&
-        [400, 422].includes(error.status) &&
-        /tool|function|unsupported/i.test(error.detail)
-      ) {
+      if (![400, 422].includes(error.status)) throw error;
+      if (unsupportedImages(error.detail)) {
+        if (!allowImages || !hasImages) throw error;
+        noImages.add(providerModel);
+        allowImages = false;
+      } else if (allowTools && /tool|function|unsupported/i.test(error.detail)) {
         noTools.add(providerModel);
         allowTools = false;
-        if (context.withoutTools) activeContext = await context.withoutTools();
-        body = await build();
-        continue;
-      }
-      throw error;
+      } else throw error;
+      body = await build();
+      continue;
     }
     if (onStats) {
       const { promptTokens, cachedTokens } = round;
@@ -546,6 +560,7 @@ async function complete(
     if (round.text) onResetAnswer?.();
     const results = await executeCalls(round.calls, activeContext.runTool, onToolStatus);
     signal.throwIfAborted();
+    hasImages ||= results.some((result) => result.image);
     appendToolRound(body, round, results);
     rounds++;
     if (rounds === MAX_TOOL_ROUNDS) body.tool_choice = 'none';

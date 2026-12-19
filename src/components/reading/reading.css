@@ -43,7 +43,8 @@
   text-align: center;
 }
 
-.reading-controls {
+.reading-controls,
+.reading-controls button {
   flex: none;
 }
 
@@ -58,7 +59,7 @@
   color: var(--accent-primary);
 }
 
-@container (max-width: 580px) {
+@container (max-width: 660px) {
   .reading-toolbar {
     flex-wrap: wrap;
     gap: 4px;
@@ -175,7 +176,7 @@
   display: flex;
   align-items: center;
   width: var(--capsule);
-  left: min(var(--tag-x), calc(100% - var(--capsule) / 2 - 8px));
+  left: clamp(calc(var(--capsule) / 2 + 8px), var(--tag-x), calc(100% - var(--capsule) / 2 - 8px));
   transform: translateX(-50%);
   margin-top: calc((var(--tag-size) + 6px) / -2);
   gap: 4px;

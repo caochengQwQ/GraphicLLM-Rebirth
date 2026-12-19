@@ -31,6 +31,10 @@ test('continuous PDF pages render near the viewport and offscreen citations can 
   await page.getByRole('button', { name: '引出提问' }).click();
   const draft = page.locator('[data-kind=dialog]');
   await expect(draft).toHaveCount(1);
+  const chip = draft.locator('.reference-chip');
+  await expect(chip).toContainText('第 12 页');
+  await expect(chip.locator('small')).toHaveCount(0);
+  await expect(chip.locator('.reference-chip-image')).toBeVisible();
   await expect
     .poll(
       async () =>

@@ -1145,6 +1145,7 @@ a {
 
 .reference-list {
   display: grid;
+  grid-auto-rows: max-content;
   flex: none;
   gap: 4px;
   max-height: 144px;
@@ -1154,6 +1155,7 @@ a {
 
 .reference-chip {
   display: flex;
+  min-width: 0;
   align-items: center;
   gap: var(--node-control-gap);
   min-height: 36px;
@@ -1174,9 +1176,10 @@ a {
 }
 
 .reference-chip > span {
-  padding-inline: 8px;
+  padding: 4px 8px;
 }
 
+.reference-chip > span,
 .reference-chip > button > span:last-child,
 .reference-chip small,
 .node-generation-status {
@@ -1188,6 +1191,17 @@ a {
 .reference-chip small {
   display: block;
   color: var(--text-secondary);
+}
+
+.reference-chip-image {
+  display: block;
+  max-height: 52px;
+  max-width: 100%;
+  object-fit: contain;
+  border-radius: 4px;
+  background: #fff;
+  border: 1px solid var(--border-subtle);
+  margin-top: 4px;
 }
 
 .ref-dot {

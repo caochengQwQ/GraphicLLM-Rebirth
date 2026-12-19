@@ -169,7 +169,10 @@ function isRegion(value: unknown): value is Rect {
   );
 }
 
-export function createPdfTools(sources: ReadonlyMap<string, PdfToolSource>): PdfToolRunner {
+export function createPdfTools(
+  sources: ReadonlyMap<string, PdfToolSource>,
+  allowImages = true,
+): PdfToolRunner {
   return async (name, raw, onStatus) => {
     let args: unknown;
     try {
@@ -213,7 +216,7 @@ export function createPdfTools(sources: ReadonlyMap<string, PdfToolSource>): Pdf
         'Read at most five pages of text or one image, with an optional normalized crop for images.',
       );
     onStatus(`正在查阅《${title}》第 ${start} 页…`);
-    if (mode === 'image') {
+    if (mode === 'image' && allowImages) {
       return {
         text: JSON.stringify({ source_id: args.source_id, page: start, mode }),
         image: await readPdfImage(hash, start - 1, region as Rect | undefined),
