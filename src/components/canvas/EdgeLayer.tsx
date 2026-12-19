@@ -30,6 +30,7 @@ import type { VisibleEdge } from '../../core/graph';
 import { inkRegion, referenceColor, referenceColorSlot, REFERENCE_COLOR_COUNT } from '../../core/references';
 import { store } from '../../core/store';
 import {
+  MAX_EDGE_WAYPOINTS,
   questionDefaultSize,
   type ArrowState,
   type EdgePort,
@@ -39,13 +40,16 @@ import {
   type Reference,
 } from '../../core/types';
 import { findSurface, selectionRects } from '../../services/selection';
-import { EdgeInspector, annotationScale, useEdgeDisplayPrefs } from './EdgeInspector';
-import type { DockingView } from './useDockingView';
+import { EdgeInspector, WaypointInspector, annotationScale, useEdgeDisplayPrefs } from './EdgeInspector';
+import { clientPoint, type DockingView } from './useDockingView';
+import { useEdgePress } from './useEdgePress';
 import type { AnchorField } from './useLayoutDrag';
 import type { PointerRouter } from './usePointerRouter';
 import './edgeAnchors.css';
 
 type Anchor = Point & { clipped: boolean; dir: Point | EdgeDir; selectionBox?: Rect };
+const waypoints = (ref: Reference) => (ref.routes?.length ? ref.routes : ref.route ? [ref.route] : []);
+type MeasuredEdge = NonNullable<ReturnType<typeof measureEdge>>;
 const arrowhead = 'M 0 0 L 9 4.5 L 0 9 L 2.2 4.5 Z';
 const esc = (v: string) =>
   typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(v) : v;
@@ -237,12 +241,8 @@ export function measureEdge(view: DockingView, edge: VisibleEdge) {
         );
   if (!from) return;
   const offset = displayOffset(view.canvas.view, view.bindings, edge.to.id);
-  const rawWaypoints = edge.reference.routes?.length
-    ? edge.reference.routes
-    : edge.reference.route
-      ? [edge.reference.route]
-      : [];
-  const manualWaypoints = rawWaypoints.map((pt) => ({ x: pt.x, y: pt.y + offset }));
+  const rawWaypoints = waypoints(edge.reference);
+  const manualWaypoints = rawWaypoints.map((pt) => ({ ...pt, y: pt.y + offset }));
   // 自定义选区端点只需绕开高亮本身，绕开整个停靠面板会让路径跑到画布外。
   const worldRect = (r: Rect): Rect => ({
     ...view.toWorld(r),
@@ -324,7 +324,9 @@ function EdgeLabel({
   onPointerDown,
   span,
   room,
+  waypoint,
 }: {
+  waypoint?: number;
   text: string;
   position: Point;
   zoom: number;
@@ -358,6 +360,7 @@ function EdgeLabel({
   return (
     <g
       className="edge-label-pill"
+      data-waypoint-label={waypoint}
       data-controls
       aria-label={text}
       transform={`translate(${position.x} ${position.y}) scale(${annotationScale(zoom) / zoom})`}
@@ -383,13 +386,14 @@ export function EdgeLayer({
   edges: VisibleEdge[];
   readOnly: boolean;
   selected: ReadonlySet<string>;
-  anchors?: Pick<PointerRouter, 'startAnchor' | 'clearAnchor' | 'activeAnchor'>;
+  anchors?: Pick<PointerRouter, 'startAnchor' | 'clearAnchor' | 'activeAnchor' | 'insertWaypoint'>;
   startRoute: PointerRouter['startRoute'];
   onArchivedSource: (id: string) => void;
 }) {
   const { canvas } = view;
   const [hovered, setHovered] = useState<string>();
-  const [editingEdgeId, setEditingEdgeId] = useState<string>();
+  const { selection, select, press, finish, nativeDoubleClick } = useEdgePress(canvas.id, !!anchors);
+  const editingEdgeId = selection?.id;
   const [edgePrefs, updateEdgePrefs] = useEdgeDisplayPrefs();
   const hideTimer = useRef<number | undefined>(undefined);
   useLayoutEffect(() => () => window.clearTimeout(hideTimer.current), []);
@@ -404,7 +408,7 @@ export function EdgeLayer({
       hideTimer.current = window.setTimeout(() => setHovered(undefined), 200);
     },
   });
-  const [measured, setMeasured] = useState<NonNullable<ReturnType<typeof measureEdge>>[]>([]);
+  const [measured, setMeasured] = useState<MeasuredEdge[]>([]);
   useLayoutEffect(() => {
     setMeasured(edges.flatMap((edge) => measureEdge(view, edge) ?? []));
   }, [edges, view.display, view.revision]);
@@ -433,58 +437,56 @@ export function EdgeLayer({
           : node,
       ),
     }));
-  const addWaypointAt = (event: MouseEvent, item: NonNullable<ReturnType<typeof measureEdge>>) => {
-    event.stopPropagation();
-    const world = view.toWorld({ x: event.clientX, y: event.clientY });
+  const addWaypointAt = (point: Point, item: MeasuredEdge) => {
+    const world = view.toWorld(point);
     const pt = { x: world.x, y: world.y - item.offset };
-    const base = item.edge.reference.routes?.length
-      ? [...item.edge.reference.routes]
-      : item.edge.reference.route
-        ? [item.edge.reference.route]
-        : [];
+    const base = [...waypoints(item.edge.reference)];
+    if (base.length >= MAX_EDGE_WAYPOINTS) return;
     const t = nearestCurveT(item.from, item.to, world, item.route, item.from.dir, item.toDir);
     const insertIdx = Math.min(base.length, Math.max(0, Math.floor(t * (base.length + 1))));
     base.splice(insertIdx, 0, pt);
     updateReference(item.edge.to.id, item.edge.reference.id, { routes: base, route: undefined });
   };
-  const deleteWaypoint = (item: NonNullable<ReturnType<typeof measureEdge>>, idx: number) => {
-    const base = item.edge.reference.routes?.length
-      ? [...item.edge.reference.routes]
-      : item.edge.reference.route
-        ? [item.edge.reference.route]
-        : [];
+  const deleteWaypoint = (item: MeasuredEdge, idx: number) => {
+    const base = [...waypoints(item.edge.reference)];
+    select(item.edge.id);
     base.splice(idx, 1);
     updateReference(item.edge.to.id, item.edge.reference.id, {
       routes: base.length ? base : undefined,
       route: undefined,
     });
   };
-  const startLabelDrag = (event: PointerEvent, item: NonNullable<ReturnType<typeof measureEdge>>) => {
-    if (readOnly || event.button !== 0) return;
-    event.stopPropagation();
-    const startX = event.clientX;
-    const startY = event.clientY;
-    let moved = false;
-    const onMove = (e: globalThis.PointerEvent) => {
-      if (!moved && Math.hypot(e.clientX - startX, e.clientY - startY) < 4) return;
-      moved = true;
-      const world = view.toWorld({ x: e.clientX, y: e.clientY });
-      world.y += item.labelAnchor.y - item.labelPos.y;
-      const nextT = nearestCurveT(item.from, item.to, world, item.route, item.from.dir, item.toDir);
-      updateReference(item.edge.to.id, item.edge.reference.id, { labelT: nextT });
-    };
-    const onUp = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      if (!moved) setEditingEdgeId(item.edge.id);
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
+  const dragLabel = (point: Point, item: MeasuredEdge) => {
+    const world = view.toWorld(point);
+    world.y += item.labelAnchor.y - item.labelPos.y;
+    const labelT = nearestCurveT(item.from, item.to, world, item.route, item.from.dir, item.toDir);
+    updateReference(item.edge.to.id, item.edge.reference.id, { labelT });
   };
   const v = canvas.view.viewport;
   const screen = (p: Point) => ({ x: p.x * v.zoom + v.x, y: p.y * v.zoom + v.y });
   const zIndex = edgePrefs.edgeOnTop ? 5 : 0;
-  const editingItem = editingEdgeId ? measured.find((m) => m.edge.id === editingEdgeId) : undefined;
+  const activeItem = editingEdgeId ? measured.find((m) => m.edge.id === editingEdgeId) : undefined;
+  const editingItem = selection?.inspect ? activeItem : undefined;
+  const waypoint = selection?.waypoint;
+  const point =
+    waypoint !== undefined && activeItem
+      ? (activeItem.manualWaypoints[waypoint] ??
+        (!activeItem.manualWaypoints.length && waypoint === 0 ? activeItem.mid : undefined))
+      : undefined;
+  const insert = anchors?.insertWaypoint;
+  useLayoutEffect(() => {
+    if (!insert || !activeItem || editingItem) return;
+    insert.current = (p) => addWaypointAt(p, activeItem);
+    return () => {
+      insert.current = undefined;
+    };
+  }, [insert, activeItem, editingItem]);
+  const saveWaypointLabel = (item: MeasuredEdge, index: number, label: string) => {
+    const routes = [...waypoints(item.edge.reference)];
+    const wp = routes[index] ?? { x: item.mid.x, y: item.mid.y - item.offset };
+    routes[index] = { ...wp, label: label || undefined };
+    updateReference(item.edge.to.id, item.edge.reference.id, { routes, route: undefined });
+  };
   return (
     <>
       <svg className="edges-layer" style={{ zIndex }} width="100%" height="100%">
@@ -530,6 +532,7 @@ export function EdgeLayer({
               className={`reference-edge ${selected.has(edge.to.id) || editingEdgeId === edge.id ? 'edge-selected' : ''}`}
               transform={`translate(${v.x} ${v.y}) scale(${v.zoom})`}
               data-edge-id={edge.id}
+              onContextMenu={(event) => event.preventDefault()}
               {...(anchors && hover(edge.id))}
               data-reference-id={edge.reference.id}
               style={
@@ -565,27 +568,48 @@ export function EdgeLayer({
                 markerId={markerId}
                 edgeBounds={item.edgeBounds}
                 occluders={edgePrefs.edgeOnTop ? occluders : []}
+                onPointerDown={(e) =>
+                  press(e, edge.id, { onDoubleTap: (point) => addWaypointAt(point, item) })
+                }
                 onClick={
                   readOnly
                     ? undefined
                     : (e) => {
                         e.stopPropagation();
-                        setEditingEdgeId((prev) => (prev === edge.id ? undefined : edge.id));
+                        if (e.detail === 0 && anchors && !selection?.inspect) select(edge.id);
                       }
                 }
-                onDoubleClick={(e) => addWaypointAt(e, item)}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  if (nativeDoubleClick.current) addWaypointAt(clientPoint(e), item);
+                }}
               />
               {!readOnly &&
                 (item.manualWaypoints.length ? item.manualWaypoints : [mid]).map((wp, idx) => {
                   const manual = item.manualWaypoints.length > 0;
-                  const start = (event: PointerEvent) =>
-                    startRoute(event, edge.to.id, edge.reference.id, idx);
+                  const editPoint = (point: Point) =>
+                    manual ? deleteWaypoint(item, idx) : addWaypointAt(point, item);
+                  const start = (event: PointerEvent) => {
+                    const cancelRoute = startRoute(event, edge.to.id, edge.reference.id, idx);
+                    if (cancelRoute)
+                      press(event, edge.id, {
+                        onTap: manual || editingEdgeId === edge.id ? () => select(edge.id, idx) : undefined,
+                        waypoint: manual ? idx : undefined,
+                        onHold: cancelRoute,
+                        onDoubleTap: editPoint,
+                      });
+                  };
                   const remove = (event: MouseEvent) => {
                     event.stopPropagation();
-                    if (manual) deleteWaypoint(item, idx);
+                    if (nativeDoubleClick.current) editPoint(clientPoint(event));
                   };
                   return (
-                    <g key={idx} data-controls>
+                    <g
+                      key={idx}
+                      data-controls
+                      data-waypoint={manual ? idx : undefined}
+                      data-active={editingEdgeId === edge.id && waypoint === idx ? true : undefined}
+                    >
                       <circle
                         className="route-touch-target"
                         cx={wp.x}
@@ -596,18 +620,42 @@ export function EdgeLayer({
                       />
                       <circle
                         className="route-handle"
-                        aria-label={manual ? '拖动调整控制点，双击删除' : '调整连线'}
+                        aria-label={manual ? '单击设置控制点，拖动调整，双击删除' : '调整连线'}
                         cx={wp.x}
                         cy={wp.y}
                         r={5.5 / v.zoom}
                         onPointerDown={start}
                         onDoubleClick={remove}
                       >
-                        <title>拖动调整曲线，双击控制点复位</title>
+                        <title>
+                          {manual ? '拖动调整曲线，双击删除控制点' : '拖动调整曲线，双击添加控制点'}
+                        </title>
                       </circle>
                     </g>
                   );
                 })}
+              {item.manualWaypoints.map((wp, idx) => {
+                if (!wp.label) return null;
+                const nearLabel =
+                  edgeText &&
+                  Math.abs(wp.x - labelPos.x) * v.zoom < 180 &&
+                  Math.abs(wp.y - labelPos.y) * v.zoom < 55;
+                const lift = Math.max(30, 30 * annotationScale(v.zoom));
+                const below = nearLabel || screen(wp).y < view.toolbarHeight + lift + 42;
+                const position = { x: wp.x, y: wp.y + (below ? lift : -lift) / v.zoom };
+                return (
+                  <EdgeLabel
+                    key={idx}
+                    waypoint={idx}
+                    text={wp.label}
+                    position={position}
+                    zoom={v.zoom}
+                    span={220 / v.zoom}
+                    room={Math.min(screen(wp).x, view.size.width - screen(wp).x)}
+                    onPointerDown={(e) => press(e, edge.id, { onTap: () => select(edge.id, idx) })}
+                  />
+                );
+              })}
               {edgeText && (
                 <EdgeLabel
                   position={labelPos}
@@ -615,7 +663,7 @@ export function EdgeLayer({
                   room={Math.min(screen(labelPos).x, view.size.width - screen(labelPos).x)}
                   zoom={v.zoom}
                   text={edgeText}
-                  onPointerDown={(e) => startLabelDrag(e, item)}
+                  onPointerDown={(e) => press(e, edge.id, { onDrag: (point) => dragLabel(point, item) })}
                 />
               )}
               {!readOnly && edge.collapsedIds.length > 0 && (
@@ -639,6 +687,40 @@ export function EdgeLayer({
           );
         })}
       </svg>
+      {anchors && activeItem && !editingItem && (
+        <div
+          className="placement-banner edge-edit-bar"
+          data-controls
+          style={{ top: view.dock.insets.top + view.toolbarHeight + 32, left: view.centerX }}
+        >
+          {activeItem.manualWaypoints.length >= MAX_EDGE_WAYPOINTS ? '控制点已达上限' : '点空白处添加控制点'}
+          <button type="button" className="primary-button" aria-label="完成连线编辑" onClick={finish}>
+            完成
+          </button>
+        </div>
+      )}
+      {anchors && activeItem && point && waypoint !== undefined && (
+        <WaypointInspector
+          key={activeItem.edge.id + ':' + waypoint}
+          stage={view.size}
+          zoom={v.zoom}
+          topInset={view.toolbarHeight + 88}
+          anchor={screen(point)}
+          avoid={[
+            point,
+            activeItem.from,
+            activeItem.to,
+            activeItem.labelPos,
+            ...activeItem.manualWaypoints,
+          ].map(screen)}
+          value={activeItem.manualWaypoints[waypoint]?.label ?? ''}
+          onSave={(label) => saveWaypointLabel(activeItem, waypoint, label)}
+          onClose={() => select(activeItem.edge.id)}
+          onDelete={
+            activeItem.manualWaypoints[waypoint] ? () => deleteWaypoint(activeItem, waypoint) : undefined
+          }
+        />
+      )}
       {!readOnly && editingItem && (
         <EdgeInspector
           key={editingItem.edge.id}
@@ -667,7 +749,7 @@ export function EdgeLayer({
           prefs={edgePrefs}
           onPrefsChange={updateEdgePrefs}
           onUpdate={(patch) => updateReference(editingItem.edge.to.id, editingItem.edge.reference.id, patch)}
-          onClose={() => setEditingEdgeId(undefined)}
+          onClose={() => select(editingItem.edge.id)}
         />
       )}
       {anchors && (
@@ -691,7 +773,10 @@ export function EdgeLayer({
                   cy={point.y * v.zoom + v.y}
                   r="6"
                   stroke={edge.reference.color ?? referenceColor(referenceColorSlot(edge.referenceIndex))}
-                  onPointerDown={(event) => anchors.startAnchor(event, targetId, referenceId, field)}
+                  onPointerDown={(event) => {
+                    if (event.button === 0) select(edge.id);
+                    anchors.startAnchor(event, targetId, referenceId, field);
+                  }}
                   onDoubleClick={(event) => {
                     event.stopPropagation();
                     anchors.clearAnchor(targetId, referenceId, field);
@@ -744,6 +829,7 @@ export function EdgeStroke({
   markerId,
   edgeBounds,
   occluders,
+  onPointerDown,
   onClick,
   onDoubleClick,
 }: {
@@ -752,6 +838,7 @@ export function EdgeStroke({
   markerId: string;
   edgeBounds: Rect;
   occluders: Rect[];
+  onPointerDown?: (event: PointerEvent) => void;
   onClick?: (event: MouseEvent) => void;
   onDoubleClick: (event: MouseEvent) => void;
 }) {
@@ -789,6 +876,7 @@ export function EdgeStroke({
           className="edge-hit-path"
           data-controls
           vectorEffect="non-scaling-stroke"
+          onPointerDown={onPointerDown}
           onClick={onClick}
           onDoubleClick={onDoubleClick}
         />

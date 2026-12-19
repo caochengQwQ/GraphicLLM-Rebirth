@@ -168,7 +168,11 @@ export function pasteNodes(
   const movedStrokeIds = new Set(strokeIds.keys());
   const fromSameCanvas = payload.sourceCanvasId === target.id;
   const targetNodes = index(target.nodes);
-  const movePoint = (point: Point) => ({ x: point.x + offset.x, y: point.y + offset.y });
+  const movePoint = <T extends Point>(point: T) => ({
+    ...point,
+    x: point.x + offset.x,
+    y: point.y + offset.y,
+  });
   const copied = payload.nodes.map((node) => {
     const external = payload.external[node.id] ?? [];
     const keep = fromSameCanvas ? external.filter(({ reference }) => targetNodes[reference.sourceId]) : [];

@@ -15,7 +15,7 @@ import type { CanvasSelection, RegionGesture } from './useSelection';
 
 export type CanvasTool = 'select' | 'hand' | 'pen' | 'eraser';
 type Action =
-  | { kind: 'pan'; last: Point }
+  | { kind: 'pan'; last: Point; waypoint?: Point & { time: number } }
   | {
       kind: 'scroll';
       start: Point;
@@ -63,6 +63,7 @@ export function usePointerRouter({
   resetWheel: () => void;
 }) {
   const action = useRef<Action | undefined>(undefined);
+  const insertWaypoint = useRef<((point: Point) => void) | undefined>(undefined);
   const owner = useRef<{ id: number; type: string } | undefined>(undefined);
   const lastPointerType = useRef('mouse');
   const space = useRef(false);
@@ -200,6 +201,14 @@ export function usePointerRouter({
       index,
       dragging: false,
     };
+    // 长按中点打开连线设置后，抬笔或继续移动都不再修改曲线。
+    const pending = action.current;
+    return () => {
+      if (action.current === pending && !pending.dragging) {
+        action.current = undefined;
+        owner.current = undefined;
+      }
+    };
   };
 
   const startAnchor = (
@@ -302,6 +311,11 @@ export function usePointerRouter({
     if (target.closest('button,input,textarea,a,.node-menu')) return;
 
     const scroll = target.closest<HTMLElement>('.node-scroll,.pdf-scroll');
+    // 只在空白处短按后加点。移动则沿用画布平移，双指缩放会取消此次操作。
+    if (insertWaypoint.current && target === view.root.current && event.button === 0 && !space.current) {
+      begin(event, { kind: 'pan', last: client, waypoint: { ...client, time: event.timeStamp } });
+      return;
+    }
     if (tool === 'hand' || space.current || event.button === 1) {
       begin(event, scroll ? scrollAction(scroll, target, client) : { kind: 'pan', last: client });
       return;
@@ -462,6 +476,10 @@ export function usePointerRouter({
       schedule(() => selection.setDrawing({ shape: active.shape, points: [...active.points] }));
       return;
     }
+    if (active.kind === 'pan' && active.waypoint) {
+      if (distance(active.waypoint, client) <= 6) return;
+      active.waypoint = undefined;
+    }
     if ((active.kind === 'anchor' || active.kind === 'route') && !active.dragging) {
       if (distance(active.start, client) <= 3) return;
       active.dragging = true;
@@ -513,6 +531,13 @@ export function usePointerRouter({
     flush(active?.kind === 'pan');
     action.current = undefined;
     if (!active) return;
+    if (
+      active.kind === 'pan' &&
+      active.waypoint &&
+      event.timeStamp - active.waypoint.time < 450 &&
+      distance(active.waypoint, client) <= 6
+    )
+      insertWaypoint.current?.(client);
     if (active.kind === 'selection') {
       selection.setDrawing(undefined);
       if (active.shape === 'rect') active.points[1] = view.toWorld(client);
@@ -542,9 +567,7 @@ export function usePointerRouter({
     ) {
       const moved = layout.finish(active, client);
       setPreview(undefined);
-      if (active.kind === 'anchor' || active.kind === 'route')
-        store.interact({ selectedNodeIds: [active.targetId], selectedInkIds: [] });
-      else if (!moved && active.kind === 'move' && !active.shift)
+      if (!moved && active.kind === 'move' && !active.shift)
         selection.selectWindow(active.clickedId, false, false);
     }
   };
@@ -616,6 +639,7 @@ export function usePointerRouter({
     startArrow,
     startResize,
     startRoute,
+    insertWaypoint,
     startAnchor,
     clearAnchor: layout.clearAnchor,
     activeAnchor: action.current?.kind === 'anchor' ? action.current : undefined,

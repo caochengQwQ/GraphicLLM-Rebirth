@@ -1,5 +1,5 @@
 import { READING_PIN_COLORS, READING_ZOOM_MAX, READING_ZOOM_MIN } from '../core/reading';
-import { NODE_MIN_SIZE, type WorkspaceRecords } from '../core/types';
+import { MAX_EDGE_WAYPOINTS, NODE_MIN_SIZE, type WorkspaceRecords } from '../core/types';
 import type { LegacyWorkspace } from './migrations';
 
 export function assert(condition: unknown, message = '工作区文件格式不正确。'): asserts condition {
@@ -19,6 +19,8 @@ export const isHash = (value: unknown): value is string => string(value) && /^[0
 const stableId = (value: unknown): value is string =>
   string(value) && value.length > 0 && !Object.hasOwn(Object.prototype, value);
 const point = (value: unknown) => record(value) && finite(value.x) && finite(value.y);
+const edgeWaypoint = (v: unknown) =>
+  record(v) && point(v) && optional(v.label, (label) => string(label) && label.length <= 80);
 const edgePort = (v: unknown) =>
   record(v) &&
   only(v, 'side offset') &&
@@ -353,8 +355,11 @@ export function validateRecords(value: unknown): WorkspaceRecords {
           stableId(ref.id) &&
           !refs.has(ref.id) &&
           stableId(ref.sourceId) &&
-          optional(ref.route, point) &&
-          optional(ref.routes, (pts) => list(pts) && pts.length <= 24 && pts.every(point)) &&
+          optional(ref.route, edgeWaypoint) &&
+          optional(
+            ref.routes,
+            (pts) => list(pts) && pts.length <= MAX_EDGE_WAYPOINTS && pts.every(edgeWaypoint),
+          ) &&
           optional(ref.fromAnchor, edgePort) &&
           optional(ref.toAnchor, edgePort) &&
           optional(ref.color, (c) => string(c) && c.length <= 40) &&

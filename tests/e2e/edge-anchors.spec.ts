@@ -101,6 +101,7 @@ test('两端可沿四边移动，缩放下调整节点大小和刷新保留比�
     await page.mouse.move(start.x + 80, start.y + 48, { steps: 4 });
     await page.mouse.up();
     await expect.poll(async () => (await node.boundingBox())!.width).toBeCloseTo(before.width + 80, 0);
+    await expect(page.locator('.reference-edge')).toHaveClass(/edge-selected/);
     await checkPosition(page, field, field === 'fromAnchor' ? from : to);
   }
   await expect
@@ -184,4 +185,59 @@ test('跨越折叠节点时忽略原起点，保留终点手柄', async ({ page 
   expect(start.y).toBeGreaterThanOrEqual(mark.y - 1);
   expect(start.y).toBeLessThanOrEqual(mark.y + mark.height + 1);
   await checkPosition(page, 'toAnchor', { side: 'bottom', offset: 0.5 });
+});
+
+test('单击连线只选中，双击增删控制点，拖动中点不弹出设置', async ({ page }) => {
+  await loadReadingWorkspace(page, workspace());
+  const hit = page.locator('.edge-hit-path');
+  const point = await hit.evaluate((el) => {
+    const line = el as SVGPathElement;
+    const p = line.getPointAtLength(line.getTotalLength() * 0.24).matrixTransform(line.getScreenCTM()!);
+    return { x: p.x, y: p.y };
+  });
+  const panel = page.locator('.edge-inspector');
+  const mid = page.locator('.route-handle');
+  await page.mouse.click(point.x, point.y);
+  await page.mouse.move(70, 640);
+  await expect(page.locator('.reference-edge')).toHaveClass(/edge-selected/);
+  await expect(mid).toHaveCSS('opacity', '1');
+  await expect(panel).toHaveCount(0);
+  await page.mouse.move(650, 740);
+  await page.mouse.down();
+  await page.mouse.move(686, 766, { steps: 4 });
+  await page.mouse.up();
+  expect((await reference(page)).routes).toBeUndefined();
+  await drag(page, 'fromAnchor', { side: 'right', offset: 0.25 });
+  await drag(page, 'toAnchor', { side: 'left', offset: 0.75 });
+  const m = await center(mid);
+  await page.mouse.move(m.x, m.y);
+  await page.mouse.down();
+  await page.mouse.move(m.x, m.y - 60, { steps: 5 });
+  await page.waitForTimeout(550);
+  await expect(panel).toHaveCount(0);
+  await page.mouse.up();
+  await expect.poll(async () => (await reference(page)).route).toBeDefined();
+  const next = await hit.evaluate((el) => {
+    const line = el as SVGPathElement;
+    const p = line.getPointAtLength(line.getTotalLength() * 0.24).matrixTransform(line.getScreenCTM()!);
+    return { x: p.x, y: p.y };
+  });
+  await page.mouse.dblclick(next.x, next.y);
+  await expect(mid).toHaveCount(2);
+  await mid.first().dblclick();
+  await expect.poll(async () => (await reference(page)).routes).toHaveLength(1);
+  await expect(panel).toHaveCount(0);
+  const before = await reference(page);
+  await mid.hover();
+  await page.mouse.down();
+  await expect(panel).toBeVisible();
+  await page.mouse.up();
+  await expect(panel).toBeVisible();
+  expect(await reference(page)).toEqual(before);
+  await mid.click();
+  await expect(page.getByRole('group', { name: '连线设置' })).toHaveCount(0);
+  await expect(page.getByRole('group', { name: '控制点设置' })).toBeVisible();
+  await page.getByRole('button', { name: '删除控制点' }).click();
+  await expect.poll(async () => (await reference(page)).routes).toBeUndefined();
+  await expect(panel).toHaveCount(0);
 });

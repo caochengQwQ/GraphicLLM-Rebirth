@@ -1,5 +1,12 @@
 import { displayRect, scrollBindings } from '../core/docking';
-import { bounds, chooseEdgeSides, curveSegments, edgePortPoint, edgeSideNormal } from '../core/geometry';
+import {
+  bounds,
+  chooseEdgeSides,
+  curvePointAt,
+  curveSegments,
+  edgePortPoint,
+  edgeSideNormal,
+} from '../core/geometry';
 import { visibleEdges } from '../core/graph';
 import { drawInk, inkGeometry, segments } from '../core/ink';
 import { inkRegion, REFERENCE_COLOR_COUNT } from '../core/references';
@@ -76,7 +83,24 @@ export function encodeCanvasImage(
     const fromDir = edgeSideNormal(ink?.side ?? fromPort?.side ?? (fromRight ? 'right' : 'left'));
     const toDir = edgeSideNormal(toPort?.side ?? (toRight ? 'right' : 'left'));
     const curves = curveSegments(start, end, route, fromDir, toDir);
-    return [{ start, end, curves, toDir, color: `--ref-${(referenceIndex % REFERENCE_COLOR_COUNT) + 1}` }];
+    const at = reference.label && curvePointAt(start, end, reference.labelT ?? 0.5, route, fromDir, toDir);
+    const labels = route.flatMap(({ x, y, label }) => {
+      if (!label) return [];
+      const below = at && Math.abs(at.x - x) < 180 && Math.abs(at.y - y) < 55;
+      return [{ x, y: y + (below ? 30 : -30), label }];
+    });
+    if (at && reference.label) labels.push({ x: at.x, y: at.y - 22, label: reference.label });
+    return [
+      {
+        start,
+        end,
+        curves,
+        toDir,
+        labels,
+        customColor: reference.color,
+        color: `--ref-${(referenceIndex % REFERENCE_COLOR_COUNT) + 1}`,
+      },
+    ];
   });
   const geometry = inkGeometry(stage, canvas);
   const frame = stage.getBoundingClientRect();
@@ -101,8 +125,9 @@ export function encodeCanvasImage(
   });
   const points: Point[] = [];
   for (const rect of rects.values()) points.push(rect, { x: rect.x + rect.width, y: rect.y + rect.height });
-  for (const { start, curves } of edges) {
+  for (const { start, curves, labels } of edges) {
     points.push(start);
+    for (const { x, y } of labels) points.push({ x: x - 100, y: y - 12 }, { x: x + 100, y: y + 12 });
     for (const segment of curves) points.push(...segment);
   }
   for (const { stroke, paths } of projected) {
@@ -123,8 +148,8 @@ export function encodeCanvasImage(
   context.fillRect(0, 0, output.width, output.height);
   context.setTransform(scale, 0, 0, scale, (padding - box.x) * scale, (padding - box.y) * scale);
   context.lineWidth = 1.75;
-  for (const { start, end, curves, toDir, color } of edges) {
-    context.strokeStyle = context.fillStyle = token(color);
+  for (const { start, end, curves, toDir, color, customColor } of edges) {
+    context.strokeStyle = context.fillStyle = customColor ?? token(color);
     context.beginPath();
     context.moveTo(start.x, start.y);
     for (const [a, b, point] of curves) context.bezierCurveTo(a.x, a.y, b.x, b.y, point.x, point.y);
@@ -169,6 +194,25 @@ export function encodeCanvasImage(
     const node = cards.get(id);
     if (node) drawCard(node, rect);
   }
+  context.save();
+  context.font = `600 12px ${style.fontFamily}`;
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  context.lineWidth = 1.25;
+  for (const { labels, color, customColor } of edges) {
+    context.strokeStyle = customColor ?? token(color);
+    for (const { x, y, label } of labels) {
+      const width = Math.min(200, Math.max(54, context.measureText(label).width + 20));
+      context.beginPath();
+      context.roundRect(x - width / 2, y - 12, width, 24, 12);
+      context.fillStyle = token('--bg-surface');
+      context.fill();
+      context.stroke();
+      context.fillStyle = token('--text-primary');
+      context.fillText(label, x, y, width - 20);
+    }
+  }
+  context.restore();
   for (const { stroke, paths } of projected)
     for (const path of paths) drawInk(context, path, stroke.color, stroke.width);
   return new Promise<Blob>((resolve, reject) =>

@@ -17,7 +17,7 @@ it('指针移动超过 3 像素后才捕获，预览不写入，松手和重置�
   const records = workspaceFixture();
   const [source, , target] = records.nodes;
   const ref = target.references[0];
-  ref.route = { x: 590, y: 70 };
+  ref.route = { x: 590, y: 70, label: '中间条件' };
   ref.toAnchor = { side: 'top', offset: 0.6 };
   records.viewStates[0].dock = { left: source.id };
   records.viewStates[0].viewport = { x: 20, y: 30, zoom: 0.5 };
@@ -95,7 +95,7 @@ it('PNG 按顶边和底边比例绘制两段曲线，箭头沿终点法向朝内
   const [source, , target] = records.nodes;
   target.references[0].fromAnchor = { side: 'top', offset: 0.25 };
   target.references[0].toAnchor = { side: 'bottom', offset: 0.5 };
-  target.references[0].route = { x: 600, y: 120 };
+  target.references[0].route = { x: 600, y: 120, label: '中间条件' };
   const canvas = new WorkspaceStore(records).getCanvas(target.canvasId)!;
   const context = {
     fillRect: vi.fn(),
@@ -134,6 +134,7 @@ it('PNG 按顶边和底边比例绘制两段曲线，箭头沿终点法向朝内
   expect(last[2]).toBe(endX);
   expect(last[3]).toBeGreaterThan(endY);
   expect(last.slice(4)).toEqual([endX, endY]);
+  expect(context.fillText).toHaveBeenCalledWith('中间条件', 600, 90, 34);
   expect(context.translate).toHaveBeenCalledWith(endX, endY);
   expect(context.rotate).toHaveBeenCalledWith(-Math.PI / 2);
 });

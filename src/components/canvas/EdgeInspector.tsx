@@ -1,5 +1,5 @@
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { X } from 'lucide-react';
+import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { Trash2, X } from 'lucide-react';
 import type { Reference, Point, Rect } from '../../core/types';
 
 const EDGE_PRESET_COLORS = ['#0F766E', '#2563EB', '#D97706', '#E11D48', '#7C3AED', '#475569'];
@@ -104,12 +104,15 @@ function panelPosition(
     .sort((a, b) => a.cost - b.cost)[0];
 }
 
-export interface EdgeInspectorProps {
+interface PanelLayout {
   anchor: Point;
   avoid: Point[];
   stage: Size;
   topInset: number;
   zoom: number;
+}
+
+export interface EdgeInspectorProps extends PanelLayout {
   reference: Reference;
   defaultColor: string;
   prefs: EdgeDisplayPrefs;
@@ -118,19 +121,15 @@ export interface EdgeInspectorProps {
   onClose: () => void;
 }
 
-export function EdgeInspector({
+function InspectorPanel({
   anchor,
   avoid,
   stage,
   topInset,
   zoom,
-  reference,
-  defaultColor,
-  prefs,
-  onPrefsChange,
-  onUpdate,
-  onClose,
-}: EdgeInspectorProps) {
+  title,
+  children,
+}: PanelLayout & { title: string; children: ReactNode }) {
   const panel = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<Size>({ width: 272, height: 172 });
   useLayoutEffect(() => {
@@ -153,6 +152,102 @@ export function EdgeInspector({
     Math.min(zoom, (stage.width * 0.65) / size.width, (stage.height * 0.38) / size.height, fit),
   );
   const { left, top } = panelPosition(stage, size, anchor, avoid, scale, topInset);
+  return (
+    <div
+      className="edge-inspector"
+      data-controls
+      ref={panel}
+      role="group"
+      aria-label={title}
+      style={{
+        left,
+        top,
+        transform: `scale(${scale})`,
+        maxWidth: (stage.width - 16) / scale,
+        maxHeight: (stage.height - 16) / scale,
+      }}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+    >
+      {children}
+    </div>
+  );
+}
+
+export function WaypointInspector({
+  value,
+  onSave,
+  onDelete,
+  onClose,
+  ...layout
+}: PanelLayout & {
+  value: string;
+  onSave: (label: string) => void;
+  onDelete?: () => void;
+  onClose: () => void;
+}) {
+  const [label, setLabel] = useState(value);
+  const commit = () => {
+    if (label.trim() !== value) onSave(label.trim());
+  };
+  return (
+    <InspectorPanel {...layout} title="控制点设置">
+      <div className="edge-inspector-row">
+        <strong>控制点标签</strong>
+        <button
+          className="icon-button"
+          style={{ marginLeft: 'auto' }}
+          aria-label="关闭控制点设置"
+          onClick={onClose}
+        >
+          <X size={16} />
+        </button>
+      </div>
+      <input
+        type="text"
+        className="edge-label-input"
+        aria-label="控制点标签"
+        placeholder="输入标签"
+        maxLength={40}
+        value={label}
+        onChange={(e) => setLabel(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === 'Enter') {
+            e.currentTarget.blur();
+            onClose();
+          }
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            onClose();
+          }
+        }}
+      />
+      <div className="edge-inspector-row">
+        {onDelete && (
+          <button className="danger-action" onClick={onDelete}>
+            <Trash2 size={15} />
+            删除控制点
+          </button>
+        )}
+        <button className="primary-button" style={{ marginLeft: 'auto' }} onClick={onClose}>
+          完成
+        </button>
+      </div>
+    </InspectorPanel>
+  );
+}
+
+export function EdgeInspector({
+  reference,
+  defaultColor,
+  prefs,
+  onPrefsChange,
+  onUpdate,
+  onClose,
+  ...layout
+}: EdgeInspectorProps) {
   const [label, setLabel] = useState(reference.label ?? '');
   const opacity = reference.opacity ?? 1;
   const activeColor = reference.color ?? defaultColor;
@@ -165,22 +260,7 @@ export function EdgeInspector({
   };
 
   return (
-    <div
-      className="edge-inspector"
-      data-controls
-      ref={panel}
-      role="group"
-      aria-label="连线设置"
-      style={{
-        left,
-        top,
-        transform: `scale(${scale})`,
-        maxWidth: (stage.width - 16) / scale,
-        maxHeight: (stage.height - 16) / scale,
-      }}
-      onPointerDown={(e) => e.stopPropagation()}
-      onClick={(e) => e.stopPropagation()}
-    >
+    <InspectorPanel {...layout} title="连线设置">
       <div className="edge-inspector-row">
         <div className="edge-inspector-colors" role="group" aria-label="连线颜色">
           {EDGE_PRESET_COLORS.map((hex) => (
@@ -269,6 +349,6 @@ export function EdgeInspector({
           )}
         </div>
       </div>
-    </div>
+    </InspectorPanel>
   );
 }

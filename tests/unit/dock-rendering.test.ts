@@ -30,7 +30,12 @@ it('置顶开关同步切换连线和端点层级', () => {
           readOnly: false,
           startRoute: vi.fn(),
           onArchivedSource: vi.fn(),
-          anchors: { startAnchor: vi.fn(), clearAnchor: vi.fn(), activeAnchor: undefined },
+          anchors: {
+            insertWaypoint: { current: undefined },
+            startAnchor: vi.fn(),
+            clearAnchor: vi.fn(),
+            activeAnchor: undefined,
+          },
         }),
       );
       for (const layer of ['edges-layer', 'edge-handles-layer']) {

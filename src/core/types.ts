@@ -69,14 +69,17 @@ export interface InkLink {
   from: Point;
 }
 
+export type EdgeWaypoint = Point & { label?: string };
+export const MAX_EDGE_WAYPOINTS = 24;
+
 export interface Reference {
   inkLink?: InkLink;
   id: string;
   sourceId: string;
   selection: SourceSelection;
-  route?: Point;
+  route?: EdgeWaypoint;
   /** 可选多控制点路径（支持自由添加与双击删除控制点）。 */
-  routes?: Point[];
+  routes?: EdgeWaypoint[];
   fromAnchor?: EdgePort;
   toAnchor?: EdgePort;
   /** 可选自定义连线颜色（CSS 色值）。 */

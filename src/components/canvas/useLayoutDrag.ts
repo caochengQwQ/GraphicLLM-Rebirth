@@ -67,8 +67,8 @@ export function useLayoutDrag(
           const offset = displayOffset(state, view.bindings, drag.targetId);
           const route = { x: point.x, y: point.y - offset };
           if (ref.routes?.length)
-            return { ...ref, routes: ref.routes.map((p, i) => (i === drag.index ? route : p)) };
-          return { ...ref, route };
+            return { ...ref, routes: ref.routes.map((p, i) => (i === drag.index ? { ...p, ...route } : p)) };
+          return { ...ref, route: { ...ref.route, ...route } };
         }
         const id = drag.field === 'fromAnchor' ? ref.sourceId : node.id;
         if (drag.field === 'fromAnchor' && ref.selection.kind !== 'whole') {

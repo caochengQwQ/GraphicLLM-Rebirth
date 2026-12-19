@@ -44,7 +44,10 @@ test('停靠选区连线跨过第三张卡片时仅重合段淡化', async ({ pa
   expect(contrast / (148 - 13)).toBeLessThan(0.19);
   const hit = page.locator('.edge-hit-path');
   await expect(hit).toHaveCSS('stroke', 'rgba(0, 0, 0, 0)');
-  await hit.dispatchEvent('click');
+  await page.mouse.move(mid.x, mid.y);
+  await page.mouse.down();
+  await expect(page.locator('.edge-inspector')).toBeVisible();
+  await page.mouse.up();
   await page.getByRole('checkbox', { name: /箭头置顶/ }).uncheck();
   await expect(path).not.toHaveAttribute('mask', /./);
   await expect(page.locator('.edges-layer')).toHaveCSS('z-index', '0');

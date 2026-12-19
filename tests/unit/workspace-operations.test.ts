@@ -36,10 +36,12 @@ it('closes and reopens canvases without deleting their records or adding history
 it('remaps internal edges and keeps same-canvas external references live', () => {
   const { source } = fixture();
   const [doc, , dialog] = source.nodes;
+  dialog.references[0].routes = [{ x: 45, y: 72, label: '必要条件' }];
   const payload = parseNodeClipboard(JSON.stringify(copyNodes(source, [doc.id, dialog.id])));
   const result = pasteNodes(payload, source, { x: 32, y: 32 });
   const [copy, branch] = result.target.nodes.slice(-2);
   expect(branch.references[0].sourceId).toBe(copy.id);
+  expect(branch.references[0].routes).toEqual([{ x: 77, y: 104, label: '必要条件' }]);
   expect(branch.references[0].id).not.toBe(dialog.references[0].id);
   expect(copy.x).toBe(doc.x + 32);
   const single = pasteNodes(copyNodes(source, [dialog.id]), source, { x: 32, y: 32 });
