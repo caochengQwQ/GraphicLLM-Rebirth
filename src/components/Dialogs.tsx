@@ -697,7 +697,7 @@ export function ContextDialog({
         <section className="context-section" key={branch.reference.id}>
           <button className="context-entry" onClick={() => locate(branch.reference)}>
             <FileText size={15} />
-            <span>{nodes[branch.reference.sourceId]?.title}</span>
+            <span>{branch.reference.inkLink ? '手写选区' : nodes[branch.reference.sourceId]?.title}</span>
             <ArrowUpRight size={15} />
           </button>
           {branch.reference.selection.quote && <blockquote>{branch.reference.selection.quote}</blockquote>}

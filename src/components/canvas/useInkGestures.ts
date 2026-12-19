@@ -18,6 +18,7 @@ import {
   type InkAttachment,
   type InkGeometry,
 } from '../../core/ink';
+import { inkSelectionSource } from '../../services/selection';
 import { store } from '../../core/store';
 import type { PenSettings } from '../PenOptions';
 import { findPressedLoop } from '../../core/penLoop';
@@ -380,24 +381,20 @@ export function useInkGestures(
     }
     for (const stroke of strokes)
       for (const points of segments(stroke, geometry)) drawInk(context, points, stroke.color, stroke.width);
-    const first = strokes.find((s) => !s.anchor && s.points.length);
-    const inkLink = first && {
-      strokeId: first.id,
-      at: { x: first.points[0].x, y: first.points[0].y },
-      from: start ?? { x: rect.x + rect.width, y: rect.y + rect.height / 2 },
-    };
-    window.dispatchEvent(
-      new CustomEvent('graphicllm:capture-local', {
-        detail: {
-          id: uid(),
-          image: image.toDataURL('image/png'),
-          mode: 'question',
-          question: '',
-          preferred,
-          excerpt: { rect, polygon, inkLink },
-        },
-      }),
+    const first = strokes.find((s) => !s.anchor && s.points.length) ?? strokes[0];
+    if (!first?.points.length) return;
+    const source = inkSelectionSource(
+      { kind: polygon ? 'lasso' : 'rect', quote: '', rects: [rect], polygon },
+      {
+        strokeId: first.id,
+        at: { x: first.points[0].x, y: first.points[0].y },
+        from: start ?? { x: rect.x + rect.width, y: rect.y + rect.height / 2 },
+      },
+      image.toDataURL('image/png'),
     );
+    if (preferred && view.nodeAt(view.toClient(preferred))?.dataset.kind === 'dialog')
+      placement.finish([source], preferred);
+    else placement.referenceQuestion([source], preferred);
   };
 
   return {

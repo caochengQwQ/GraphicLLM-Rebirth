@@ -48,7 +48,11 @@ export function usePlacement(
     if (arrow().kind !== 'idle') setArrow({ kind: 'idle' });
   };
 
-  const questionPlacement = (sources: InputSource[], baseSize?: { width: number; height: number }) => {
+  const questionPlacement = (
+    sources: InputSource[],
+    baseSize?: { width: number; height: number },
+    preferred?: Point,
+  ) => {
     const { insets } = view.dock;
     const middle = view.size.width - insets.left - insets.right;
     const margin = Math.min(16, middle * 0.04);
@@ -75,6 +79,7 @@ export function usePlacement(
       area,
       sources.flatMap((source) => sourceAnchor(view, source) ?? []),
       baseSize,
+      preferred,
     );
   };
 
@@ -87,7 +92,7 @@ export function usePlacement(
     );
   };
 
-  const referenceQuestion = (sources: InputSource[]) => {
+  const referenceQuestion = (sources: InputSource[], preferred?: Point) => {
     if (store.get().interaction.readOnly) return;
     cancel();
     if (sourceProblem(view.canvas, sources)) return;
@@ -97,7 +102,7 @@ export function usePlacement(
         if (!isActive(token)) return;
         const canvas = store.getCanvas(canvasId);
         if (!canvas || sourceProblem(canvas, saved)) return;
-        const { at, viewport, ...size } = questionPlacement(saved);
+        const { at, viewport, ...size } = questionPlacement(saved, undefined, preferred);
         const node = createQuestion(canvas, saved, at, size);
         store.canvas(canvasId, (current) => ({ ...current, nodes: [...current.nodes, node] }));
         if (viewport !== canvas.view.viewport) view.updateViewport(viewport);

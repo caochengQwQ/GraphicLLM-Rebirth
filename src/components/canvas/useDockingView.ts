@@ -7,6 +7,7 @@ import {
   panViewport as panView,
   scrollBindings,
 } from '../../core/docking';
+import { inkRegion } from '../../core/references';
 import { bounds } from '../../core/geometry';
 import { dockRevealViewport, undockPosition, undockRevealViewport } from '../../core/placement';
 import { store } from '../../core/store';
@@ -217,6 +218,17 @@ export function useDockingView(
   };
 
   const locate = (source: InputSource) => {
+    const region = inkRegion(source, canvas.ink);
+    if (region) {
+      const { box } = region;
+      const v = view().viewport;
+      updateViewport({
+        ...v,
+        x: centerX - (box.x + box.width / 2) * v.zoom,
+        y: size.height / 2 - (box.y + box.height / 2) * v.zoom,
+      });
+      return;
+    }
     const node = store.get().document.nodesById[source.sourceId];
     if (node?.canvasId !== canvas.id) return;
     if (node.archivedAt || node.collapsed) {

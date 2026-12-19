@@ -1,4 +1,5 @@
 import {
+  uid,
   defaultCanvasView,
   defaultNodeView,
   INTERRUPTED,
@@ -352,6 +353,28 @@ export async function migrateV1ToV2(
     viewStates,
     assets: [...assets.values()],
   };
+}
+
+// 构建 13 把手写连线存为冻结的图片块。打开时提升为标准引用，保留原图及位置。
+export function restoreNode(value: GraphNode): GraphNode {
+  const node = resetStreaming(value);
+  const blocks = node.frozenInputs;
+  if (!blocks?.some((b) => b.inkLink)) return node;
+  const references = [...node.references];
+  const remaining = blocks.filter((block) => {
+    const { inkLink, selection } = block;
+    if (
+      !inkLink ||
+      !selection?.imageAssetId ||
+      !selection.rects?.length ||
+      !['lasso', 'rect'].includes(selection.kind)
+    )
+      return true;
+    if (!references.some((r) => r.inkLink && r.sourceId === block.id))
+      references.push({ id: uid(), sourceId: block.id, selection, inkLink });
+    return false;
+  });
+  return { ...node, references, frozenInputs: remaining.length ? remaining : undefined };
 }
 
 export function resetStreaming(node: GraphNode): GraphNode {

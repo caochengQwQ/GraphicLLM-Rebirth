@@ -210,7 +210,7 @@ export function useCanvasListeners(handlers: {
       const { router } = latest.current;
       const kind = router.action.current?.kind;
       if (
-        (kind === 'text' || kind === 'anchor' || kind === 'ink' || kind === 'erase') &&
+        (kind === 'text' || kind === 'anchor' || kind === 'route' || kind === 'ink' || kind === 'erase') &&
         !element.contains(event.target as Node)
       )
         router.up(event);

@@ -7,7 +7,7 @@ import {
   type WorkspaceRecords,
 } from '../core/types';
 import { assetExtensions, hashAsset, parseDataUrl } from './assets';
-import { migrateV1ToV2, resetStreaming, type LegacyAsset } from './migrations';
+import { migrateV1ToV2, restoreNode, type LegacyAsset } from './migrations';
 import { download, getAsset, referencedAssets } from './persistence';
 import { assert, isHash, validateLegacyWorkspace, validateRecords } from './workspaceRecords';
 
@@ -104,7 +104,7 @@ export async function readWorkspaceFile(file: File): Promise<WorkspaceData> {
       [...referencedAssets(records)].every((hash) => hashes.has(hash)),
       '工作区缺少 PDF 原文件。',
     );
-    return { ...records, nodes: records.nodes.map(resetStreaming), assets };
+    return { ...records, nodes: records.nodes.map(restoreNode), assets };
   }
   assert(
     bundle.version === 1 || (bundle.version === undefined && bundle.workspace?.version === 1),
@@ -135,7 +135,7 @@ export function duplicateWorkspace(source: WorkspaceRecords): WorkspaceRecords {
     'open',
   );
   copy.workspace.name = `${source.workspace.name}（复制副本）`;
-  copy.nodes = copy.nodes.map(resetStreaming);
+  copy.nodes = copy.nodes.map(restoreNode);
   return copy;
 }
 
@@ -171,6 +171,7 @@ export function prepareImport(
       ...ref,
       id: uid(),
       sourceId: remap(ref.sourceId),
+      inkLink: ref.inkLink && { ...ref.inkLink, strokeId: remap(ref.inkLink.strokeId) },
       selection: mapSelection(ref.selection),
     })),
     frozenInputs: node.frozenInputs?.map((block) => ({

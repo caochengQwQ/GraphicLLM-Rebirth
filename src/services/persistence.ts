@@ -11,7 +11,7 @@ import {
 } from '../core/types';
 import type { StoreWrite } from '../core/store';
 import type { CompressionCache, CompressionUnit } from '../core/compression';
-import { migrateV1ToV2, resetStreaming, type LegacyAsset } from './migrations';
+import { migrateV1ToV2, restoreNode, type LegacyAsset } from './migrations';
 import { assert, validateLegacyWorkspace, validateRecords } from './workspaceRecords';
 import { isNativeApp, saveNativeFile } from './native';
 import {
@@ -299,7 +299,8 @@ export function createPersistence(reportError: (error?: Error) => void) {
         else viewTimer = setTimeout(() => flushBackground(view), 800);
       }
       if (graphIds.length) {
-        if (immediate) flushBackground(graph, graphIds);
+        // 引用和仍在等待写入的来源必须在同一事务中保存。
+        if (immediate) flushBackground(graph, writes.some((w) => w.table === 'nodes') ? undefined : graphIds);
         else {
           clearTimeout(graphTimer);
           graphTimer = setTimeout(() => flushBackground(graph), 300);
@@ -354,7 +355,7 @@ const requireWriter = (lock: { readOnly: boolean }) => assert(!lock.readOnly, '�
 
 async function openedWorkspace(id: string, readOnly: boolean) {
   const records = await readWorkspaceRecords(id);
-  const nodes = records.nodes.map(resetStreaming);
+  const nodes = records.nodes.map(restoreNode);
   const writes = readOnly
     ? []
     : nodes.flatMap((value, index): StoreWrite[] =>

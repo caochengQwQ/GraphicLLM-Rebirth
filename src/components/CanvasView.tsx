@@ -15,7 +15,6 @@ import { CanvasMenu } from './canvas/CanvasMenu';
 import { CanvasStart } from './canvas/CanvasStart';
 import { CanvasToolbar } from './canvas/CanvasToolbar';
 import { ArrowPreview, EdgeLayer } from './canvas/EdgeLayer';
-import { InkCitations } from './canvas/InkCitations';
 import { SelectionOverlay } from './canvas/SelectionOverlay';
 import { useCanvasClipboard } from './canvas/useCanvasClipboard';
 import { useCanvasListeners } from './canvas/useCanvasListeners';
@@ -367,7 +366,6 @@ export function CanvasView(props: Props) {
           } as CSSProperties
         }
       >
-        <InkCitations nodes={shown} view={view} />
         {shown.filter((node) => !view.dock.rects.has(node.id)).map(renderNode)}
       </div>
       <div key={`dock-${canvas.id}`} className="dock-layer" data-undocking={floating?.side}>

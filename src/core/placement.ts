@@ -18,6 +18,7 @@ export function referenceQuestionPlacement(
   area: Rect,
   anchors: Point[],
   baseSize = questionDefaultSize(sources),
+  drop?: Point,
 ): { at: Point; width: number; height: number; viewport: Viewport } {
   const { height } = baseSize;
   const viewport = canvas.view.viewport;
@@ -47,6 +48,14 @@ export function referenceQuestionPlacement(
     ? Math.max(NODE_MIN_SIZE.width, Math.min(baseSize.width, Math.floor(available)))
     : baseSize.width;
   const size = { width, height };
+  const ink = sources.flatMap((s) => (s.inkLink ? (s.selection.rects ?? []) : []));
+  if (ink.length) {
+    const near = drop ?? { x: anchor.x + 24 / zoom, y: anchor.y - 92 };
+    for (const w of [size.width, NODE_MIN_SIZE.width]) {
+      const at = vacantQuestionPosition(canvas, sources, visible, near, { width: w, height }, ink);
+      if (at) return { at, width: w, height, viewport };
+    }
+  }
   const preferred = {
     x:
       side === 'right'

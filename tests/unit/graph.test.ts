@@ -12,6 +12,10 @@ import {
 import { WorkspaceStore } from '../../src/core/store';
 import { buildContext } from '../../src/core/context';
 import { makeNode, wholeSource } from '../../src/core/types';
+import { restoreNode } from '../../src/services/migrations';
+import { validateRecords } from '../../src/services/workspaceRecords';
+import { prepareImport } from '../../src/services/workspaceFile';
+import { inkRegion } from '../../src/core/references';
 import { readingWorkspace } from '../fixtures/reading';
 
 function fixture() {
@@ -158,4 +162,57 @@ describe('visual organization', () => {
     );
     expect(context.ordered.some((block) => block.id === branch.turns[0].id)).toBe(true);
   });
+});
+
+it('构建 13 的手写快照打开后成为原版引用，反复打开与导入都只保留一条连线', () => {
+  const records = readingWorkspace();
+  const canvasId = records.workspace.activeCanvasId;
+  const at = { x: 25, y: 30 };
+  const link = { strokeId: 'stroke-1', at, from: { x: 80, y: 45 } };
+  const selection = {
+    kind: 'lasso' as const,
+    quote: '',
+    rects: [{ x: 10, y: 15, width: 70, height: 60 }],
+    imageAssetId: 'a'.repeat(64),
+  };
+  const old = makeNode('dialog', { x: 460, y: 100 });
+  old.seq = records.workspace.nextSeq++;
+  old.canvasId = canvasId;
+  old.frozenInputs = [
+    {
+      id: 'ink-source',
+      seq: 0,
+      kind: 'image',
+      parentIds: [],
+      text: '',
+      sourceTitle: '手写选区',
+      selection,
+      inkLink: link,
+    },
+  ];
+  records.nodes.push(old);
+  records.ink.push({
+    id: link.strokeId,
+    canvasId,
+    width: 3,
+    color: '#000000',
+    points: [{ ...at, pressure: 0.6 }],
+  });
+  const restored = restoreNode(validateRecords(records).nodes.at(-1)!);
+  expect(restored.frozenInputs).toBeUndefined();
+  expect(restored.references).toHaveLength(1);
+  expect(restoreNode(restored)).toBe(restored);
+  const ref = restored.references[0];
+  expect(ref).toMatchObject({ selection, inkLink: link });
+  ref.route = { x: 180, y: 140 };
+  ref.toAnchor = { side: 'top', offset: 0.7 };
+  records.nodes[records.nodes.length - 1] = restored;
+  const imported = prepareImport({ ...validateRecords(records), assets: [] }, records, 'open');
+  const canvas = new WorkspaceStore(imported).getCanvas(imported.workspace.activeCanvasId)!;
+  const edges = visibleEdges(canvas).filter((edge) => edge.reference.inkLink);
+  expect(edges).toHaveLength(1);
+  const copy = edges[0].reference;
+  expect(copy).toMatchObject({ route: ref.route, toAnchor: ref.toAnchor, selection });
+  expect(inkRegion(copy, canvas.ink)?.point).toEqual(link.from);
+  expect(buildContext({}, edges[0].to, '解释一下').turnImages).toEqual([selection.imageAssetId]);
 });

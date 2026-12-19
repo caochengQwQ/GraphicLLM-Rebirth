@@ -1,4 +1,5 @@
 import { canonicalY, displayOffset, dockSide, type SnapGesture } from '../../core/docking';
+import { inkRegion } from '../../core/references';
 import { distance, projectPointToNodeEdge } from '../../core/geometry';
 import { store } from '../../core/store';
 import { NODE_MIN_SIZE, type DockSide, type GraphNode, type Point, type Viewport } from '../../core/types';
@@ -25,7 +26,7 @@ export type NodeDrag =
       shift: boolean;
     }
   | { kind: 'resize'; start: Point; node: GraphNode }
-  | { kind: 'route'; start: Point; targetId: string; referenceId: string };
+  | { kind: 'route'; start: Point; targetId: string; referenceId: string; index: number; dragging: boolean };
 export type DockDrag = { kind: 'dockResize'; start: Point; side: DockSide; width: number };
 
 export function useLayoutDrag(
@@ -64,10 +65,15 @@ export function useLayoutDrag(
         if (ref.id !== drag.referenceId) return ref;
         if (drag.kind === 'route') {
           const offset = displayOffset(state, view.bindings, drag.targetId);
-          return { ...ref, route: { x: point.x, y: point.y - offset } };
+          const route = { x: point.x, y: point.y - offset };
+          if (ref.routes?.length)
+            return { ...ref, routes: ref.routes.map((p, i) => (i === drag.index ? route : p)) };
+          return { ...ref, route };
         }
         const id = drag.field === 'fromAnchor' ? ref.sourceId : node.id;
         if (drag.field === 'fromAnchor' && ref.selection.kind !== 'whole') {
+          const ink = inkRegion(ref, view.canvas.ink);
+          if (ink) return { ...ref, fromAnchor: projectPointToNodeEdge(ink.box, point) };
           const sel = selectionAnchorClientRect(
             { root: view.root, pageIndexOf: (nid) => state.nodes[nid]?.pageIndex },
             { sourceId: ref.sourceId, selection: ref.selection },
@@ -98,7 +104,7 @@ export function useLayoutDrag(
       drag.kind === 'resize'
         ? distance(drag.start, view.toWorld(client)) * zoom
         : distance(drag.start, client);
-    if (drag.kind === 'anchor' ? !drag.dragging : travel <= 3) return false;
+    if (drag.kind === 'anchor' || drag.kind === 'route' ? !drag.dragging : travel <= 3) return false;
     const changes = changesAt(drag, client);
     if (drag.kind === 'resize') {
       const size = changes.get(drag.node.id);
@@ -121,7 +127,9 @@ export function useLayoutDrag(
           changes.has(node.id) ? { ...node, ...changes.get(node.id) } : node,
         ),
       }),
-      { anchor: '调整连线端点', route: 'Adjust route', resize: 'Resize node', move: 'Move nodes' }[drag.kind],
+      { anchor: '调整连线端点', route: '调整曲线控制点', resize: 'Resize node', move: 'Move nodes' }[
+        drag.kind
+      ],
     );
     return true;
   };

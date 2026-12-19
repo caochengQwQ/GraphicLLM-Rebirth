@@ -27,7 +27,7 @@ import {
   type EdgeDir,
 } from '../../core/geometry';
 import type { VisibleEdge } from '../../core/graph';
-import { referenceColor, referenceColorSlot, REFERENCE_COLOR_COUNT } from '../../core/references';
+import { inkRegion, referenceColor, referenceColorSlot, REFERENCE_COLOR_COUNT } from '../../core/references';
 import { store } from '../../core/store';
 import {
   questionDefaultSize,
@@ -117,6 +117,11 @@ export function sourceAnchor(
   forcedRight?: boolean,
   fromPort?: EdgePort,
 ): Anchor | undefined {
+  if (source.inkLink) {
+    const ink = inkRegion(source, view.canvas.ink, fromPort);
+    if (!ink) return;
+    return { ...ink.point, clipped: false, dir: edgeSideNormal(ink.side) };
+  }
   const element = nodeElement(view, source.sourceId);
   const rect = element?.getBoundingClientRect();
   if (!element || !rect) return;
@@ -177,10 +182,20 @@ export function sourceAnchor(
 }
 
 export function measureEdge(view: DockingView, edge: VisibleEdge) {
-  const fromElement = nodeElement(view, edge.from.id);
   const element = nodeElement(view, edge.to.id);
-  if (!fromElement || !element) return;
-  const fromRect = fromElement.getBoundingClientRect();
+  if (!element) return;
+  const ink = inkRegion(
+    edge.reference,
+    view.canvas.ink,
+    edge.collapsedIds.length ? undefined : edge.reference.fromAnchor,
+  );
+  const zoom = view.canvas.view.viewport.zoom;
+  const corner = ink && view.toClient(ink.box);
+  const fromRect =
+    ink && corner
+      ? new DOMRect(corner.x, corner.y, ink.box.width * zoom, ink.box.height * zoom)
+      : nodeElement(view, edge.from.id)?.getBoundingClientRect();
+  if (!fromRect) return;
   const rect = element.getBoundingClientRect();
   const body = element.querySelector('.node-scroll,.pdf-scroll')?.getBoundingClientRect() ?? rect;
   const fromDock = dockSide(view.canvas.view, edge.from.id);
@@ -204,8 +219,9 @@ export function measureEdge(view: DockingView, edge: VisibleEdge) {
   }
   const to = view.toWorld(end);
   const toDir = edgeSideNormal(toPort?.side ?? (toRight ? 'right' : 'left'));
-  const from: Anchor | undefined =
-    fromPort && edge.reference.selection.kind === 'whole'
+  const from: Anchor | undefined = ink
+    ? { ...ink.point, clipped: false, dir: edgeSideNormal(ink.side), selectionBox: fromRect }
+    : fromPort && edge.reference.selection.kind === 'whole'
       ? {
           ...view.toWorld(edgePortPoint(fromRect, fromPort)),
           dir: edgeSideNormal(fromPort.side),
@@ -279,6 +295,7 @@ export function measureEdge(view: DockingView, edge: VisibleEdge) {
       : curvePointAt(from, to, edge.reference.labelT, route, from.dir, toDir);
   return {
     edge,
+    ink,
     from,
     to,
     toDir,
@@ -307,7 +324,7 @@ export function EdgeLayer({
   readOnly: boolean;
   selected: ReadonlySet<string>;
   anchors?: Pick<PointerRouter, 'startAnchor' | 'clearAnchor' | 'activeAnchor'>;
-  startRoute: (event: PointerEvent, targetId: string, referenceId: string) => void;
+  startRoute: PointerRouter['startRoute'];
   onArchivedSource: (id: string) => void;
 }) {
   const { canvas } = view;
@@ -382,32 +399,6 @@ export function EdgeLayer({
       route: undefined,
     });
   };
-  const startWaypointDrag = (
-    event: PointerEvent,
-    item: NonNullable<ReturnType<typeof measureEdge>>,
-    idx: number,
-  ) => {
-    if (readOnly || event.button !== 0) return;
-    event.stopPropagation();
-    const onMove = (e: globalThis.PointerEvent) => {
-      const world = view.toWorld({ x: e.clientX, y: e.clientY });
-      const base = item.edge.reference.routes?.length
-        ? [...item.edge.reference.routes]
-        : item.edge.reference.route
-          ? [item.edge.reference.route]
-          : [];
-      if (idx >= 0 && idx < base.length) {
-        base[idx] = { x: world.x, y: world.y - item.offset };
-        updateReference(item.edge.to.id, item.edge.reference.id, { routes: base, route: undefined });
-      }
-    };
-    const onUp = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-  };
   const startLabelDrag = (event: PointerEvent, item: NonNullable<ReturnType<typeof measureEdge>>) => {
     if (readOnly || event.button !== 0) return;
     event.stopPropagation();
@@ -466,7 +457,7 @@ export function EdgeLayer({
           const effectiveOpacity = edge.reference.opacity ?? autoLenOpacity;
           const dashed = from.clipped || offscreen;
           const collapseLabel = `已折叠 ${edge.collapsedIds.length} 个节点`;
-          const onRoute = (event: PointerEvent) => startRoute(event, edge.to.id, edge.reference.id);
+
           const d = curve(from, to, route, from.dir, toDir);
           const markerId = edge.reference.color ? `custom-arrow-${edge.id}` : `reference-arrow-${slot}`;
           const edgeText = edge.reference.label?.trim();
@@ -487,6 +478,25 @@ export function EdgeLayer({
                 } as CSSProperties
               }
             >
+              {item.ink && (
+                <g
+                  data-ink-reference={edge.reference.id}
+                  stroke={strokeColor}
+                  strokeDasharray="5 4"
+                  fill={strokeColor}
+                  fillOpacity={canvas.view.referenceOpacity}
+                  pointerEvents="none"
+                >
+                  {item.ink.polygon ? (
+                    <polygon
+                      vectorEffect="non-scaling-stroke"
+                      points={item.ink.polygon.map((p) => p.x + ',' + p.y).join(' ')}
+                    />
+                  ) : (
+                    <rect vectorEffect="non-scaling-stroke" {...item.ink.box} />
+                  )}
+                </g>
+              )}
               <EdgeStroke
                 d={d}
                 dashed={dashed}
@@ -504,47 +514,38 @@ export function EdgeLayer({
                 onDoubleClick={(e) => addWaypointAt(e, item)}
               />
               {!readOnly &&
-                (item.manualWaypoints.length > 0 ? (
-                  item.manualWaypoints.map((wp, idx) => (
-                    <circle
-                      key={`wp-${idx}`}
-                      className="route-handle"
-                      data-controls
-                      aria-label="拖动调整控制点，双击删除"
-                      cx={wp.x}
-                      cy={wp.y}
-                      r="5.5"
-                      onPointerDown={(e) => startWaypointDrag(e, item, idx)}
-                      onDoubleClick={(e) => {
-                        e.stopPropagation();
-                        deleteWaypoint(item, idx);
-                      }}
-                    >
-                      <title>拖动调整曲线，双击删除控制点</title>
-                    </circle>
-                  ))
-                ) : (
-                  <>
-                    <circle
-                      className="route-touch-target"
-                      data-controls
-                      cx={mid.x}
-                      cy={mid.y}
-                      r="0"
-                      onPointerDown={onRoute}
-                    />
-                    <circle
-                      className="route-handle"
-                      aria-label="调整连线"
-                      cx={mid.x}
-                      cy={mid.y}
-                      r="5"
-                      onPointerDown={onRoute}
-                    >
-                      <title>拖动塑形，双击连线任意处新增控制点</title>
-                    </circle>
-                  </>
-                ))}
+                (item.manualWaypoints.length ? item.manualWaypoints : [mid]).map((wp, idx) => {
+                  const manual = item.manualWaypoints.length > 0;
+                  const start = (event: PointerEvent) =>
+                    startRoute(event, edge.to.id, edge.reference.id, idx);
+                  const remove = (event: MouseEvent) => {
+                    event.stopPropagation();
+                    if (manual) deleteWaypoint(item, idx);
+                  };
+                  return (
+                    <g key={idx} data-controls>
+                      <circle
+                        className="route-touch-target"
+                        cx={wp.x}
+                        cy={wp.y}
+                        r="0"
+                        onPointerDown={start}
+                        onDoubleClick={remove}
+                      />
+                      <circle
+                        className="route-handle"
+                        aria-label={manual ? '拖动调整控制点，双击删除' : '调整连线'}
+                        cx={wp.x}
+                        cy={wp.y}
+                        r={5.5 / v.zoom}
+                        onPointerDown={start}
+                        onDoubleClick={remove}
+                      >
+                        <title>拖动调整曲线，双击控制点复位</title>
+                      </circle>
+                    </g>
+                  );
+                })}
               {edgeText && (
                 <g className="edge-label-pill" data-controls onPointerDown={(e) => startLabelDrag(e, item)}>
                   <rect x={labelPos.x - pillW / 2} y={labelPos.y - 12} width={pillW} height="24" rx="12" />
@@ -596,7 +597,8 @@ export function EdgeLayer({
             const targetId = edge.to.id;
             const referenceId = edge.reference.id;
             const active = activeAnchor?.targetId === targetId && activeAnchor.referenceId === referenceId;
-            if (!active && !selected.has(targetId) && hovered !== edge.id) return null;
+            if (!active && !selected.has(targetId) && hovered !== edge.id && editingEdgeId !== edge.id)
+              return null;
             const handle = (point: Point, field: AnchorField, label: string) => {
               return (
                 <circle

@@ -63,7 +63,14 @@ export interface EdgePort {
   offset: number;
 }
 
+export interface InkLink {
+  strokeId: string;
+  at: Point;
+  from: Point;
+}
+
 export interface Reference {
+  inkLink?: InkLink;
   id: string;
   sourceId: string;
   selection: SourceSelection;
@@ -82,7 +89,7 @@ export interface Reference {
   labelT?: number;
 }
 
-export type InputSource = Pick<Reference, 'sourceId' | 'selection'>;
+export type InputSource = Pick<Reference, 'sourceId' | 'selection' | 'inkLink'>;
 
 export function questionDefaultSize(sources: readonly InputSource[]) {
   return sources.length === 1 ? NODE_SIZES.S : NODE_SIZES.M;
@@ -98,8 +105,8 @@ export interface FrozenContextBlock {
   assetId?: string;
   imageAssetId?: string;
   selection?: SourceSelection;
-  // 自由笔迹不属于文档节点。快照保留提问时的内容，笔画标识用于在画布上定位。
-  inkLink?: { strokeId: string; at: Point; from: Point };
+  // 兼容构建 13 的旧存档，打开后由 restoreNode 转为普通引用。
+  inkLink?: InkLink;
 }
 
 export interface Turn {

@@ -132,6 +132,19 @@ function collect(nodes: ContextNodes) {
     return last;
   };
   function addReference(ref: InputSource): string | undefined {
+    if (ref.inkLink) {
+      const id = ref.sourceId;
+      blocks.set(id, {
+        id,
+        sourceId: id,
+        seq: 0,
+        parentIds: [],
+        kind: 'image',
+        sourceTitle: '手写选区',
+        text: '引用内容为圈选的手写笔迹，见选区图片。',
+      });
+      return id;
+    }
     const source = nodes[ref.sourceId];
     if (!source) throw new Error('找不到引用来源。');
     if (source.assetId && ref.selection.kind === 'whole') wholePdfIds.add(source.id);

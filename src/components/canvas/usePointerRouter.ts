@@ -188,9 +188,18 @@ export function usePointerRouter({
     );
   };
 
-  const startRoute = (event: ReactPointerEvent, targetId: string, referenceId: string) => {
-    if (event.button === 0 && placement.arrow().kind === 'idle' && !owner.current)
-      begin(event, { kind: 'route', start: clientPoint(event), targetId, referenceId });
+  const startRoute = (event: ReactPointerEvent, targetId: string, referenceId: string, index = 0) => {
+    if (event.button !== 0 || placement.arrow().kind !== 'idle' || owner.current) return;
+    event.stopPropagation();
+    owner.current = { id: event.pointerId, type: event.pointerType };
+    action.current = {
+      kind: 'route',
+      start: clientPoint(event),
+      targetId,
+      referenceId,
+      index,
+      dragging: false,
+    };
   };
 
   const startAnchor = (
@@ -453,7 +462,7 @@ export function usePointerRouter({
       schedule(() => selection.setDrawing({ shape: active.shape, points: [...active.points] }));
       return;
     }
-    if (active.kind === 'anchor' && !active.dragging) {
+    if ((active.kind === 'anchor' || active.kind === 'route') && !active.dragging) {
       if (distance(active.start, client) <= 3) return;
       active.dragging = true;
       capture(event);
@@ -533,7 +542,7 @@ export function usePointerRouter({
     ) {
       const moved = layout.finish(active, client);
       setPreview(undefined);
-      if (active.kind === 'anchor')
+      if (active.kind === 'anchor' || active.kind === 'route')
         store.interact({ selectedNodeIds: [active.targetId], selectedInkIds: [] });
       else if (!moved && active.kind === 'move' && !active.shift)
         selection.selectWindow(active.clickedId, false, false);

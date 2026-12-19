@@ -132,11 +132,50 @@ for (const mode of ['画布', '阅读', '分屏']) {
       .poll(async () => (await readingState(page)).canvases.at(-1)?.nodes.some((n) => n.kind === 'dialog'))
       .toBe(true);
     const node = (await readingState(page)).canvases.at(-1)!.nodes.find((n) => n.kind === 'dialog')!;
-    const citation = mode === '画布' ? node.frozenInputs?.[0] : node.references[0];
+    const citation = node.references[0];
     expect(citation?.selection?.kind).toBe('lasso');
     expect(citation?.selection?.imageAssetId).toBeTruthy();
     await expect(layer).toHaveAttribute('data-ink-count', '1');
     await page.screenshot({ path: 'tmp/连续落笔/' + mode + '提问.png' });
+    if (mode === '画布') {
+      expect(citation.inkLink).toBeDefined();
+      const handle = (field: string) => page.locator(`.edge-anchor-handle[data-anchor="${field}"]`);
+      const mid = page.locator('.reference-edge .route-handle');
+      const line = page.locator('.reference-edge .edge-line');
+      const read = async () =>
+        (await readingState(page)).canvases.at(-1)!.nodes.find((n) => n.kind === 'dialog')!.references[0];
+      const drag = async (el: ReturnType<typeof handle>, x: number, y: number) => {
+        const rect = (await el.boundingBox())!;
+        await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(x, y, { steps: 8 });
+        await page.mouse.up();
+      };
+      await expect(mid).toHaveCSS('opacity', '1');
+      await drag(handle('fromAnchor'), cx, cy - 53);
+      await expect.poll(async () => (await read()).fromAnchor?.side).toBe('top');
+      const card = (await draft.boundingBox())!;
+      await drag(handle('toAnchor'), card.x + card.width * 0.65, card.y - 2);
+      await expect.poll(async () => (await read()).toAnchor?.side).toBe('top');
+      const endpoints = await read();
+      await drag(mid, cx + 172, cy - 85);
+      await expect.poll(async () => (await read()).route).toBeDefined();
+      const once = await read();
+      await drag(mid, cx + 205, cy - 70);
+      await expect.poll(async () => (await read()).route?.x).not.toBe(once.route!.x);
+      const twice = await read();
+      expect(twice.fromAnchor).toEqual(endpoints.fromAnchor);
+      expect(twice.toAnchor).toEqual(endpoints.toAnchor);
+      await page.screenshot({ path: 'tmp/连续落笔/手写箭头调整.png' });
+      await page.getByRole('button', { name: '撤销', exact: true }).tap();
+      await expect.poll(async () => (await read()).route).toEqual(once.route);
+      await page.getByRole('button', { name: '重做', exact: true }).tap();
+      await expect.poll(async () => (await read()).route).toEqual(twice.route);
+      const d = await line.getAttribute('d');
+      await page.reload();
+      await expect(line).toHaveAttribute('d', d!);
+      await expect(page.locator('.reference-chip-image')).toBeVisible();
+    }
   });
 }
 test('画笔下拉菜单分别保存预设和圈选开关', async ({ page }) => {

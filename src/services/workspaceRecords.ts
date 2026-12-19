@@ -87,7 +87,10 @@ function validateSelection(selection: unknown) {
       optional(selection.polygon, (polygon) => list(polygon) && polygon.every(point)),
   );
 }
-function validateGraph(seen: Map<string, { canvasId: string; references: { sourceId: string }[] }>) {
+function validateGraph(
+  seen: Map<string, { canvasId: string; references: { sourceId: string; inkLink?: unknown }[] }>,
+  allowInk = false,
+) {
   const visited = new Set<string>();
   const visiting = new Set<string>();
   const visit = (id: string) => {
@@ -97,6 +100,7 @@ function validateGraph(seen: Map<string, { canvasId: string; references: { sourc
     assert(node, '找不到引用来源。');
     visiting.add(id);
     for (const ref of node.references) {
+      if (allowInk && ref.inkLink) continue;
       assert(seen.get(ref.sourceId)?.canvasId === node.canvasId, '引用来源不在当前画布中。');
       visit(ref.sourceId);
     }
@@ -342,7 +346,10 @@ export function validateRecords(value: unknown): WorkspaceRecords {
     for (const ref of node.references) {
       assert(
         ref &&
-          only(ref, 'id sourceId selection route routes fromAnchor toAnchor color opacity label labelT') &&
+          only(
+            ref,
+            'id sourceId selection inkLink route routes fromAnchor toAnchor color opacity label labelT',
+          ) &&
           stableId(ref.id) &&
           !refs.has(ref.id) &&
           stableId(ref.sourceId) &&
@@ -357,6 +364,19 @@ export function validateRecords(value: unknown): WorkspaceRecords {
       );
       refs.add(ref.id);
       validateV2Selection(ref.selection);
+      if (ref.inkLink !== undefined) {
+        const link = ref.inkLink;
+        assert(
+          record(link) &&
+            only(link, 'strokeId at from') &&
+            stableId(link.strokeId) &&
+            point(link.at) &&
+            point(link.from) &&
+            isHash(ref.selection.imageAssetId) &&
+            !!ref.selection.rects?.length &&
+            ['lasso', 'rect'].includes(ref.selection.kind),
+        );
+      }
     }
     assert(optional(node.frozenInputs, list));
     const frozen = new Set<string>();
@@ -403,7 +423,7 @@ export function validateRecords(value: unknown): WorkspaceRecords {
     );
     nodes.set(node.id, node);
   }
-  validateGraph(nodes);
+  validateGraph(nodes, true);
   assert([...turns].every((id) => !nodes.has(id)));
   for (const node of nodes.values())
     for (const ref of node.references) {

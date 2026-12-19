@@ -2,7 +2,7 @@ import { displayRect, scrollBindings } from '../core/docking';
 import { bounds, chooseEdgeSides, curveSegments, edgePortPoint, edgeSideNormal } from '../core/geometry';
 import { visibleEdges } from '../core/graph';
 import { drawInk, inkGeometry, segments } from '../core/ink';
-import { REFERENCE_COLOR_COUNT } from '../core/references';
+import { inkRegion, REFERENCE_COLOR_COUNT } from '../core/references';
 import type { Canvas, GraphNode, Point, Rect } from '../core/types';
 import type { ExportPages } from './workspaceExport';
 
@@ -46,26 +46,34 @@ export function encodeCanvasImage(
   const bindings = scrollBindings(canvas);
   const rects = new Map(nodes.map((node) => [node.id, displayRect(node, canvas.view, bindings)]));
   const edges = visibleEdges(canvas).flatMap(({ from, to, reference, referenceIndex, collapsedIds }) => {
-    const source = rects.get(from.id);
+    const ink =
+      !selectedIds && reference.inkLink
+        ? inkRegion(reference, canvas.ink, collapsedIds.length ? undefined : reference.fromAnchor)
+        : undefined;
+    const source = ink?.box ?? rects.get(from.id);
     const target = rects.get(to.id);
     if (!source || !target) return [];
     const { fromRight, toRight } = chooseEdgeSides(source, target);
     const fromPort = collapsedIds.length ? undefined : reference.fromAnchor;
     const toPort = reference.toAnchor;
-    const start = fromPort
-      ? edgePortPoint(source, fromPort)
-      : {
-          x: fromRight ? source.x + source.width + 2 : source.x - 2,
-          y: source.y + Math.max(44, source.height / 2),
-        };
+    const start =
+      ink?.point ??
+      (fromPort
+        ? edgePortPoint(source, fromPort)
+        : {
+            x: fromRight ? source.x + source.width + 2 : source.x - 2,
+            y: source.y + Math.max(44, source.height / 2),
+          });
     const end = toPort
       ? edgePortPoint(target, toPort)
       : {
           x: toRight ? target.x + target.width + 2 : target.x - 2,
           y: target.y + 56 + (referenceIndex % 3) * 16,
         };
-    const route = reference.route && { ...reference.route, y: reference.route.y + target.y - to.y };
-    const fromDir = edgeSideNormal(fromPort?.side ?? (fromRight ? 'right' : 'left'));
+    const route = (
+      reference.routes?.length ? reference.routes : reference.route ? [reference.route] : []
+    ).map((p) => ({ ...p, y: p.y + target.y - to.y }));
+    const fromDir = edgeSideNormal(ink?.side ?? fromPort?.side ?? (fromRight ? 'right' : 'left'));
     const toDir = edgeSideNormal(toPort?.side ?? (toRight ? 'right' : 'left'));
     const curves = curveSegments(start, end, route, fromDir, toDir);
     return [{ start, end, curves, toDir, color: `--ref-${(referenceIndex % REFERENCE_COLOR_COUNT) + 1}` }];

@@ -1,12 +1,28 @@
 import { bounds, clampUnitRect, inPolygon, intersects, rotatePoint, rotateRect } from '../core/geometry';
 import { drawInk } from '../core/ink';
-import type { InkStroke, InputSource, Point, Rect, SourceSelection } from '../core/types';
+import {
+  uid,
+  type InkStroke,
+  type InputSource,
+  type Point,
+  type Rect,
+  type SourceSelection,
+} from '../core/types';
 import { caretAtPoint } from '../core/textInk';
 
 import { makeAsset, parseDataUrl } from './assets';
 import { putAsset } from './persistence';
 
 const snapshots = new WeakMap<SourceSelection, string>();
+export function inkSelectionSource(
+  selection: SourceSelection,
+  inkLink: NonNullable<InputSource['inkLink']>,
+  image: string,
+): InputSource {
+  snapshots.set(selection, image);
+  return { sourceId: uid(), selection, inkLink };
+}
+
 export async function persistSelectionSources(sources: InputSource[]) {
   return Promise.all(
     sources.map(async (source) => {

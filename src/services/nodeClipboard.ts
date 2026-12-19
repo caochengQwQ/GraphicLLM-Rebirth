@@ -65,11 +65,11 @@ export function copyNodes(
     .filter((node) => selected.has(node.id))
     .map((node) => {
       external[node.id] = node.references
-        .filter((ref) => !selected.has(ref.sourceId))
+        .filter((ref) => !ref.inkLink && !selected.has(ref.sourceId))
         .map((reference) => ({ reference, blocks: freezeReference(nodes, reference) }));
       return {
         ...resetStreaming(node),
-        references: node.references.filter((ref) => selected.has(ref.sourceId)),
+        references: node.references.filter((ref) => ref.inkLink || selected.has(ref.sourceId)),
       };
     });
   const selectedInk = new Set(inkIds);
@@ -164,7 +164,8 @@ export function pasteNodes(
   const turnIds = new Map(
     payload.nodes.flatMap((node) => node.turns.map((turn) => [turn.id, moves ? turn.id : uid()] as const)),
   );
-  const movedStrokeIds = new Set(payload.ink.map((stroke) => stroke.id));
+  const strokeIds = new Map(payload.ink.map((s) => [s.id, moves ? s.id : uid()]));
+  const movedStrokeIds = new Set(strokeIds.keys());
   const fromSameCanvas = payload.sourceCanvasId === target.id;
   const targetNodes = index(target.nodes);
   const movePoint = (point: Point) => ({ x: point.x + offset.x, y: point.y + offset.y });
@@ -184,6 +185,11 @@ export function pasteNodes(
           id: moves ? ref.id : uid(),
           sourceId: nodeIds.get(ref.sourceId) ?? ref.sourceId,
           route: ref.route ? movePoint(ref.route) : undefined,
+          routes: ref.routes?.map(movePoint),
+          inkLink: ref.inkLink && {
+            ...ref.inkLink,
+            strokeId: strokeIds.get(ref.inkLink.strokeId) ?? ref.inkLink.strokeId,
+          },
           selection: { ...ref.selection, turnId: turnId ? (turnIds.get(turnId) ?? turnId) : undefined },
         };
       }),
@@ -208,7 +214,7 @@ export function pasteNodes(
         : undefined;
     const moved = {
       ...stroke,
-      id: moves ? stroke.id : uid(),
+      id: strokeIds.get(stroke.id)!,
       canvasId: target.id,
       anchor: movedAnchor,
     };

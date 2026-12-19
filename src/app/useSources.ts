@@ -1,17 +1,12 @@
 import { useEffect, useRef, type RefObject } from 'react';
-import { bounds } from '../core/geometry';
-import { dockLayout } from '../core/docking';
-import { vacantQuestionPosition, vacantPositionNear } from '../core/graph';
+import { vacantPositionNear } from '../core/graph';
 import { store } from '../core/store';
 import {
   makeNode,
   uid,
-  NODE_MIN_SIZE,
   NODE_SIZES,
   type Canvas,
   type DocumentFormat,
-  type FrozenContextBlock,
-  type Rect,
   type Point,
   type Turn,
 } from '../core/types';
@@ -59,11 +54,7 @@ export function useSources({
   const { apiKey, sendHandler } = generation;
   const { setPage, setFocusId } = navigation;
   const sourcePosition = useRef<Point | undefined>(undefined);
-  type LocalCapture = CaptureItem & {
-    preferred?: Point;
-    excerpt?: { rect: Rect; polygon?: Point[]; inkLink?: FrozenContextBlock['inkLink'] };
-  };
-  const captureHandler = useRef<(item: LocalCapture, focus?: boolean) => Promise<boolean>>(async () => false);
+  const captureHandler = useRef<(item: CaptureItem) => Promise<boolean>>(async () => false);
   const openAdd = (at?: Point) => {
     if (readOnly) return;
     sourcePosition.current = at;
@@ -167,7 +158,7 @@ export function useSources({
       setBusy(false);
     }
   };
-  captureHandler.current = async (input, focus = false) => {
+  captureHandler.current = async (input) => {
     const targetStore = store;
     if (targetStore.get().interaction.readOnly) return false;
     const item = validateCapture(input);
@@ -196,81 +187,24 @@ export function useSources({
     if (!active) return false;
     const v = active.view.viewport;
     const leftInset = active.view.dock.left ? active.view.dockSize.left : 0;
-    const drop = focus ? input.preferred : undefined;
-    const excerpt = focus ? input.excerpt : undefined;
-    const preferred =
-      drop && Number.isFinite(drop.x) && Number.isFinite(drop.y)
-        ? drop
-        : { x: (leftInset + 75 - v.x) / v.zoom, y: (130 - v.y) / v.zoom };
+    const preferred = { x: (leftInset + 75 - v.x) / v.zoom, y: (130 - v.y) / v.zoom };
     const node = makeNode(
       item.mode === 'image' ? 'document' : 'dialog',
       vacantPositionNear(active, preferred, NODE_SIZES.M),
       item.mode === 'image' ? '摘录窗口' : '新建对话',
     );
-    // 手写提问先尝试留在当前可视区，窄分屏优先保留已有问题与原文的相对位置。
-    const stage = focus && document.querySelector<HTMLElement>('.canvas');
-    if (stage) {
-      const { insets } = dockLayout(active, stage.clientWidth, stage.clientHeight);
-      const top = (stage.querySelector<HTMLElement>('.canvas-toolbar')?.offsetHeight ?? 52) + 40;
-      const bottom = (stage.querySelector<HTMLElement>('.zoom-controls')?.offsetHeight ?? 52) + 28;
-      const visible = {
-        x: (insets.left + 16 - v.x) / v.zoom,
-        y: (top - v.y) / v.zoom,
-        width: (stage.clientWidth - insets.left - insets.right - 32) / v.zoom,
-        height: (stage.clientHeight - top - bottom) / v.zoom,
-      };
-      const selected = new Set(store.get().interaction.selectedInkIds);
-      const avoid = active.ink
-        .filter((s) => !s.anchor && selected.has(s.id) && s.points.length)
-        .map((s) => bounds(s.points));
-      if (avoid.length) {
-        const below = Math.max(...avoid.map((r) => r.y + r.height)) + 24 / v.zoom;
-        Object.assign(
-          node,
-          vacantPositionNear(active, { ...preferred, y: Math.max(preferred.y, below) }, NODE_SIZES.M),
-        );
-      }
-      for (const size of [NODE_SIZES.M, NODE_SIZES.S, { ...NODE_SIZES.S, width: NODE_MIN_SIZE.width }]) {
-        const at = vacantQuestionPosition(active, [], visible, preferred, size, avoid);
-        if (at) {
-          Object.assign(node, at, size);
-          break;
-        }
-      }
-    }
     const asset = await makeAsset(parseDataUrl(item.image), '');
     await putAsset(asset);
     if (targetStore !== store || targetStore.get().interaction.readOnly || !targetStore.getCanvas(canvasId))
       return false;
     node.captureId = item.id;
     if (item.mode === 'image') node.imageAssetId = asset.hash;
-    if (excerpt) {
-      node.frozenInputs = [
-        {
-          id: uid(),
-          seq: 0,
-          parentIds: [],
-          kind: 'image',
-          sourceTitle: '手写选区',
-          text: '引用内容为圈选的手写笔迹，见选区图片。',
-          selection: {
-            kind: excerpt.polygon ? 'lasso' : 'rect',
-            quote: '',
-            imageAssetId: asset.hash,
-            rects: [excerpt.rect],
-            polygon: excerpt.polygon,
-          },
-          inkLink: excerpt.inkLink,
-        },
-      ];
-    }
     addNode(canvasId, node);
-    if (!excerpt && item.mode !== 'image') store.draft(node.id, item.question, [asset.hash]);
+    if (item.mode !== 'image') store.draft(node.id, item.question, [asset.hash]);
     setPage('canvas');
-    if (focus) store.interact({ selectedInkIds: [], selectedNodeIds: [], activeSelection: undefined });
-    setFocusId(focus && item.mode !== 'image' ? node.id : undefined);
+    setFocusId(undefined);
     await flushNow();
-    if (!excerpt) showToast('已添加图片');
+    showToast('已添加图片');
     if (item.mode === 'ask') sendHandler.current(canvasId, node.id);
     return true;
   };
@@ -299,17 +233,10 @@ export function useSources({
     const off = onCapturesReady(() => {
       void receive();
     });
-    const local = (event: Event) => {
-      void captureHandler
-        .current((event as CustomEvent).detail, true)
-        .catch((error) => showToast(error.message));
-    };
-    window.addEventListener('graphicllm:capture-local', local);
     void receive();
     return () => {
       disposed = true;
       off();
-      window.removeEventListener('graphicllm:capture-local', local);
     };
   }, [readOnly]);
 

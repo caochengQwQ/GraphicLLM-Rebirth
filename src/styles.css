@@ -1463,12 +1463,17 @@ a {
 
 .route-handle,
 .route-touch-target {
+  touch-action: none;
   cursor: move;
   opacity: 0;
 }
 
 .route-touch-target {
   pointer-events: none;
+}
+
+.edge-selected .route-handle {
+  opacity: 1;
 }
 
 .route-handle {
@@ -2352,10 +2357,6 @@ kbd {
     pointer-events: auto;
   }
 
-  .edge-selected .route-handle {
-    opacity: 1;
-  }
-
   .edge-selected .route-touch-target {
     r: var(--route-hit-radius);
     pointer-events: all;
@@ -2924,11 +2925,4 @@ dialog.export-dialog {
 .reading-popover .reference-list {
   max-height: 108px;
   padding-inline: 10px;
-}
-.ink-citations {
-  position: absolute;
-  inset: 0 auto auto 0;
-  overflow: visible;
-  pointer-events: none;
-  color: var(--accent-primary);
 }

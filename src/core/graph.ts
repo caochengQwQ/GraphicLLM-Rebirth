@@ -148,7 +148,9 @@ export function ancestors(canvas: Canvas, id: string): GraphNode[] {
     const node = map.get(nodeId);
     if (!node) throw new Error('找不到引用来源。');
     visiting.add(nodeId);
-    node.references.forEach((ref) => walk(ref.sourceId));
+    node.references.forEach((ref) => {
+      if (!ref.inkLink) walk(ref.sourceId);
+    });
     visiting.delete(nodeId);
     visited.add(nodeId);
     result.push(node);
@@ -170,6 +172,7 @@ export function uniqueSources(sources: InputSource[]): InputSource[] {
 export function sourceProblem(canvas: Canvas, sources: InputSource[], targetId?: string): string | undefined {
   if (!sources.length) return '请先选择一个来源。';
   for (const source of sources) {
+    if (source.inkLink) continue;
     const node = canvas.nodes.find((item) => item.id === source.sourceId);
     if (!node || node.archivedAt) return '找不到引用来源。';
     if (
@@ -238,7 +241,7 @@ export function editTurnContext(node: GraphNode, turnId: string) {
     turn,
     sources: previous
       ? [wholeSource(node, previous.id)]
-      : node.references.map(({ sourceId, selection }) => ({ sourceId, selection })),
+      : node.references.map(({ sourceId, selection, inkLink }) => ({ sourceId, selection, inkLink })),
     frozenInputs: previous ? undefined : node.frozenInputs,
   };
 }
@@ -356,7 +359,7 @@ export function autoLayout(canvas: Canvas): Canvas {
 
 export interface VisibleEdge {
   id: string;
-  from: GraphNode;
+  from: Pick<GraphNode, 'id'>;
   to: GraphNode;
   reference: Reference;
   referenceIndex: number;
@@ -368,17 +371,17 @@ export function visibleEdges(canvas: Canvas): VisibleEdge[] {
   for (const target of canvas.nodes.filter((n) => !n.archivedAt && !n.collapsed)) {
     const walk = (ref: Reference, hidden: string[], seen: Set<string>, edgeRef: Reference, index: number) => {
       if (seen.has(ref.sourceId)) return;
-      const source = map.get(ref.sourceId);
-      if (!source || source.archivedAt) return;
-      if (source.collapsed) {
+      const source = ref.inkLink ? undefined : map.get(ref.sourceId);
+      if (!ref.inkLink && (!source || source.archivedAt)) return;
+      if (source?.collapsed) {
         const next = new Set([...seen, source.id]);
         source.references.forEach((upstream) => walk(upstream, [...hidden, source.id], next, edgeRef, index));
       } else
         result.push({
-          id: `${source.id}-${edgeRef.id}-${hidden.join('-')}`,
-          from: source,
+          id: `${ref.sourceId}-${edgeRef.id}-${hidden.join('-')}`,
+          from: source ?? { id: ref.sourceId },
           to: target,
-          reference: hidden.length ? { ...edgeRef, selection: ref.selection } : edgeRef,
+          reference: hidden.length ? { ...edgeRef, selection: ref.selection, inkLink: ref.inkLink } : edgeRef,
           referenceIndex: index,
           collapsedIds: hidden,
         });

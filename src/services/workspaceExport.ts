@@ -33,7 +33,7 @@ export function scopedWorkspace(
   const { canvas, sources, nodes } = exportContent(records, scope, selection);
   const ids = new Set(nodes.map(({ id }) => id));
   const portable = nodes.map((node) => {
-    const external = node.references.filter((ref) => !ids.has(ref.sourceId));
+    const external = node.references.filter((ref) => !ref.inkLink && !ids.has(ref.sourceId));
     if (!external.length) return node;
     const frozen = new Map((node.frozenInputs ?? []).map((block) => [block.id, block]));
     for (const ref of external)
@@ -41,7 +41,7 @@ export function scopedWorkspace(
         if (!frozen.has(block.id) || block.selection) frozen.set(block.id, block);
     return {
       ...node,
-      references: node.references.filter((ref) => ids.has(ref.sourceId)),
+      references: node.references.filter((ref) => ref.inkLink || ids.has(ref.sourceId)),
       frozenInputs: [...frozen.values()],
     };
   });
@@ -81,7 +81,8 @@ export function exportOrder(nodes: GraphNode[]) {
 
 export function exportCitations(node: GraphNode, sources: Record<string, GraphNode>) {
   return [
-    ...node.references.map(({ sourceId, selection }) => {
+    ...node.references.map(({ sourceId, selection, inkLink }) => {
+      if (inkLink) return { title: '手写选区', selection, imageAssetId: selection.imageAssetId };
       const source = sources[sourceId];
       if (!source) throw new Error('找不到引用来源。');
       return { title: source.title, selection, imageAssetId: selection.imageAssetId };

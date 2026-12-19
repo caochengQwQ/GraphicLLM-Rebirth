@@ -39,6 +39,16 @@ export function ReferenceChip({
     ({ document }) => !!document.nodesById[reference.sourceId]?.archivedAt,
   );
   const { selection } = reference;
+  if (reference.inkLink)
+    return (
+      <SelectionPreview
+        id={reference.id}
+        title="手写选区"
+        selection={selection}
+        removable={removable}
+        onRemove={onRemove}
+      />
+    );
   const slot = referenceColorSlot(index);
   return (
     <div
@@ -73,7 +83,11 @@ export function SelectionPreview({
   id,
   title,
   selection,
+  removable,
+  onRemove,
 }: {
+  removable?: boolean;
+  onRemove?: () => void;
   id: string;
   title: string;
   selection: SourceSelection;
@@ -85,6 +99,11 @@ export function SelectionPreview({
         <span className="ref-dot" />
         <ReferenceContent title={title} selection={selection} />
       </button>
+      {removable && (
+        <button aria-label="移除引用" className="remove-ref" onClick={onRemove}>
+          ×
+        </button>
+      )}
       {open &&
         createPortal(
           <Dialog title={title} close={() => setOpen(false)} className="selection-preview">

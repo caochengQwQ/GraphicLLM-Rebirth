@@ -1,6 +1,6 @@
 import { emptyWorkspace, type WorkspaceMeta, type WorkspaceRecords } from '../core/types';
 import type { StoreWrite } from '../core/store';
-import { resetStreaming } from './migrations';
+import { restoreNode } from './migrations';
 
 export type WorkspaceBackup = {
   id: string;
@@ -37,7 +37,7 @@ export function recordsFromBackup(backup: WorkspaceBackup): WorkspaceRecords {
   return {
     ...backup.records,
     workspace: { ...backup.records.workspace, updatedAt: new Date().toISOString() },
-    nodes: backup.records.nodes.map(resetStreaming),
+    nodes: backup.records.nodes.map(restoreNode),
     drafts: [],
   };
 }

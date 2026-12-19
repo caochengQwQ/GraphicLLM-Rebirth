@@ -65,11 +65,12 @@ export function reconcileInteractionState(state: InteractionState, doc: GraphDoc
     return node?.canvasId === canvasId && !node.archivedAt && !node.collapsed;
   };
   const valid = (source: NonNullable<InteractionState['activeSelection']>) =>
-    visible(source.sourceId) &&
-    (!source.selection.turnId ||
-      doc.nodesById[source.sourceId].turns.some(
-        (turn) => turn.id === source.selection.turnId && turn.status === 'answered',
-      ));
+    !!source.inkLink ||
+    (visible(source.sourceId) &&
+      (!source.selection.turnId ||
+        doc.nodesById[source.sourceId].turns.some(
+          (turn) => turn.id === source.selection.turnId && turn.status === 'answered',
+        )));
   const arrow = state.arrowState;
   const invalidArrow =
     arrow.kind !== 'idle' &&
@@ -514,7 +515,17 @@ export class WorkspaceStore {
         writes.push({ table: 'view_state', id: after.id, value: cleanView(view, nodesById) });
       }
     }
-    this.emit(writes);
+    // 落下连线或松开手柄时立即存盘，避免紧接着刷新丢失引用。
+    this.emit(
+      writes,
+      ops.some(
+        (op) =>
+          op.table === 'nodes' &&
+          (op.op === 'put'
+            ? !!nodesById[op.id]?.references.length
+            : op.op === 'patch' && 'references' in op.fields),
+      ),
+    );
   }
 
   private canEditHistory(command: HistoryCommand) {
