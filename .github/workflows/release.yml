@@ -15,6 +15,28 @@ permissions:
   contents: write
 
 jobs:
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - run: npm ci
+      - run: npm run desktop:pack
+      - name: Package and upload macOS asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          OUT="release/GraphicLLM-${TAG#v}-mac-arm64.zip"
+          ditto -c -k --sequesterRsrc --keepParent release/mac-arm64/GraphicLLM.app "$OUT"
+          gh release upload "$TAG" "$OUT" --clobber
+
   build-windows:
     runs-on: windows-latest
     steps:
