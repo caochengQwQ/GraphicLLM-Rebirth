@@ -1,153 +1,183 @@
-# GraphicLLM Rebirth
+<div align="center">
 
-A local-first desktop and iPadOS workspace for reading, asking focused questions, exploring independent branches, and explicitly combining sources. The interface is in Chinese. Engineering documentation is in English.
+# GraphicLLM
 
-This implementation follows [the product requirements](docs/requirements.md) and the conditional web-technology recommendation in [the PDF renderer evaluation](docs/pdf-renderer-evaluation.md).
+**把线性聊天框换成类思维导图的图状 AI 工作区——让 AI 的上下文真正跟着你的思考走。**
 
-## Run
+[![Release](https://img.shields.io/github/v/release/caochengQwQ/GraphicLLM-Rebirth?color=0F766E&label=Release)](https://github.com/caochengQwQ/GraphicLLM-Rebirth/releases/latest)
+[![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20iPadOS-57534E)](https://github.com/caochengQwQ/GraphicLLM-Rebirth/releases/latest)
+[![Local-First](https://img.shields.io/badge/Storage-Local--First%20(.gllm)-0F766E)](#本地优先与隐私自主)
 
-Use Node.js 22.16 or newer and npm.
+简体中文 | [English](README.en.md) · [立即下载 v0.5.0](https://github.com/caochengQwQ/GraphicLLM-Rebirth/releases/tag/v0.5.0) · [产品设计文档](docs/requirements.zh-CN.md)
+
+<br />
+
+<img src="docs/assets/readme/hero-canvas.png" alt="GraphicLLM 图状上下文工作区" width="100%" />
+
+</div>
+
+---
+
+## 为什么做 GraphicLLM？
+
+大模型已经非常聪明，但我们和它打交道的方式几乎没变过——依然是一个“一问一答”往下滚的**线性聊天框**。真正静下心读论文、啃教材、推问题时，线性交互会带来一连串绕不开的摩擦：
+
+- **提问麻烦**：读 PDF 或长文档时，想问一段话或一条公式，复制容易乱码，只能反复截屏、切窗粘贴。
+- **分支难管、合不回来**：即使平台支持 Fork 分支，分支也散落在不同窗口或标签页里，没有全局感；分开聊出结果后，没法直接把两路结论合起来继续问。
+- **长对话串味**：全挤在一条对话里，想回看前文得不停翻楼，随口问的旁支岔题会一直留在上下文里分散模型注意力。
+
+**GraphicLLM** 把底层交互结构换成**有向无环图（DAG）**：文档、笔记、已有对话和每一次追问都是画布上的节点，**模型这一轮到底“看到什么”，完全由你画出来的引用连线决定**。
+
+---
+
+## 核心特性
+
+### 1. 图状上下文：局部聚焦 · 分支隔离 · 显式汇聚
+
+- **多基底同画布**：支持导入 PDF、Markdown、纯文本，也可以把普通多轮 AI 对话直接作为基底摆在同一张画布上。
+- **局部聚焦**：划词、矩形框选、自由套索或直接手写圈选原文/回答中的局部内容拉出连线，免去截屏复制，同时保留理解它所需的前文。
+- **兄弟分支严格隔离**：从同一来源或不同来源展开的多条分支默认互不干扰，不会把另一路的追问自动带进来。
+- **显式联合汇聚**：
+  - 将新来源拖到**已有空白节点** → 直接追加为同一问题的多路输入；
+  - 将新来源连到**已有回答节点** → 进入两阶段放置，自选位置创建新的联合追问节点，原有分支完整保留；
+  - 共同祖先自动去重，发送前随时可点击展开**核对完整上下文来源**。
+
+---
+
+### 2. 三视图同源无缝切换：画布 · 分屏 · 专注阅读
+
+同一份工作区与引用关系，顺着你的阅读节奏随时切换，切换视图不会改变任何上下文：
+
+| 模式 | 适用场景 | 核心体验 |
+| :--- | :--- | :--- |
+| **无限画布** | 全局梳理、跨资料对照 | 多份文档与对话自由排布，白板/文档/节点三层均可手写 |
+| **分屏停靠** | 边读正文边展开推导 | 一侧固定文档、一侧展开图谱；滚动正文时，局部选区分支跟随原文移动，整篇引用稳稳固定 |
+| **专注阅读** | 沉浸啃长文档、百页教材 | 收起画布噪音，重点讨论可固定为 6 色页边标签，翻页后点页边箭头一键跳回原文 |
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/assets/readme/split-view.png" alt="分屏停靠模式" /></td>
+    <td width="50%"><img src="docs/assets/readme/reading-view.png" alt="专注阅读模式" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>分屏停靠模式</b>：左侧固定正文，右侧展开追问，连线随原文滚动</sub></td>
+    <td align="center"><sub><b>专注阅读模式</b>：清爽正文 + 6 色页边书签，随时跳回提问原处</sub></td>
+  </tr>
+</table>
+
+---
+
+### 3. 键鼠、数位板与 iPad Apple Pencil 统一交互
+
+读资料、推公式时不想放下笔去切鼠标敲键盘？GraphicLLM 为桌面端与 iPadOS 做了统一手写接入：
+
+- **画圈即引出提问**：开启手势识别后，在原文或公式旁直接落笔批注，自然画圈稍作停顿即可识别并弹出「引出提问」，无需切换框选工具；误识别可一键「保留为笔迹」。
+- **单笔手绘箭头**：直接手绘箭头连线，遵循与鼠标拖拽完全一致的节点创建与汇聚规则。
+- **坐标稳稳锚定**：文档内笔迹随缩放、翻页与分屏切换紧跟原文不跑偏；iPadOS 支持 Apple Pencil 双击/捏合切换与双指平移缩放。
+
+<p align="center">
+  <img src="docs/assets/readme/handwriting.png" alt="手写批注与画圈引出提问" width="90%" />
+</p>
+
+---
+
+### 4. 高密度连线清晰度控制（整理画面不改上下文）
+
+分支越长越多时，视觉整理与上下文语义完全解耦：
+
+- **自由塑形与标注**：每条连线支持双击增删控制点塑形、自由配色，并可添加沿连线可拖动的文字注释标签。
+- **自动视觉降噪**：默认箭头置顶，跨过其他节点的重合段自动淡化，长距离连线渐隐，视口外来源自动转为虚线提示。
+- **折叠与独立归档**：中间过程可折叠为连线标记，暂时不看的旁支可归档到独立归档页随时恢复——**移动、折叠与归档均只改变显示，不破坏原有上下文继承关系**。
+
+<p align="center">
+  <img src="docs/assets/readme/complex-graph.png" alt="高密度复杂推导图谱" width="90%" />
+</p>
+
+---
+
+### 5. 本地优先、隐私自主与 `.gllm` 单文件迁移
+
+- **100% 本地工作区**：原始 PDF、对话图谱、笔迹与阅读位置全部保存在本地 IndexedDB，**无任何自建中转服务器**。
+- **便携单文件 `.gllm`**：一键将整个工作区（含原始文献与可编辑图谱）打包为单个 `.gllm` 文件，在桌面端与 iPad 间直接打开接力，也支持导出阅读版 PDF 与 Markdown。
+- **模型完全自主**：支持任意 OpenAI Responses / Chat Completions 兼容接口，也可直连本机 **Ollama** 或私有部署模型；API Key 仅保留在内存/系统安全存储中，绝不写入导出文件。
+
+---
+
+## 下载与安装
+
+前往 [**Releases 页面**](https://github.com/caochengQwQ/GraphicLLM-Rebirth/releases/latest) 下载最新 `v0.5.0` 安装包：
+
+| 平台 | 文件 | 说明 |
+| :--- | :--- | :--- |
+| **macOS (Apple Silicon)** | `GraphicLLM-0.5.0-mac-arm64.zip` | 解压后运行 `GraphicLLM.app`。首次打开如遇未公证提示，请右键选择「打开」或在终端执行 `xattr -cr GraphicLLM.app` |
+| **Windows (x64)** | `GraphicLLM-0.5.0-win-x64-portable.exe` | 便携版，双击直接运行 |
+| **Linux (x64)** | `GraphicLLM-0.5.0-linux-x64.AppImage` | 执行 `chmod +x GraphicLLM-0.5.0-linux-x64.AppImage` 后运行 |
+| **iPadOS (17+)** | `GraphicLLM-0.5.0-iPadOS-unsigned.ipa` | 无签名侧载包（不含个人证书与设备信息），可用 AltStore / SideStore / Sideloadly / TrollStore 自签安装，或按下方指南用 Xcode 构建 |
+
+---
+
+## 快速上手与常用快捷键
+
+1. **导入或新建基底**：右键画布空白处或点击左侧栏 **添加来源**，导入 PDF / Markdown / 纯文本，或直接新建一个常规 **AI 对话基底**。
+2. **配置模型**：打开 **模型设置**，填写兼容的 Base URL、模型 ID 与 API Key（未配置前内置离线演示回复，可直接体验全部交互）。*注：若框选 PDF 图片区域提问，所选模型需支持视觉输入。*
+3. **拉线提问与汇聚**：划词或框选内容 → 拖出连线到空白处新建问题；拖到已有空白节点追加来源；拖到已有回答节点后在空白处单击落点，创建联合追问。
+
+| 快捷键 | 功能 | 快捷键 | 功能 |
+| :--- | :--- | :--- | :--- |
+| `V` / `P` / `E` | 选择 / 手写笔 / 橡皮擦 | `H` / 按住 `Space` | 平移画布 |
+| `Cmd/Ctrl + 滚轮` | 以光标为中心缩放 | `F` | 适配全部可见窗口 |
+| `Cmd/Ctrl + Enter` | 提交当前节点问题 | `Esc` | 取消待放置或选区 |
+| `Cmd/Ctrl + Z` | 撤销（`Shift` 重做） | `Cmd/Ctrl + S` | 导出 `.gllm` 工作区 |
+| `Cmd/Ctrl + T` / `W` | 新建 / 关闭画布标签页 | `Cmd/Ctrl + K` / `F` | 全局搜索 / 页内查找 |
+
+---
+
+## 从源码运行与构建
+
+环境要求：**Node.js >= 22.16**
 
 ```sh
+# 1. 安装依赖
 npm ci
+
+# 2. 启动桌面端（Electron）
 npm run desktop
-```
 
-The desktop command builds the application and opens an Electron window. For browser development:
-
-```sh
+# 或仅在浏览器中开发运行（http://127.0.0.1:5173）
 npm run dev
 ```
 
-Open `http://127.0.0.1:5173`. Use `npm run desktop:dev` for a desktop window connected to the development server, or `npm run desktop:pack` to create an unpacked desktop application under `release/`. Desktop signing and store distribution are not configured.
-
-On the development Mac, the generated Apple Silicon application is `release/mac-arm64/GraphicLLM.app`. It is a local, unsigned build.
-
-## iPadOS
-
-The native iPad app bundles the renderer and PDFium for offline launch. It supports iPadOS 17+, portrait/landscape, resizable iPad windows, Apple Pencil input, Files imports, native model streaming, and system save/share sheets. Desktop and iPad exchange the same `.gllm` format.
-
-The development-signed iPad package and Mac installation helper are in `release/ipad/`. Connect the registered iPad, trust the Mac, enable Developer Mode on iPad, then open **Install GraphicLLM.command**. Development signing expires; check `release/ipad/build-info.json` for the exact date and eligible devices. Opening an IPA directly in iPad Files does not install it.
-
-Build requirements: macOS, full Xcode with an iPadOS simulator runtime, Node.js, and XcodeGen (`brew install xcodegen`). The scripts select Xcode per command without changing global developer settings.
+### 常用工程命令
 
 ```sh
-npm run ipad:sim
-npm run test:tablet
-npm run test:ipad
-npm run ipad:pack -- --team YOUR_TEAM_ID
-npm run ipad:install
+npm run desktop:pack   # 打包当前平台 Electron 应用至 release/
+npm run check          # 构建 + 单元测试 + Playwright 浏览器 E2E
+npm run test:desktop   # Electron 桌面端冒烟测试
 ```
 
-`ipad:sim` creates/reuses a dedicated **GraphicLLM iPad** simulator. `ipad:pack` requires a valid Apple development account/team in Xcode and a registered device; it produces a signed `.app`, `.ipa`, and installation helper. It does not publish to App Store or TestFlight. See [iPad build and validation notes](docs/ipad.md).
-
-On iPad, drag a finger on blank space to pan and within material to scroll. Pinch with two fingers to zoom. In **手写**, Apple Pencil draws while finger contact navigates; enable **手指** to draw with a finger. Long-press blank space or tap **⋯** for canvas actions. Exports stay in **On My iPad → GraphicLLM → Exports**, even if the share sheet is canceled. Importing a `.gllm` from Files first saves the current workspace under **Backups**.
-
-## Use
-
-1. Right-click empty canvas space, or use **画布菜单**. Create a blank question, start a regular **AI 对话基底**, or import PDF, Markdown, plain text, and conversation JSON with **添加来源**. A canvas does not require a source.
-2. Select text within a source and drag **引用** to empty canvas space. The right-side circular handle references the entire source.
-3. Type directly in the new node. Creating a reference never submits a question. Submit with **提问** or Cmd/Ctrl+Enter.
-4. Drag another source to a draft to add an input. Drag to an answered node, then press on empty canvas space to place a joint follow-up. Escape cancels pending placement.
-5. Use **上下文** to inspect direct selections, shared ancestors, individual branch contributions, and source paths.
-6. Use the node menu to archive a node or its exclusive branch. Restore items from the separate **归档** page. Collapse an intermediate answered node to an expandable marker on its connecting arrow.
-
-The selection panel separates **文本**, **矩形**, and **自由** shapes from independent **框选节点** and **框选笔迹** switches. The Pencil palette shares these settings. Text mode selects visible text normally and falls back to a rectangle when the pointer does not select text. Region selection can include nodes and ink together. Their selection uses one action bar, supports moving the group, and can delete it in one undoable operation. Source regions remain referenceable when the gesture does not select an enabled object. Shift-click node headers to select several nodes. Drag headers to move windows, their lower-right handles to resize, and small circles on arrows to adjust routing.
-
-Use **手写** for ink. Enable **识别手势** for closed enclosures and single-stroke arrows: draw the shaft, reach the intended endpoint, and backtrack to draw an arrowhead. Both recognized and dragged arrows use the same destination state machine. Unrecognized strokes remain ink. Undo reverses recognized graph operations and ink. Ink uses a dedicated Canvas 2D layer and perfect-freehand smoothing. Coalesced samples do not trigger React renders or read layout; completed paths are cached. Physical Pencil latency still requires device evaluation.
-
-| Shortcut                | Action                        |
-| ----------------------- | ----------------------------- |
-| V                       | Selection tool                |
-| H / hold Space          | Pan                           |
-| P                       | Pen                           |
-| F                       | Fit visible windows           |
-| Cmd/Ctrl + wheel; pinch | Zoom around pointer / fingers |
-| Cmd/Ctrl + Z            | Undo                          |
-| Shift + Cmd/Ctrl + Z    | Redo                          |
-| Escape                  | Cancel placement or selection |
-| Cmd/Ctrl + Enter        | Submit the current draft      |
-
-Double-click a canvas tab to rename it. The plus button creates a separate canvas.
-
-Each tab has an **×** close button. Closing preserves the entire canvas; restore the last closed tab with the adjacent restore button or Cmd/Ctrl+Shift+T. Closing the final tab opens a new empty canvas. Closed tabs survive restarts and workspace exports.
-
-Regular AI conversation bases support multiple turns with user/assistant message history. Select their text or answers to create independent branches. Branches retain the base conversation version captured when referenced, so later main-chat messages do not silently enter existing branches.
-
-Document and conversation menus offer **窗口化**, **固定左侧**, and **固定右侧**. Each side holds one full-height source; docking a replacement returns the previous source to its floating window. Drag the free edge to resize. Older top/bottom or duplicate docks reopen as floating windows.
-
-PDFs use continuous vertical scrolling with nearby pages rendered on demand. Reading positions persist. Scrolling a side moves only its selected-region branches and their descendants; whole-source references stay independent. Center scrolling advances both documents, with each side stopping at its own boundary. Nodes inheriting selections from both sides, including their descendants, belong to the center and move only with canvas navigation. Their arrow roots still follow the corresponding source selections.
-
-Referenced text and regions retain translucent highlights in their arrow color. The canvas menu provides **引用高亮透明度**, saved per canvas. Floating source arrows follow visible selections and fall back to the node boundary when those selections scroll out of view.
-
-Ink uses a canvas-wide overlay and crosses window boundaries in either direction. Samples over content retain source/page anchors; outside samples remain attached to the canvas. Both portions stay in one stroke and can be undone together.
-
-| Shortcut             | Action                                |
-| -------------------- | ------------------------------------- |
-| Cmd/Ctrl + T         | New empty canvas                      |
-| Cmd/Ctrl + W         | Close the active canvas tab           |
-| Cmd/Ctrl + Shift + T | Restore the most recently closed tab  |
-| Cmd/Ctrl + C / X / V | Copy / cut / paste selected nodes     |
-| Cmd/Ctrl + S         | Save a portable workspace             |
-| Ctrl + Y             | Redo, in addition to Cmd/Ctrl+Shift+Z |
-
-Text fields retain native editing and undo. The desktop application fully handles tab shortcuts; normal browsers may reserve Cmd/Ctrl+T/W. Modal dialogs do not pass workspace commands through to the canvas.
-
-Node copies preserve internal references and anchored ink. In the same canvas, unselected upstream nodes remain references to their originals. Across canvases, necessary ancestors are copied as hidden background sources, accessible through context inspection or the archive; unrelated siblings are excluded. Cut marks nodes until paste. Same-canvas paste moves originals; cross-canvas cut archives originals to preserve downstream references. Escape cancels the pending cut. PDF clipboard transfer requires the original assets in the loaded workspace.
-
-## Ink editing and capture windows
-
-Version 0.4 adds a stroke eraser (**E**), rectangle/lasso ink selection, selected-stroke movement, duplication, deletion, and **用笔迹提问**. The selection menu distinguishes selecting content/nodes from selecting ink. Erasing and moving are single undoable operations. Drawing uses a stable brush for live and committed strokes, so ending a stroke does not replace it with a different line renderer. Existing anchored ink remains compatible.
-
-Menus use Floating UI portals, stay in screen coordinates under canvas zoom, flip/shift away from edges, and close on an outside press or Escape. Touch canvas menus open only from a stationary blank-space long press in text-selection mode, or the explicit toolbar menu. Pen/eraser/region selection gestures do not invoke the blank-space menu. Apple Pencil double-tap and squeeze use UIKit's delegate and respect the system's preferred action. Squeeze requires compatible hardware and iPadOS 17.5+.
-
-The sidebar button **打开独立摘录窗口** opens **摘录助手**, a separate Electron window, browser popup, or iPad UIWindowScene. It never runs the main workspace's autosave loop. Paste, choose, or drag in an image, select a crop, then choose **添加图片节点**, **新建问题**, or **提问**. Captured questions have no incoming references; their image is an explicit attachment. A vision-capable model is required to interpret images. The helper displays the resulting answer and can reopen the main canvas.
-
-Desktop Electron can capture the current monitor, hide the helper while taking the snapshot, and show a separate region-selection overlay. macOS requires screen-recording permission. Only an explicit capture-button action requests a screen image. Browser capture uses the browser's display picker and stops all capture tracks immediately after taking one frame. **iPad does not expose a public API for an ordinary app to screenshot another app**: take a system screenshot, copy/paste it or drag it into the helper, then crop. The helper can sit beside a reading app in the system's window/split layout.
-
-On mobile, lasso and region tools accept Pencil input while fingers pan/zoom the canvas or scroll materials. Single taps still select nodes and finger drags on headers still move nodes. The Pencil squeeze palette shares the toolbar's three selection shapes and independent node/ink switches. Node selection works from source content as well as empty space. The explicit finger-ink switch affects drawing/erasing only; it does not turn fingers into lasso input.
-
-Native/desktop capture requests enter a durable inbox and are acknowledged only after the main workspace saves the new node. Capture IDs prevent duplicate insertion after a retry. The helper cannot issue model requests or overwrite the main workspace. Original desktop/iPad `.gllm` files continue to load; updated files also preserve attached screenshots and optional stroke width.
-
-## Models and storage
-
-Version 0.4.2 adds complete Markdown reading bases. Import `.md` or `.markdown` through **添加来源**, file drop, or iPad Files, or paste Markdown and use **预览效果** before adding it. Headings, links, lists, GFM tables/task lists/strikethrough, highlighted fenced code, and inline/display math render in document bases, AI answers, capture receipts, and PDF reading copies. KaTeX and its fonts are bundled for offline use. Embedded raster images display locally; HTTPS images load only after pressing **加载外链图片**. Relative companion-image files are not resolved automatically. `.txt` and the paste dialog's **纯文本** option preserve literal text. `.gllm` retains original Markdown and its format; older sources remain compatible.
-
-Selecting text displays **引用提问** without requiring a pointer release on the canvas. Click it or a whole-source output handle to create and focus a question in visible empty space between fixed panels; dragging still lets you choose its position or add an input to an existing question. The selection identifies the question's focus. The model receives the complete referenced node and its explicit upstream path, while unrelated nodes remain excluded. Arrows and selection outlines render above both floating and fixed source content. Automatic placement keeps the current camera when a visible vacancy exists, and widens the view only when the center is too narrow or full. A wheel gesture that starts on the canvas keeps panning when nodes move beneath the cursor; an idle gap, pointer relocation, or a new press permits a new scroll owner.
-
-The node menu and selection toolbar provide **删除此节点** / **删除选中节点**, separate from archiving. **Cmd/Ctrl+Backspace** or **Delete** removes selected nodes, their connecting references, and attached ink strokes. Existing downstream nodes remain. **Cmd/Ctrl+Z** restores a deletion within the current in-memory undo history. Deleted nodes and undo history are absent from `.gllm`; reopening or importing a workspace resets undo. Text fields keep their native deletion behavior.
-
-New canvases use the smallest available positive **新画布 X** number among currently open tabs. Closed tabs do not reserve a number; reopening an old default title resolves a collision without changing canvas contents. Sidebar action tooltips appear after 100 ms.
-
-The independent capture helper now starts with **同步到当前画布** off. Crops, prepared questions, and answers stay in the helper's separate local receipt store and do not alter the workspace or appear in `.gllm`. Enable the switch to add subsequent submissions to the current canvas. Model requests still use the main window's configured provider and in-memory credentials; the helper does not gain direct credential access.
-
-The initial workspace uses **explicitly labelled offline demonstration responses**. Configure **模型设置** to use an OpenAI Responses endpoint or a Chat Completions-compatible service. Enter the service's base URL, exact model ID, and API key. No particular model or paid service is assumed.
-
-Selected PDF regions include cropped images; the configured model must support image input. Scanned PDFs have a visual-region path, but no local OCR engine is included. A whole scanned document without an image selection is reported as having no embedded text.
-
-API keys remain in process memory and are omitted from local persistence and exports. Model requests are only made after submission. The desktop application sends requests through a narrow, validated main-process bridge; iPad uses a native URLSession stream; browser use requires a service that permits cross-origin requests. HTTPS is required except for loopback HTTP services.
-
-The workspace, original PDFs, quotes, images, layout, ink, references, closed tabs, and visibility states are stored in IndexedDB. **保存与导出**, available in the sidebar and canvas menu, saves a portable `.gllm` file or exports the current canvas to PDF. `.gllm` is a ZIP container with a versioned JSON manifest and original PDF binaries. Older JSON bundles remain importable. Opening a workspace replaces the current workspace; save a backup first. Browser profiles and the desktop application have separate storage. Interrupted answers become retryable after reopening.
-
-PDF export contains the current-view overview followed by paginated complete node text, conversations, references, and region snapshots, including archived/collapsed content. It is a rasterized reading copy at double resolution; `.gllm` retains editable state and original documents. Export does not upload content or require a model service.
-
-## Verify
+### iPadOS 构建（需 macOS + Xcode + XcodeGen）
 
 ```sh
-npx playwright install chromium
-npm run check
-npm run test:desktop
+npm run ipad:sim                              # 启动 iPad 模拟器运行
+npm run ipad:pack -- --team YOUR_TEAM_ID      # 使用个人开发签名打包 .ipa
+npm run ipad:install                          # 安装到已连接的真机 iPad
 ```
 
-`check` builds the production renderer, tests graph/context/geometry/protocol/persistence behavior, and exercises real browser interactions with Playwright. `test:desktop` opens an isolated Electron profile and checks the production asset protocol, model request bridge, and PDFium pixels. Model tests use controlled responses rather than a paid account. See [implementation and validation notes](docs/implementation.md) for scope and remaining device work.
+更多架构细节与测试说明见 [docs/implementation.md](docs/implementation.md)、[docs/ipad.md](docs/ipad.md) 与 [README.en.md](README.en.md)。
 
-## Structure
+---
 
-- `src/core`: graph semantics, context planning, arrow rules, geometry, and workspace state.
-- `src/services`: PDFium integration, selection geometry, persistence, model protocols, and desktop transport.
-- `src/components`: spatial canvas, source/question windows, PDF viewer, and dialogs.
-- `electron`: isolated desktop shell and model request bridge.
-- `ios/App`: iPad application, native transport, XcodeGen configuration, and native tests.
-- `tests`: invariant tests and end-to-end interaction tests.
+## 项目结构
 
-PDFium is bundled locally through EmbedPDF's open-source engine packages. No CloudPDF server is used. Font fallback network requests are disabled. See [third-party notices](THIRD_PARTY_NOTICES.md).
+- `src/core`：DAG 图语义、上下文编译与去重、箭头落点状态机与画布状态管理
+- `src/services`：本地 PDFium 渲染集成、持久化（IndexedDB / `.gllm`）、模型协议与桥接传输
+- `src/components`：无限画布、分屏/专注阅读视图、手写 Canvas 层与节点交互
+- `electron`：桌面端安全外壳与主进程模型请求桥接
+- `ios/App`：iPadOS 原生壳、原生流式网络传输、Apple Pencil 交互与 XcodeGen 配置
+- `tests`：单元测试、Playwright 桌面端与模拟 iPad 端到端回归测试
+
+---
+
+## 致谢与第三方声明
+
+本地 PDF 渲染基于 EmbedPDF 开源 PDFium 引擎打包（无任何云端 PDF 服务）。完整第三方开源许可声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
