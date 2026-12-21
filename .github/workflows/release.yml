@@ -1,0 +1,66 @@
+name: Build Release Assets
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to attach assets to (e.g. v0.5.0)'
+        required: true
+        default: 'v0.5.0'
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - run: npm ci
+      - run: npm run build
+      - run: npx electron-builder --win portable --x64 --publish never
+      - name: Upload Windows asset to Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          EXE=$(ls release/*.exe | head -n 1)
+          OUT="release/GraphicLLM-${TAG#v}-win-x64-portable.exe"
+          cp "$EXE" "$OUT"
+          gh release upload "$TAG" "$OUT" --clobber
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+      - run: npm ci
+      - run: npm run build
+      - run: npx electron-builder --linux AppImage --x64 --publish never
+      - name: Upload Linux asset to Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          APPIMAGE=$(ls release/*.AppImage | head -n 1)
+          OUT="release/GraphicLLM-${TAG#v}-linux-x64.AppImage"
+          cp "$APPIMAGE" "$OUT"
+          gh release upload "$TAG" "$OUT" --clobber
