@@ -98,6 +98,8 @@ const TurnView = memo(function TurnView({
   highlights,
   selection,
   opacity,
+  forkAfter,
+  forkActive,
   actions,
 }: {
   turn: Turn;
@@ -108,12 +110,20 @@ const TurnView = memo(function TurnView({
   highlights: ReferenceHighlight[];
   selection?: SourceSelection;
   opacity: number;
+  forkAfter?: string;
+  forkActive?: boolean;
   actions: NodeActions;
 }) {
   const answer = run?.streamingAnswer ?? turn.answer;
   const source: InputSource = { sourceId: nodeId, selection: { kind: 'whole', quote: '', turnId: turn.id } };
   return (
-    <section className="dialog-turn" data-ink-source={nodeId} data-turn-id={turn.id}>
+    <section
+      className="dialog-turn"
+      data-ink-source={nodeId}
+      data-turn-id={turn.id}
+      data-fork-after={forkAfter}
+      data-fork-active={forkActive ? 'true' : undefined}
+    >
       <div className="question-text">
         <Markdown>{turn.question}</Markdown>
       </div>
@@ -245,12 +255,15 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
   const dialog = node.kind === 'dialog';
   const error = node.turns.some((turn) => turn.status === 'error');
   const status = run ? 'streaming' : error ? 'error' : node.turns.length ? 'answered' : 'draft';
-  const canReference = !dialog || !!lastAnswered(node);
+  const latestAnswered = lastAnswered(node);
+  const canReference = !dialog || !!latestAnswered;
   const placeholder = node.turns.length ? '继续追问…' : '输入问题…';
   const hasDraft = Boolean(draft?.text.trim() || draft?.imageAssetIds.length || pastingImage);
   const canCompose = dialog && !error && !run;
   const canCollapseComposer = canCompose && !readOnly && node.turns.length > 0 && compact;
   const showComposer = canCompose && (!canCollapseComposer || composerOpen || hasDraft || composerFocused);
+  const hasLatestFork = Boolean(latestAnswered && highlightsByTurn.get(latestAnswered.id)?.length);
+  const showForkHint = showComposer && !readOnly && composerFocused && hasLatestFork;
   const sendNow = () => {
     if (readOnly || !configured || !draft?.text.trim() || pastingImage) return;
     setComposerOpen(false);
@@ -440,20 +453,32 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
           <div ref={scrollRef} className="node-scroll">
             {dialog ? (
               <div ref={turnList} className="dialog-turns">
-                {node.turns.map((turn) => (
-                  <TurnView
-                    key={turn.id}
-                    turn={turn}
-                    nodeId={nodeId}
-                    run={run?.turnId === turn.id ? run : undefined}
-                    configured={configured}
-                    readOnly={readOnly}
-                    selection={selection?.turnId === turn.id ? selection : undefined}
-                    highlights={highlightsByTurn.get(turn.id) ?? noHighlights}
-                    opacity={opacity}
-                    actions={actions}
-                  />
-                ))}
+                {node.turns.map((turn, index) => {
+                  const previousTurn = index > 0 ? node.turns[index - 1] : undefined;
+                  const forkAfter =
+                    previousTurn && highlightsByTurn.get(previousTurn.id)?.length
+                      ? previousTurn.id
+                      : undefined;
+                  const forkActive = Boolean(
+                    forkAfter && selection?.kind === 'whole' && selection.turnId === forkAfter,
+                  );
+                  return (
+                    <TurnView
+                      key={turn.id}
+                      turn={turn}
+                      nodeId={nodeId}
+                      run={run?.turnId === turn.id ? run : undefined}
+                      configured={configured}
+                      readOnly={readOnly}
+                      selection={selection?.turnId === turn.id ? selection : undefined}
+                      highlights={highlightsByTurn.get(turn.id) ?? noHighlights}
+                      opacity={opacity}
+                      forkAfter={forkAfter}
+                      forkActive={forkActive}
+                      actions={actions}
+                    />
+                  );
+                })}
                 {draft?.imageAssetIds.map((hash) => (
                   <AssetImage key={hash} hash={hash} className="node-attached-image" alt="附件" />
                 ))}
@@ -483,6 +508,11 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
       )}
       {showComposer && (
         <div className="chat-composer" data-controls>
+          {showForkHint && (
+            <p className="fork-continue-hint" role="note">
+              此处续聊不会同步到已有分支
+            </p>
+          )}
           <textarea
             ref={input}
             aria-label={placeholder}

@@ -7,11 +7,20 @@ import type { GraphNode, SourceSelection } from '../../core/types';
 import { AssetImage } from '../AssetImage';
 import type { NodeActions } from '../NodeWindow';
 
-export function ReferenceContent({ title, selection }: { title?: string; selection: SourceSelection }) {
+export function ReferenceContent({
+  title,
+  selection,
+  earlier,
+}: {
+  title?: string;
+  selection: SourceSelection;
+  earlier?: boolean;
+}) {
   const { pageIndex, imageAssetId, quote } = selection;
   return (
     <span>
       {title}
+      {earlier ? <span className="reference-earlier"> · 此前</span> : ''}
       {pageIndex !== undefined ? ` · 第 ${pageIndex + 1} 页` : ''}
       {imageAssetId ? (
         <AssetImage hash={imageAssetId} alt="引用选区截图" className="reference-chip-image" />
@@ -34,11 +43,24 @@ export function ReferenceChip({
   removable: boolean;
   onRemove: () => void;
 }) {
-  const sourceTitle = useWorkspaceSelector(({ document }) => document.nodesById[reference.sourceId]?.title);
-  const archived = useWorkspaceSelector(
-    ({ document }) => !!document.nodesById[reference.sourceId]?.archivedAt,
-  );
+  const source = useWorkspaceSelector(({ document }) => document.nodesById[reference.sourceId]);
+  const sourceTitle = source?.title;
+  const archived = !!source?.archivedAt;
   const { selection } = reference;
+  const refTurnIndex =
+    source?.kind === 'dialog' && selection.turnId
+      ? source.turns.findIndex((turn) => turn.id === selection.turnId)
+      : -1;
+  const isEarlierTurn =
+    refTurnIndex >= 0 && source!.turns.slice(refTurnIndex + 1).some((turn) => turn.status === 'answered');
+  const refQuestion = isEarlierTurn ? source!.turns[refTurnIndex]?.question.trim() : undefined;
+  const buttonTitle = isEarlierTurn
+    ? refQuestion
+      ? `引用至「${refQuestion.slice(0, 40)}${refQuestion.length > 40 ? '…' : ''}」（不含后续新对话，点击定位）`
+      : `${sourceTitle ?? ''}（不含后续新对话，点击定位）`
+    : selection.imageAssetId
+      ? sourceTitle
+      : selection.quote || sourceTitle;
   if (reference.inkLink)
     return (
       <SelectionPreview
@@ -62,13 +84,13 @@ export function ReferenceChip({
       }
     >
       <button
-        title={selection.imageAssetId ? sourceTitle : selection.quote || sourceTitle}
+        title={buttonTitle}
         onClick={() =>
           archived ? actions.onArchivedSource(reference.sourceId) : actions.onLocate(reference)
         }
       >
         <span className="ref-dot" />
-        <ReferenceContent title={sourceTitle} selection={selection} />
+        <ReferenceContent title={sourceTitle} selection={selection} earlier={isEarlierTurn} />
       </button>
       {removable && (
         <button aria-label="移除引用" className="remove-ref" onClick={onRemove}>

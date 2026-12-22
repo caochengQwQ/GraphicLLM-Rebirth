@@ -1161,6 +1161,11 @@ a {
   color: var(--text-secondary);
 }
 
+.reference-earlier {
+  color: var(--text-tertiary);
+  font-weight: 400;
+}
+
 .reference-chip-image {
   display: block;
   max-height: 52px;
@@ -1199,6 +1204,35 @@ a {
 .dialog-turn + .dialog-turn {
   border-top: 1px solid var(--border-subtle);
   padding-top: 16px;
+}
+
+.dialog-turn[data-fork-after] {
+  border-top: 1.5px dashed color-mix(in srgb, var(--accent-primary) 42%, var(--border-strong));
+  margin-top: 4px;
+  padding-top: 18px;
+}
+
+.dialog-turn[data-fork-after]::before {
+  content: '以上已引出分支';
+  position: absolute;
+  top: -10px;
+  right: 0;
+  padding: 0 6px;
+  border-radius: var(--radius-full);
+  background: var(--bg-surface);
+  color: var(--text-tertiary);
+  font-size: 11px;
+  line-height: 18px;
+  pointer-events: none;
+}
+
+.dialog-turn[data-fork-active='true'] {
+  border-top-color: var(--accent-primary);
+}
+
+.dialog-turn[data-fork-active='true']::before {
+  color: var(--accent-primary);
+  background: var(--accent-soft);
 }
 
 .question-text {
@@ -1248,6 +1282,13 @@ a {
 .chat-composer {
   flex: none;
   padding: 8px 16px;
+}
+
+.fork-continue-hint {
+  margin: 0 0 6px;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  line-height: 1.4;
 }
 
 .chat-composer textarea {

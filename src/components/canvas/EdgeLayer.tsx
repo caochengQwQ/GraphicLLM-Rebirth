@@ -164,13 +164,20 @@ export function sourceAnchor(
   const isPdf = Boolean(element.querySelector('.pdf-scroll'));
   const pageIndex = selection.pageIndex ?? view.canvas.view.nodes[source.sourceId]?.pageIndex ?? 0;
   const surface = findSurface(source.sourceId, isPdf ? pageIndex : undefined, selection.turnId, element);
+  const forkSection =
+    !isPdf && selection.turnId
+      ? element.querySelector<HTMLElement>(`.dialog-turn[data-fork-after="${CSS.escape(selection.turnId)}"]`)
+      : null;
+  const forkRect = forkSection?.getBoundingClientRect();
   const selectionBox = isPdf
     ? selection.pageIndex !== undefined
       ? surface?.closest('.pdf-page-frame')?.getBoundingClientRect()
       : rect
-    : selection.turnId
-      ? surface?.getBoundingClientRect()
-      : rect;
+    : forkRect
+      ? { x: forkRect.x, y: forkRect.top, width: forkRect.width, height: 0 }
+      : selection.turnId
+        ? surface?.getBoundingClientRect()
+        : rect;
   const anchor = edgeAnchor(rect, body, selectionBox || body, right);
   // 整篇引用的自动端点要让开创建下一条引用的按钮。
   if (selection.kind === 'whole' && referenceId) {

@@ -165,10 +165,28 @@ export function useDockingView(
     const scroll = surface?.closest<HTMLElement>('.node-scroll,.pdf-scroll');
     if (!surface || !scroll) return;
     reveal.current = undefined;
-    const rect = selectionRect(surface, source.selection);
-    if (!rect) return;
     const body = scroll.getBoundingClientRect();
     const zoom = body.width / scroll.offsetWidth;
+    if (source.selection.kind === 'whole') {
+      const forkSection = source.selection.turnId
+        ? scroll.querySelector<HTMLElement>(
+            `.dialog-turn[data-fork-after="${CSS.escape(source.selection.turnId)}"]`,
+          )
+        : null;
+      if (forkSection) {
+        const forkTop = forkSection.getBoundingClientRect().top;
+        const targetOffset = Math.min(body.height * 0.55, Math.max(64, body.height - 80));
+        if (forkTop < body.y + 32 || forkTop > body.bottom - 32)
+          scroll.scrollTop += (forkTop - body.y - targetOffset) / zoom;
+        return;
+      }
+      const rect = surface.getBoundingClientRect();
+      if (rect.y < body.y + 20 || rect.y + rect.height > body.bottom - 20)
+        scroll.scrollTop += (rect.y - body.y) / zoom - 40;
+      return;
+    }
+    const rect = selectionRect(surface, source.selection);
+    if (!rect) return;
     if (rect.y < body.y + 20 || rect.y + rect.height > body.bottom - 20)
       scroll.scrollTop += (rect.y - body.y) / zoom - 40;
     if (rect.x < body.x || rect.x + rect.width > body.right)
