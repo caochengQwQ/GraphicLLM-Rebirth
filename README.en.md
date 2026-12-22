@@ -121,7 +121,7 @@ New canvases use the smallest available positive **新画布 X** number among cu
 
 The independent capture helper now starts with **同步到当前画布** off. Crops, prepared questions, and answers stay in the helper's separate local receipt store and do not alter the workspace or appear in `.gllm`. Enable the switch to add subsequent submissions to the current canvas. Model requests still use the main window's configured provider and in-memory credentials; the helper does not gain direct credential access.
 
-The initial workspace uses **explicitly labelled offline demonstration responses**. Configure **模型设置** to use an OpenAI Responses endpoint or a Chat Completions-compatible service. Enter the service's base URL, exact model ID, and API key. No particular model or paid service is assumed.
+Without a configured model service, you can still read imported documents, annotate with ink, organize the graph, and inspect existing workspaces offline. To generate new answers, configure **模型设置** with an OpenAI Responses endpoint, a Chat Completions-compatible service, or a local Ollama server (base URL, exact model ID, and API key where required). No particular model or paid service is assumed.
 
 Selected PDF regions include cropped images; the configured model must support image input. Scanned PDFs have a visual-region path, but no local OCR engine is included. A whole scanned document without an image selection is reported as having no embedded text.
 

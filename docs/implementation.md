@@ -1,8 +1,9 @@
 # Implementation Architecture and Validation (0.5)
 
-Updated: 2026-12-11 (version 0.5.0; `App.tsx` split into `src/app/`)
+Updated: 2026-12-22 (version 0.5.0; reading view, fork boundary, and `.gllm` reading-state import remap)
 
 Authoritative 0.5 refactor spec: [fix-plan.zh-CN.md](fix-plan.zh-CN.md)
+User manual (Chinese): [user-manual.zh-CN.md](user-manual.zh-CN.md)
 Latest refactor summary: [updates/20261210_v0.5_refactor.md](updates/20261210_v0.5_refactor.md)
 Historical 0.1–0.4.5 log: [history/implementation-0.1-0.4.5.md](history/implementation-0.1-0.4.5.md)
 
@@ -31,14 +32,15 @@ History (`src/core/history.ts`) records per-canvas entity-level inverse patches 
 ### Canvas, Docking, Ink, and Warm Paper Workbench
 
 - **Modular Canvas**: `CanvasView.tsx` orchestrates modular hooks (`useDockingView`, `usePointerRouter`, `useSelection`, `useInkGestures`, `usePlacement`, `useLayoutDrag`, `useCanvasClipboard`) and memoized `NodeWindow` / `TurnView` components with selective per-ID selectors.
-- **App Shell**: `src/App.tsx` (≤ 400 lines) composes hooks and views in `src/app/` (`useCanvasNavigation`, `useWorkspaceFiles`, `useSources`, `useGeneration`, `useArchive`, `useAppListeners`, `createNodeActions`, `runExport`, `AppHeader`, `ArchivePage`, `DeleteDialog`); every file ≤ 600 lines.
+- **App Shell**: `src/App.tsx` composes hooks and views in `src/app/` (`useCanvasNavigation`, `useWorkspaceFiles`, `useSources`, `useGeneration`, `useArchive`, `useAppListeners`, `createNodeActions`, `runExport`, `AppHeader`, `ArchivePage`, `DeleteDialog`), keeping rendering, state management, and service layers cleanly separated.
+- **Reading View & Fork Boundary**: Dedicated `src/components/reading/` mode shares the same graph and ink store with canvas/split views, supporting 6-color edge bookmarks and jump-back anchors; `NodeWindow` / `EdgeLayer` / `ReferenceChip` surface turn-level fork boundaries and one-click jump-back when parent dialogs continue past a branched turn.
 - **View-Layer Docking**: Single-dock region branches follow document scrolling purely in the view layer (`F ← F + (-Δs - p) / zoom`) without mutating persisted `node.y` or route coordinates.
 - **Geometry & Interactions**: Outer-normal cubic Bézier routing handles facing, narrow-gap, and overlapping (same-side C-curve) layouts; fixed S (`360×260`) / M (`520×480`) / L (`680×760`) dialog sizes with automatic follow-up composer collapse when `height < 340` (expandable via the paper-plane footer button); unified selection tool, two-stroke arrow and paused-enclosure gestures with 4 s undo-to-ink correction, and character-anchored `TextInkAnchor` (`≤ 4 px` reflow drift).
 - **Warm Paper Workbench (`src/styles.css`)**: Strict design-token palette (`#F5F4F0` warm paper canvas, `#FFFFFF` cards, `#0D9488` teal accent), zero `rgba()`/`hsla()`, zero `< 12 px` typography, `:focus-visible`-only outlines, and strict Chinese UI copy governance (`docs/fix-plan.zh-CN.md` §7.2).
 
 ### Multi-Workspace, Search, and Unified Export
 
-- **Workspaces & Files**: Multi-workspace drawer with create, `.gllm` import (open as new / merge canvas / replace with automatic backup), rename, duplicate, backup restore, and Electron opaque-token file binding for in-place `Cmd/Ctrl+S`.
+- **Workspaces & Files**: Multi-workspace drawer with create, `.gllm` import (open as new / merge canvas / replace with automatic backup; remapping canvas, node, turn, ink, dock, and reading-view IDs), rename, duplicate, backup restore, and Electron opaque-token file binding for in-place `Cmd/Ctrl+S`.
 - **Search**: `Cmd/Ctrl+K` global workspace search (filtering scope/kind/archive, searching titles, text, turns, references, and `document_pages`) and `Cmd/Ctrl+F` in-node/PDF search.
 - **Export**: Unified export dialog supporting `.gllm` project bundles, topological Markdown (`.md` or image `.zip`), native vector print-to-PDF (`webContents.printToPDF` on Electron / `window.print()` with `@media print` elsewhere), and 2× pure-Canvas PNG (warm paper or white background). Legacy bitmap PDF export dependencies (`html-to-image`, `html2canvas`, `jspdf`) have been removed.
 
@@ -46,10 +48,10 @@ History (`src/core/history.ts`) records per-canvas entity-level inverse patches 
 
 - **Build**: `npm run build` (`tsc -b && vite build && copy-notices`) — PASS.
 - **Formatting**: `npm run format:check` (Prettier) — PASS.
-- **Unit tests**: `npm test` (Vitest) — **18 test files / 113 tests PASS**, covering v1→v2 migration, entity patch history & follow-up/retry protection, deterministic DAG context & compression, dual-protocol PDF tool loops & >900 s active stream / preamble discard, outer-normal edge geometry, ink gestures, search, and multi-workspace export.
-- **Desktop E2E**: `npm run test:e2e` (Playwright Chromium) — **80 / 80 PASS**.
-- **iPad Touch E2E**: `npm run test:tablet` (Playwright WebKit) — **14 / 14 PASS**.
-- **Electron Native Smoke**: `npm run test:desktop` and `npm run test:capture` — **PASS** with zero page errors (covering isolated renderer, `safeStorage`, local SSE bridge, PDFium rendering, native `printToPDF`, `.gllm` export, and capture window handoff).
+- **Unit tests**: `npm test` (Vitest) — **26 test files / 246 tests PASS**, covering v1→v2 migration, entity patch history & follow-up/retry protection, deterministic DAG context & missing-`turnId` fallback, compression, dual-protocol PDF tool loops & >900 s active stream / preamble discard, outer-normal edge geometry, edge clarity & interaction, reading view, ink gestures, search, and multi-workspace `.gllm` export/import (including reading-state ID remapping).
+- **Desktop E2E**: `npm run test:e2e` (Playwright Chromium) — **114 / 114 PASS** across 18 spec files (workspace flows, reading view, docking, edge anchors, fork boundaries, ink capture, Markdown/KaTeX, and selection).
+- **iPad Touch E2E**: `npm run test:tablet` (Playwright WebKit tablet emulation) — **31 / 31 PASS** across 4 spec files (continuous pen, edge inspector, reading view, and tablet interactions).
+- **Electron Native Smoke**: `npm run test:desktop` and `npm run test:capture` — isolated renderer, `safeStorage`, local SSE bridge, PDFium rendering, native `printToPDF`, `.gllm` export, and capture window handoff.
 - **iPadOS Native Compile**: `xcodebuild -project ios/App/App.xcodeproj -scheme App -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO build` — **BUILD SUCCEEDED** (see [ipad.md](ipad.md) for device/signing scope).
 
 ## Deferred / Remaining Scope

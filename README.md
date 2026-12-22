@@ -6,9 +6,9 @@
 
 [![Release](https://img.shields.io/github/v/release/caochengQwQ/GraphicLLM-Rebirth?color=0F766E&label=Release)](https://github.com/caochengQwQ/GraphicLLM-Rebirth/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20iPadOS-57534E)](https://github.com/caochengQwQ/GraphicLLM-Rebirth/releases/latest)
-[![Local-First](https://img.shields.io/badge/Storage-Local--First%20(.gllm)-0F766E)](#本地优先与隐私自主)
+[![Local-First](<https://img.shields.io/badge/Storage-Local--First%20(.gllm)-0F766E>)](#本地优先与隐私自主)
 
-简体中文 | [English](README.en.md) · [立即下载 v0.5.0](https://github.com/caochengQwQ/GraphicLLM-Rebirth/releases/tag/v0.5.0) · [产品设计文档](docs/requirements.zh-CN.md)
+简体中文 | [English](README.en.md) · [立即下载 v0.5.0](https://github.com/caochengQwQ/GraphicLLM-Rebirth/releases/tag/v0.5.0) · [用户手册](docs/user-manual.zh-CN.md) · [产品设计文档](docs/requirements.zh-CN.md)
 
 <br />
 
@@ -48,11 +48,11 @@
 
 同一份工作区与引用关系，顺着你的阅读节奏随时切换，切换视图不会改变任何上下文：
 
-| 模式 | 适用场景 | 核心体验 |
-| :--- | :--- | :--- |
-| **无限画布** | 全局梳理、跨资料对照 | 多份文档与对话自由排布，白板/文档/节点三层均可手写 |
-| **分屏停靠** | 边读正文边展开推导 | 一侧固定文档、一侧展开图谱；滚动正文时，局部选区分支跟随原文移动，整篇引用稳稳固定 |
-| **专注阅读** | 沉浸啃长文档、百页教材 | 收起画布噪音，重点讨论可固定为 6 色页边标签，翻页后点页边箭头一键跳回原文 |
+| 模式         | 适用场景               | 核心体验                                                                           |
+| :----------- | :--------------------- | :--------------------------------------------------------------------------------- |
+| **无限画布** | 全局梳理、跨资料对照   | 多份文档与对话自由排布，白板/文档/节点三层均可手写                                 |
+| **分屏停靠** | 边读正文边展开推导     | 一侧固定文档、一侧展开图谱；滚动正文时，局部选区分支跟随原文移动，整篇引用稳稳固定 |
+| **专注阅读** | 沉浸啃长文档、百页教材 | 收起画布噪音，重点讨论可固定为 6 色页边标签，翻页后点页边箭头一键跳回原文          |
 
 <table>
   <tr>
@@ -107,28 +107,28 @@
 
 前往 [**Releases 页面**](https://github.com/caochengQwQ/GraphicLLM-Rebirth/releases/latest) 下载最新 `v0.5.0` 安装包：
 
-| 平台 | 文件 | 说明 |
-| :--- | :--- | :--- |
-| **macOS (Apple Silicon)** | `GraphicLLM-0.5.0-mac-arm64.zip` | 解压后运行 `GraphicLLM.app`。首次打开如遇未公证提示，请右键选择「打开」或在终端执行 `xattr -cr GraphicLLM.app` |
-| **Windows (x64)** | `GraphicLLM-0.5.0-win-x64-portable.exe` | 便携版，双击直接运行 |
-| **Linux (x64)** | `GraphicLLM-0.5.0-linux-x64.AppImage` | 执行 `chmod +x GraphicLLM-0.5.0-linux-x64.AppImage` 后运行 |
-| **iPadOS (17+)** | `GraphicLLM-0.5.0-iPadOS-unsigned.ipa` | 无签名侧载包（不含个人证书与设备信息），可用 AltStore / SideStore / Sideloadly / TrollStore 自签安装，或按下方指南用 Xcode 构建 |
+| 平台                      | 文件                                    | 说明                                                                                                                            |
+| :------------------------ | :-------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------ |
+| **macOS (Apple Silicon)** | `GraphicLLM-0.5.0-mac-arm64.zip`        | 解压后运行 `GraphicLLM.app`。首次打开如遇未公证提示，请右键选择「打开」或在终端执行 `xattr -cr GraphicLLM.app`                  |
+| **Windows (x64)**         | `GraphicLLM-0.5.0-win-x64-portable.exe` | 便携版，双击直接运行                                                                                                            |
+| **Linux (x64)**           | `GraphicLLM-0.5.0-linux-x64.AppImage`   | 执行 `chmod +x GraphicLLM-0.5.0-linux-x64.AppImage` 后运行                                                                      |
+| **iPadOS (17+)**          | `GraphicLLM-0.5.0-iPadOS-unsigned.ipa`  | 无签名侧载包（不含个人证书与设备信息），可用 AltStore / SideStore / Sideloadly / TrollStore 自签安装，或按下方指南用 Xcode 构建 |
 
 ---
 
 ## 快速上手与常用快捷键
 
 1. **导入或新建基底**：右键画布空白处或点击左侧栏 **添加来源**，导入 PDF / Markdown / 纯文本，或直接新建一个常规 **AI 对话基底**。
-2. **配置模型**：打开 **模型设置**，填写兼容的 Base URL、模型 ID 与 API Key（未配置前内置离线演示回复，可直接体验全部交互）。*注：若框选 PDF 图片区域提问，所选模型需支持视觉输入。*
+2. **配置模型**：打开 **模型设置**，填写兼容的 Base URL、模型 ID 与 API Key（未配置模型时可离线阅读文档、手写批注、整理图谱及查看已有工作区；生成新回答需配置兼容的模型服务或本机 Ollama）。_注：若框选 PDF 图片区域提问，所选模型需支持视觉输入。_
 3. **拉线提问与汇聚**：划词或框选内容 → 拖出连线到空白处新建问题；拖到已有空白节点追加来源；拖到已有回答节点后在空白处单击落点，创建联合追问。
 
-| 快捷键 | 功能 | 快捷键 | 功能 |
-| :--- | :--- | :--- | :--- |
-| `V` / `P` / `E` | 选择 / 手写笔 / 橡皮擦 | `H` / 按住 `Space` | 平移画布 |
-| `Cmd/Ctrl + 滚轮` | 以光标为中心缩放 | `F` | 适配全部可见窗口 |
-| `Cmd/Ctrl + Enter` | 提交当前节点问题 | `Esc` | 取消待放置或选区 |
-| `Cmd/Ctrl + Z` | 撤销（`Shift` 重做） | `Cmd/Ctrl + S` | 导出 `.gllm` 工作区 |
-| `Cmd/Ctrl + T` / `W` | 新建 / 关闭画布标签页 | `Cmd/Ctrl + K` / `F` | 全局搜索 / 页内查找 |
+| 快捷键               | 功能                   | 快捷键               | 功能                |
+| :------------------- | :--------------------- | :------------------- | :------------------ |
+| `V` / `P` / `E`      | 选择 / 手写笔 / 橡皮擦 | `H` / 按住 `Space`   | 平移画布            |
+| `Cmd/Ctrl + 滚轮`    | 以光标为中心缩放       | `F`                  | 适配全部可见窗口    |
+| `Cmd/Ctrl + Enter`   | 提交当前节点问题       | `Esc`                | 取消待放置或选区    |
+| `Cmd/Ctrl + Z`       | 撤销（`Shift` 重做）   | `Cmd/Ctrl + S`       | 导出 `.gllm` 工作区 |
+| `Cmd/Ctrl + T` / `W` | 新建 / 关闭画布标签页  | `Cmd/Ctrl + K` / `F` | 全局搜索 / 页内查找 |
 
 ---
 
