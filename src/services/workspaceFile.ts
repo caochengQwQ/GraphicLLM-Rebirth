@@ -208,6 +208,21 @@ export function prepareImport(
     dockBaselines: Object.fromEntries(
       Object.entries(view.dockBaselines).map(([id, value]) => [remap(id), value]),
     ),
+    ...(view.reading
+      ? {
+          reading: {
+            ...view.reading,
+            nodeId: remap(view.reading.nodeId),
+            pins: Object.fromEntries(
+              Object.entries(view.reading.pins).map(([id, index]) => [remap(id), index]),
+            ),
+            open: view.reading.open.map(remap),
+            free: Object.fromEntries(
+              Object.entries(view.reading.free).map(([id, position]) => [remap(id), position]),
+            ),
+          },
+        }
+      : {}),
   }));
   const imported = {
     ...data.workspace,

@@ -94,3 +94,24 @@ it('preserves opaque frozen IDs, parent dependencies and immutable block text ac
     original.ordered.map(({ id, seq }) => [id, seq]),
   );
 });
+
+it('inherits all answered turns when a whole dialog reference omits turnId', () => {
+  const canvas = fixture();
+  const [left, , branch, other] = canvas.nodes;
+  const joint = {
+    ...createQuestion(canvas, [wholeSource(branch), wholeSource(other)], { x: 0, y: 0 }),
+    references: [
+      { id: 'r1', sourceId: branch.id, selection: { kind: 'whole' as const, quote: '' } },
+      { id: 'r2', sourceId: other.id, selection: { kind: 'whole' as const, quote: '' } },
+    ],
+  };
+  const sources = index(canvas.nodes);
+  const ctx = buildContext(sources, joint, 'Compare both');
+  expect(ctx.ordered.map((block) => block.id)).toContain(left.id);
+  expect(ctx.ordered.map((block) => block.id)).toContain(branch.turns[0].id);
+  expect(ctx.ordered.map((block) => block.id)).toContain(other.turns[0].id);
+  const plan = contextBranches(sources, joint.references);
+  expect(plan.branches.flatMap((item) => item.blocks.map((block) => block.id))).toEqual(
+    expect.arrayContaining([branch.turns[0].id, other.turns[0].id]),
+  );
+});

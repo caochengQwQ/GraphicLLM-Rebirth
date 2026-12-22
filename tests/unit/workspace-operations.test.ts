@@ -6,7 +6,14 @@ import { copyNodes, parseNodeClipboard, pasteNodes } from '../../src/services/no
 import { buildContext } from '../../src/core/context';
 import { shortcutFor } from '../../src/core/shortcuts';
 import type { InkPoint, InkStroke, TextInkAnchor } from '../../src/core/types';
-import { encodeWorkspace, readWorkspaceFile } from '../../src/services/workspaceFile';
+import {
+  duplicateWorkspace,
+  encodeWorkspace,
+  prepareImport,
+  readWorkspaceFile,
+  type ImportMode,
+} from '../../src/services/workspaceFile';
+import { validateRecords } from '../../src/services/workspaceRecords';
 
 function fixture() {
   const records = workspaceFixture();
@@ -168,4 +175,55 @@ it('round-trips a text ink anchor through the workspace file', async () => {
   const blob = await encodeWorkspace({ ...records, ink: [ink] });
   const imported = await readWorkspaceFile(new File([blob], 'annotations.gllm'));
   expect(imported.ink).toEqual([ink]);
+});
+
+it('remaps reading view IDs across open, merge, replace imports and duplicateWorkspace', async () => {
+  const records = workspaceFixture();
+  const [doc, , dialog] = records.nodes;
+  const reading = {
+    nodeId: doc.id,
+    popoverSide: 'right' as const,
+    zoom: 1.25,
+    fit: false,
+    scrollTop: 180,
+    pins: { [dialog.id]: 2 },
+    open: [dialog.id],
+    free: { [dialog.id]: { x: 24, y: 48 } },
+  };
+  const withReading = {
+    ...records,
+    viewStates: records.viewStates.map((view) => ({ ...view, reading })),
+  };
+  const blob = await encodeWorkspace(withReading);
+  const loaded = await readWorkspaceFile(new File([blob], 'reading.gllm'));
+  const current = workspaceFixture();
+
+  for (const mode of ['open', 'merge', 'replace'] as ImportMode[]) {
+    const prepared = prepareImport(loaded, current, mode);
+    expect(() => validateRecords(prepared)).not.toThrow();
+    const targetView = prepared.viewStates.at(-1)!;
+    const importedDoc = prepared.nodes.find(
+      (node) => node.canvasId === targetView.canvasId && node.kind === 'document' && node.title === doc.title,
+    )!;
+    const importedDialog = prepared.nodes.find(
+      (node) =>
+        node.canvasId === targetView.canvasId && node.kind === 'dialog' && node.title === dialog.title,
+    )!;
+    expect(targetView.reading).toEqual({
+      ...reading,
+      nodeId: importedDoc.id,
+      pins: { [importedDialog.id]: 2 },
+      open: [importedDialog.id],
+      free: { [importedDialog.id]: { x: 24, y: 48 } },
+    });
+    expect(importedDoc.id).not.toBe(doc.id);
+    expect(importedDialog.id).not.toBe(dialog.id);
+  }
+
+  const copy = duplicateWorkspace(withReading);
+  expect(() => validateRecords(copy)).not.toThrow();
+  expect(copy.viewStates[0].reading?.nodeId).toBe(copy.nodes[0].id);
+  expect(copy.viewStates[0].reading?.pins).toEqual({ [copy.nodes[2].id]: 2 });
+  expect(copy.viewStates[0].reading?.open).toEqual([copy.nodes[2].id]);
+  expect(copy.viewStates[0].reading?.free).toEqual({ [copy.nodes[2].id]: { x: 24, y: 48 } });
 });

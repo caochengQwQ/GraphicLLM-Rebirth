@@ -100,7 +100,10 @@ function collect(nodes: ContextNodes) {
       return node.id;
     }
     if (visiting.has(node.id)) throw new Error('引用关系存在循环。');
-    const end = all ? node.turns.length - 1 : node.turns.findIndex((turn) => turn.id === turnId);
+    const end =
+      all || turnId === undefined
+        ? node.turns.length - 1
+        : node.turns.findIndex((turn) => turn.id === turnId);
     const key = JSON.stringify([node.id, end]);
     if (collected.has(key)) return collected.get(key);
     visiting.add(node.id);
