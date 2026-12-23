@@ -168,7 +168,8 @@ test('arrow keys smoothly pan focused canvas diagonally and respect menu, select
   const workspace = readingWorkspace();
   const source = workspace.nodes[0];
   workspace.viewStates[0].dock = {};
-  Object.assign(source, { x: 180, y: 140, width: 320, height: 300 });
+  // 离顶栏和侧栏足够远：慢机器上按键松开较晚，平移更多，节点仍要能点到。
+  Object.assign(source, { x: 760, y: 640, width: 320, height: 300 });
   workspace.nodes = [source];
   await loadReadingWorkspace(page, workspace);
 
@@ -195,7 +196,7 @@ test('arrow keys smoothly pan focused canvas diagonally and respect menu, select
     .poll(async () => (await readingState(page)).canvases[0].view.viewport.y)
     .toBeLessThan(start.y - 40);
   const moved = await nodePosition(page);
-  expect((await readingState(page)).canvases[0].nodes[0]).toMatchObject({ x: 180, y: 140 });
+  expect((await readingState(page)).canvases[0].nodes[0]).toMatchObject({ x: 760, y: 640 });
   await page.waitForTimeout(120);
   expect(await nodePosition(page)).toEqual(moved);
 

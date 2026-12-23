@@ -60,7 +60,8 @@ export const PdfPage = memo(
     const [error, setError] = useState('');
     const { rotation, scale, width, height, frameWidth, frameHeight } = pageGeometry(node, view, page);
     useEffect(() => {
-      const observer = new IntersectionObserver(([entry]) => setNear(entry.isIntersecting), {
+      // 主线程繁忙时一次会收到多条记录，最后一条才是当前位置。
+      const observer = new IntersectionObserver((entries) => setNear(entries.at(-1)!.isIntersecting), {
         root: scroll.current,
         rootMargin: '700px 0px',
       });

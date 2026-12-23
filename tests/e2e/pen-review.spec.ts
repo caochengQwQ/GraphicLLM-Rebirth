@@ -147,6 +147,48 @@ test('PDF 切换视图保留当前页，阅读放大后重新渲染，画布按�
   await expect(page.locator('.pdf-page-indicator')).toHaveText('4 / 6');
 });
 
+test('浏览器把多次可见性变化合并通知时，PDF 仍按最新位置渲染', async ({ page }) => {
+  // 主线程繁忙时，浏览器会一次送达多条记录；这里固定攒 300 ms 再送达，以稳定重现。
+  await page.addInitScript(() => {
+    const Native = window.IntersectionObserver;
+    window.IntersectionObserver = class extends Native {
+      constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+        let pending: IntersectionObserverEntry[] = [];
+        super((entries, observer) => {
+          if (!pending.length)
+            setTimeout(() => {
+              const batch = pending;
+              pending = [];
+              callback(batch, observer);
+            }, 300);
+          pending.push(...entries);
+        }, options);
+      }
+    };
+  });
+  await openPdf(page);
+  await read(page);
+  const pane = page.locator('.reading-scroll');
+  const last = page.locator('[data-page-frame="5"]');
+  await expect(page.locator('[data-page-frame="0"] .pdf-page')).toHaveAttribute('data-page-loaded', 'true');
+  await pane.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await expect(last.locator('.pdf-page')).toHaveAttribute('data-page-loaded', 'true');
+  // 最后一页离开又立刻回来，两次变化落在同一批通知里。
+  await pane.evaluate(async (el) => {
+    const frames = async () => {
+      for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+    };
+    el.scrollTop = 0;
+    await frames();
+    el.scrollTop = el.scrollHeight;
+    await frames();
+  });
+  await page.waitForTimeout(500);
+  await expect(last).toBeInViewport();
+  await expect(last.locator('.pdf-page')).toHaveAttribute('data-page-loaded', 'true');
+  await expect(last.locator('.pdf-text-layer')).toContainText('Continuous page 6');
+});
+
 test('空画布切画笔后第一笔可落在启动卡片原处，背景纵横重复', async ({ page }) => {
   await page.goto('/');
   await button(page, '新建画布').click();
