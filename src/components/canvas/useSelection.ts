@@ -30,6 +30,7 @@ export function useSelection(view: DockingView, onFocus: (id?: string) => void) 
     const point = view.toWorld(client);
     clear();
     onFocus(undefined);
+    if (!surface) view.root.current?.focus({ preventScroll: true });
     return { kind: 'selection', points: [point], shape: lasso ? 'lasso' : 'rect', surface };
   };
 

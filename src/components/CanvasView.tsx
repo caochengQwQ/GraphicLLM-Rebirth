@@ -319,8 +319,10 @@ export function CanvasView(props: Props) {
       onPointerUp={(event) => router.up(event.nativeEvent)}
       onPointerCancel={router.cancelPointer}
       onLostPointerCapture={(event) => {
-        if (event.target === event.currentTarget && !event.currentTarget.hasPointerCapture(event.pointerId))
-          router.finishInterruptedPen(event.pointerId);
+        if (event.target === event.currentTarget && !event.currentTarget.hasPointerCapture(event.pointerId)) {
+          if (!router.finishInterruptedPen(event.pointerId) && router.action.current?.kind === 'pan')
+            router.reset();
+        }
       }}
       style={{ '--grid-position': `${v.x}px ${v.y}px`, '--grid-size': `${24 * v.zoom}px` } as CSSProperties}
     >

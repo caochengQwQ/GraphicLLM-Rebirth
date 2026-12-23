@@ -27,6 +27,76 @@ export function useCanvasListeners(handlers: {
     if (!element) return;
     let revealFrame = 0;
     let selectionFrame = 0;
+    let panFrame = 0;
+    let panLastTime = 0;
+    let panCanvasId = '';
+    const panKeys = new Set<string>();
+    const PAN_SPEED = 720;
+    const PAN_INITIAL_STEP = 16;
+
+    const stopKeyboardPan = () => {
+      panKeys.clear();
+      panCanvasId = '';
+      if (panFrame) {
+        cancelAnimationFrame(panFrame);
+        panFrame = 0;
+      }
+      panLastTime = 0;
+    };
+
+    const panDirection = () => {
+      const dx = (panKeys.has('ArrowLeft') ? 1 : 0) - (panKeys.has('ArrowRight') ? 1 : 0);
+      const dy = (panKeys.has('ArrowUp') ? 1 : 0) - (panKeys.has('ArrowDown') ? 1 : 0);
+      if (!dx && !dy) return undefined;
+      const scale = dx && dy ? Math.SQRT1_2 : 1;
+      return { x: dx * scale, y: dy * scale };
+    };
+
+    const canKeyboardPan = () => {
+      const { router, view } = latest.current;
+      const state = store.get().interaction;
+      if (
+        document.hidden ||
+        modalOpen() ||
+        state.contextMenu ||
+        state.arrowState.kind !== 'idle' ||
+        router.action.current ||
+        router.owner.current ||
+        document.querySelector('.floating-menu, .edge-inspector')
+      )
+        return false;
+      if (document.activeElement !== view.root.current) return false;
+      const scope = resolveFocusScope(
+        document.activeElement,
+        !!(state.activeSelection || window.getSelection()?.toString()),
+        !!(state.selectedNodeIds.length || state.selectedInkIds.length),
+      );
+      return scope === 'canvas';
+    };
+
+    const stepKeyboardPan = (now: number) => {
+      panFrame = 0;
+      if (!panKeys.size || latest.current.view.canvas.id !== panCanvasId || !canKeyboardPan()) {
+        stopKeyboardPan();
+        return;
+      }
+      const dir = panDirection();
+      if (dir) {
+        const dt = panLastTime ? Math.min(50, Math.max(0, now - panLastTime)) / 1000 : 0;
+        if (dt > 0) {
+          latest.current.view.panViewport({ x: dir.x * PAN_SPEED * dt, y: dir.y * PAN_SPEED * dt });
+        }
+      }
+      panLastTime = now;
+      panFrame = requestAnimationFrame(stepKeyboardPan);
+    };
+
+    const startKeyboardPan = () => {
+      panCanvasId = latest.current.view.canvas.id;
+      if (panFrame) return;
+      panLastTime = performance.now();
+      panFrame = requestAnimationFrame(stepKeyboardPan);
+    };
     const revealEditor = () => {
       if (revealFrame) return;
       revealFrame = requestAnimationFrame(() => {
@@ -69,6 +139,7 @@ export function useCanvasListeners(handlers: {
 
     const cancelInteraction = () => {
       const { placement, router, selection, wheelGesture } = latest.current;
+      stopKeyboardPan();
       cancelAnimationFrame(selectionFrame);
       wheelGesture.reset();
       router.reset();
@@ -159,6 +230,25 @@ export function useCanvasListeners(handlers: {
         }
       }
       if (scope === 'input' || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (
+        !event.shiftKey &&
+        event.keyCode !== 229 &&
+        (event.key === 'ArrowUp' ||
+          event.key === 'ArrowDown' ||
+          event.key === 'ArrowLeft' ||
+          event.key === 'ArrowRight')
+      ) {
+        if (!canKeyboardPan()) return;
+        event.preventDefault();
+        const fresh = !panKeys.has(event.key);
+        panKeys.add(event.key);
+        if (fresh) {
+          const dir = panDirection();
+          if (dir) view.panViewport({ x: dir.x * PAN_INITIAL_STEP, y: dir.y * PAN_INITIAL_STEP });
+        }
+        startKeyboardPan();
+        return;
+      }
       if (event.key === '?') {
         event.preventDefault();
         window.dispatchEvent(new Event('graphicllm:open-help'));
@@ -182,9 +272,11 @@ export function useCanvasListeners(handlers: {
     };
     const keyup = (event: KeyboardEvent) => {
       if (event.code === 'Space') latest.current.router.space.current = false;
+      if (panKeys.delete(event.key) && !panKeys.size) stopKeyboardPan();
     };
     const blur = () => {
       const { router, wheelGesture, placement } = latest.current;
+      stopKeyboardPan();
       cancelAnimationFrame(selectionFrame);
       router.space.current = false;
       wheelGesture.reset();
@@ -206,11 +298,19 @@ export function useCanvasListeners(handlers: {
           selection.native();
       });
     };
+    const visibilityChange = () => {
+      if (document.hidden) stopKeyboardPan();
+    };
     const outsideRelease = (event: PointerEvent) => {
       const { router } = latest.current;
       const kind = router.action.current?.kind;
       if (
-        (kind === 'text' || kind === 'anchor' || kind === 'route' || kind === 'ink' || kind === 'erase') &&
+        (kind === 'text' ||
+          kind === 'anchor' ||
+          kind === 'route' ||
+          kind === 'ink' ||
+          kind === 'erase' ||
+          kind === 'pan') &&
         !element.contains(event.target as Node)
       )
         router.up(event);
@@ -228,6 +328,7 @@ export function useCanvasListeners(handlers: {
     window.addEventListener('keydown', keydown);
     window.addEventListener('keyup', keyup);
     window.addEventListener('blur', blur);
+    document.addEventListener('visibilitychange', visibilityChange);
     window.addEventListener('graphicllm:cancel-interaction', cancelInteraction);
     document.addEventListener('selectionchange', selectionChanged);
     window.addEventListener('pointerup', outsideRelease);
@@ -237,6 +338,7 @@ export function useCanvasListeners(handlers: {
     window.addEventListener('paste', paste);
 
     return () => {
+      stopKeyboardPan();
       latest.current.wheelGesture.reset();
       latest.current.router.dispose();
       cancelAnimationFrame(revealFrame);
@@ -249,6 +351,7 @@ export function useCanvasListeners(handlers: {
       window.removeEventListener('keydown', keydown);
       window.removeEventListener('keyup', keyup);
       window.removeEventListener('blur', blur);
+      document.removeEventListener('visibilitychange', visibilityChange);
       window.removeEventListener('graphicllm:cancel-interaction', cancelInteraction);
       document.removeEventListener('selectionchange', selectionChanged);
       window.removeEventListener('pointerup', outsideRelease);

@@ -15,7 +15,12 @@ import type { CanvasSelection, RegionGesture } from './useSelection';
 
 export type CanvasTool = 'select' | 'hand' | 'pen' | 'eraser';
 type Action =
-  | { kind: 'pan'; last: Point; waypoint?: Point & { time: number } }
+  | {
+      kind: 'pan';
+      last: Point;
+      waypoint?: Point & { time: number };
+      rightMenu?: { start: Point; moved: boolean };
+    }
   | {
       kind: 'scroll';
       start: Point;
@@ -72,6 +77,7 @@ export function usePointerRouter({
   const longPress = useRef<{ point: Point; timer: ReturnType<typeof setTimeout> } | undefined>(undefined);
   const arrowPress = useRef<Point | undefined>(undefined);
   const blockClick = useRef(false);
+  const suppressContextMenu = useRef(false);
   const pending = useRef<{ frame: number; run: () => void } | undefined>(undefined);
   const snap = useDockSnap(view);
   const layout = useLayoutDrag(view, setPreview);
@@ -233,6 +239,7 @@ export function usePointerRouter({
 
   const down = (event: ReactPointerEvent) => {
     blockClick.current = false;
+    suppressContextMenu.current = false;
     resetWheel();
     const target = event.target as Element;
     if (!view.root.current?.contains(target)) return;
@@ -269,6 +276,13 @@ export function usePointerRouter({
       placement.cancel();
       blockClick.current = true;
       event.preventDefault();
+      return;
+    }
+    if (event.button === 2 && event.pointerType === 'mouse') {
+      if (owner.current || article || target.closest('button,input,textarea,a,.node-menu')) return;
+      suppressContextMenu.current = true;
+      view.root.current?.focus({ preventScroll: true });
+      begin(event, { kind: 'pan', last: client, rightMenu: { start: client, moved: false } });
       return;
     }
     const penEraser = event.pointerType === 'pen' && (event.button === 5 || (event.buttons & 32) !== 0);
@@ -480,6 +494,10 @@ export function usePointerRouter({
       if (distance(active.waypoint, client) <= 6) return;
       active.waypoint = undefined;
     }
+    if (active.kind === 'pan' && active.rightMenu && !active.rightMenu.moved) {
+      if (distance(active.rightMenu.start, client) <= 6) return;
+      active.rightMenu.moved = true;
+    }
     if ((active.kind === 'anchor' || active.kind === 'route') && !active.dragging) {
       if (distance(active.start, client) <= 3) return;
       active.dragging = true;
@@ -528,9 +546,16 @@ export function usePointerRouter({
       return;
     }
     const active = action.current;
-    flush(active?.kind === 'pan');
+    flush(active?.kind === 'pan' && (!active.rightMenu || active.rightMenu.moved));
     action.current = undefined;
     if (!active) return;
+    if (active.kind === 'pan' && active.rightMenu && !active.rightMenu.moved) {
+      store.interact({
+        contextMenu: { screen: active.rightMenu.start, world: view.toWorld(active.rightMenu.start) },
+      });
+      view.root.current?.focus({ preventScroll: true });
+      return;
+    }
     if (
       active.kind === 'pan' &&
       active.waypoint &&
@@ -599,6 +624,11 @@ export function usePointerRouter({
   };
 
   const contextMenu = (event: MouseEvent) => {
+    if (suppressContextMenu.current) {
+      event.preventDefault();
+      suppressContextMenu.current = false;
+      return;
+    }
     if (placement.arrow().kind !== 'idle' || blockClick.current) {
       event.preventDefault();
       placement.cancel();
