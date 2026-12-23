@@ -2,15 +2,10 @@ import { Component, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { CaptureWindow } from './components/CaptureWindow';
+import { StartupError } from './components/StartupError';
 import { captureWindow } from './services/capture';
 import { initializeStore, store, WorkspaceStore } from './core/store';
-import {
-  createPersistence,
-  exportRawData,
-  loadWorkspace,
-  startEmptyWorkspace,
-  type WorkspaceSession,
-} from './services/persistence';
+import { createPersistence, loadWorkspace, type WorkspaceSession } from './services/persistence';
 import { exportWorkspace } from './services/workspaceFile';
 import './styles.css';
 import { initializeNative } from './services/native';
@@ -72,17 +67,6 @@ if (captureWindow()) {
   });
   void loadWorkspace()
     .then(mountWorkspace)
-    .catch((error: Error) =>
-      root.render(
-        <div className="startup-error">
-          <h1>无法读取本地工作区</h1>
-          <p>{error.message}</p>
-          <button onClick={() => void exportRawData().catch(showError)}>导出原始数据</button>
-          <button onClick={() => void startEmptyWorkspace().then(mountWorkspace).catch(showError)}>
-            以空工作区启动
-          </button>
-        </div>,
-      ),
-    );
+    .catch((error: Error) => root.render(<StartupError error={error} onWorkspace={mountWorkspace} />));
   void initializeNative().catch(reportError);
 }

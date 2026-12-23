@@ -123,9 +123,7 @@ function validateGraph(nodes: Parameters<typeof graphError>[0], allowInk = false
 export function validateLegacyWorkspace(value: unknown): LegacyWorkspace {
   const workspace = value as LegacyWorkspace;
   assert(workspace?.version === 1, '不支持这个工作区版本。');
-  assert(
-    Array.isArray(workspace.canvases) && workspace.canvases.length > 0 && workspace.canvases.length <= 200,
-  );
+  assert(Array.isArray(workspace.canvases) && workspace.canvases.length > 0);
   const canvases = new Set<string>();
   for (const canvas of workspace.canvases) {
     const nodes = new Map<string, { canvasId: string; references: { sourceId: string }[] }>();
@@ -137,7 +135,7 @@ export function validateLegacyWorkspace(value: unknown): LegacyWorkspace {
         viewport(canvas.viewport),
     );
     canvases.add(canvas.id);
-    assert(Array.isArray(canvas.nodes) && canvas.nodes.length <= 10000 && Array.isArray(canvas.ink));
+    assert(Array.isArray(canvas.nodes) && Array.isArray(canvas.ink));
     assert(optional(canvas.referenceOpacity, (v) => finite(v) && v >= 0 && v <= 1));
     for (const node of canvas.nodes) {
       assert(
@@ -264,7 +262,6 @@ export function validateRecords(value: unknown): WorkspaceRecords {
   assert(
     Array.isArray(data.canvases) &&
       data.canvases.length > 0 &&
-      data.canvases.length <= 200 &&
       Array.isArray(data.nodes) &&
       Array.isArray(data.ink) &&
       Array.isArray(data.viewStates) &&
@@ -291,7 +288,6 @@ export function validateRecords(value: unknown): WorkspaceRecords {
     assert(integer(number) && number < ws.nextSeq && !seq.has(number));
     seq.add(number);
   };
-  const count = new Map<string, number>();
   for (const node of data.nodes) {
     assert(
       node &&
@@ -301,8 +297,6 @@ export function validateRecords(value: unknown): WorkspaceRecords {
         ),
     );
     assert(stableId(node.id) && !nodes.has(node.id) && canvases.has(node.canvasId));
-    count.set(node.canvasId, (count.get(node.canvasId) ?? 0) + 1);
-    assert((count.get(node.canvasId) ?? 0) <= 10000);
     assert(
       (node.kind === 'document' || node.kind === 'dialog') &&
         rect(node) &&

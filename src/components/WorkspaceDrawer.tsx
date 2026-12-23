@@ -29,6 +29,7 @@ export function WorkspaceDrawer({
   onExport,
   onDelete,
   onRestore,
+  onExportBackup,
   onError,
   revision,
 }: {
@@ -44,6 +45,7 @@ export function WorkspaceDrawer({
   onExport: (id: string) => void;
   onDelete: (id: string, name: string) => void;
   onRestore: (id: string) => void;
+  onExportBackup: (id: string) => void;
   onError: (message: string) => void;
   revision: number;
 }) {
@@ -193,16 +195,30 @@ export function WorkspaceDrawer({
       <section className="workspace-backups" aria-label="恢复备份">
         <h3>恢复备份</h3>
         <ul className="workspace-list">
-          {backups.map(({ id, name, createdAt }) => (
+          {backups.map(({ id, name, createdAt, damaged }) => (
             <li key={id} className="backup-row">
               <div>
                 <strong>{name}</strong>
-                <time dateTime={createdAt}>{date(createdAt)}</time>
+                <time dateTime={createdAt}>
+                  {date(createdAt)}
+                  {damaged && ' · 修复前'}
+                </time>
               </div>
-              <button className="secondary-button" disabled={readOnly || busy} onClick={() => onRestore(id)}>
-                <RotateCcw size={14} />
-                恢复
-              </button>
+              {damaged ? (
+                <button className="secondary-button" disabled={busy} onClick={() => onExportBackup(id)}>
+                  <Download size={14} />
+                  导出
+                </button>
+              ) : (
+                <button
+                  className="secondary-button"
+                  disabled={readOnly || busy}
+                  onClick={() => onRestore(id)}
+                >
+                  <RotateCcw size={14} />
+                  恢复
+                </button>
+              )}
             </li>
           ))}
         </ul>

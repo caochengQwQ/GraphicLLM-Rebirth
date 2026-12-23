@@ -2179,6 +2179,10 @@ kbd {
   margin: 4px 4px 0 0;
 }
 
+.startup-error .workspace-backups {
+  margin-top: 16px;
+}
+
 .capture-window {
   display: flex;
   height: 100dvh;

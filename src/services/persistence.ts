@@ -14,6 +14,7 @@ import type { CompressionCache, CompressionUnit } from '../core/compression';
 import { migrateV1ToV2, restoreNode, type LegacyAsset } from './migrations';
 import { assert, validateLegacyWorkspace, validateRecords } from './workspaceRecords';
 import { isNativeApp, saveNativeFile } from './native';
+import { describeRepair, repairRecords, resetInvalidViews } from './workspaceRepair';
 import {
   planWorkspaceDeletion,
   recordsFromBackup,
@@ -169,22 +170,25 @@ export function referencedAssets(
   const add = (hash?: string) => {
     if (hash) hashes.add(hash);
   };
+  // 清理资源时也会扫描尚未修复的工作区，因此不能假定字段完整。
+  const items = <T>(value: T[] | undefined) => (Array.isArray(value) ? value : []);
   for (const node of records.nodes) {
     add(node.assetId);
     add(node.imageAssetId);
-    for (const turn of node.turns) turn.imageAssetIds?.forEach(add);
-    for (const ref of node.references) add(ref.selection.imageAssetId);
-    for (const block of node.frozenInputs ?? []) {
-      add(block.assetId);
-      add(block.imageAssetId);
-      add(block.selection?.imageAssetId);
+    for (const turn of items(node.turns)) items(turn?.imageAssetIds).forEach(add);
+    for (const ref of items(node.references)) add(ref?.selection?.imageAssetId);
+    for (const block of items(node.frozenInputs)) {
+      add(block?.assetId);
+      add(block?.imageAssetId);
+      add(block?.selection?.imageAssetId);
     }
   }
-  records.drafts?.forEach((draft) => draft.imageAssetIds.forEach(add));
+  records.drafts?.forEach((draft) => items(draft.imageAssetIds).forEach(add));
   return hashes;
 }
 
-export async function readWorkspaceRecords(id: string): Promise<WorkspaceRecords> {
+/** 数据库中的原始记录，未经校验。 */
+async function readStoredRecords(id: string): Promise<WorkspaceRecords> {
   const transaction = (await db()).transaction([
     'workspaces',
     'canvases',
@@ -208,14 +212,41 @@ export async function readWorkspaceRecords(id: string): Promise<WorkspaceRecords
   ]);
   const drafts = await Promise.all(nodes.map((node) => transaction.objectStore('drafts').get(node.id)));
   await transaction.done;
-  return validateRecords({
+  return {
     workspace,
     canvases,
     nodes,
     ink,
     viewStates: views.filter(Boolean),
     drafts: drafts.filter(Boolean),
-  });
+  };
+}
+
+export class DamagedWorkspaceError extends Error {
+  constructor(
+    message: string,
+    readonly workspaceId: string,
+    /** 修复会移除什么；无法修复时为空。 */
+    readonly repair?: string,
+  ) {
+    super(message);
+  }
+}
+
+export async function readWorkspaceRecords(id: string): Promise<WorkspaceRecords> {
+  const stored = await readStoredRecords(id);
+  try {
+    return validateRecords(stored);
+  } catch (error) {
+    const records = resetInvalidViews(stored);
+    if (records) return records;
+    const repaired = repairRecords(stored);
+    throw new DamagedWorkspaceError(
+      (error as Error).message,
+      id,
+      repaired && describeRepair(repaired.report),
+    );
+  }
 }
 
 const activeWorkspaceKey = 'graphicllm-active-workspace';
@@ -423,7 +454,13 @@ export async function listBackups() {
   return backups
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .slice(0, 5)
-    .map(({ id, createdAt, records }) => ({ id, createdAt, name: records.workspace.name }));
+    .map(({ id, createdAt, records, damaged }) => ({
+      id,
+      createdAt,
+      workspaceId: records.workspace.id,
+      name: records.workspace.name,
+      damaged,
+    }));
 }
 
 export async function renameWorkspace(id: string, name: string) {
@@ -449,7 +486,7 @@ export function deleteWorkspace(current: WorkspaceSession, id: string) {
     try {
       requireWriter(target);
       const database = await db();
-      const deleted = await readWorkspaceRecords(id);
+      const deleted = await readStoredRecords(id);
       const plan = planWorkspaceDeletion(deleted, await database.getAll('workspaces'));
       if (!active) {
         await writeRecords(plan.writes);
@@ -472,22 +509,42 @@ export function deleteWorkspace(current: WorkspaceSession, id: string) {
   });
 }
 
-export function restoreWorkspaceBackup(current: WorkspaceSession, backupId: string) {
+/** 保存一份原始记录，再写入修复后的内容。current 是仍然打开着的另一个工作区。 */
+export function repairWorkspace(id: string, current?: WorkspaceSession): Promise<WorkspaceSession> {
+  return exclusiveStartup(async () => {
+    const lock = await lease(id);
+    try {
+      requireWriter(lock);
+      const stored = await readStoredRecords(id);
+      const repaired = repairRecords(stored);
+      assert(repaired, '无法读取本地工作区');
+      const records = { ...repaired.records, nodes: repaired.records.nodes.map(restoreNode) };
+      await writeImport({ ...records, assets: [] }, stored, true, true);
+      localStorage.setItem(activeWorkspaceKey, id);
+      await current?.release();
+      return { records, ...lock };
+    } catch (error) {
+      await lock.release();
+      throw error;
+    }
+  });
+}
+
+export function restoreWorkspaceBackup(current: WorkspaceSession | undefined, backupId: string) {
   return exclusiveStartup(async () => {
     const database = await db();
     const backup: WorkspaceBackup | undefined = await database.get('backups', backupId);
     assert(backup, '无法读取本地工作区');
     const records = validateRecords(recordsFromBackup(backup));
     const id = records.workspace.id;
-    const switched = current.records.workspace.id !== id;
-    const lock = switched ? await lease(id) : current;
+    const switched = current?.records.workspace.id !== id;
+    const lock = switched || !current ? await lease(id) : current;
     try {
       requireWriter(lock);
-      const previous =
-        (await database.getKey('workspaces', id)) === undefined ? undefined : await readWorkspaceRecords(id);
-      await writeImport({ ...records, assets: [] }, previous, true);
+      const previous = (await hasWorkspace(id)) ? await readStoredRecords(id) : undefined;
+      await writeImport({ ...records, assets: [] }, previous, true, !!previous && !isValid(previous));
       localStorage.setItem(activeWorkspaceKey, id);
-      if (switched) await current.release();
+      if (switched) await current?.release();
       return { ...lock, records };
     } catch (error) {
       if (switched) await lock.release();
@@ -598,18 +655,33 @@ export function createWorkspace(
   });
 }
 
-async function writeImport(data: WorkspaceData, previous?: WorkspaceRecords, replace = false) {
+const isValid = (records: WorkspaceRecords) => {
+  try {
+    return !!validateRecords(records);
+  } catch {
+    return false;
+  }
+};
+
+async function writeImport(
+  data: WorkspaceData,
+  previous?: WorkspaceRecords,
+  replace = false,
+  damaged = false,
+) {
   const transaction = (await db()).transaction(
     ['workspaces', 'canvases', 'nodes', 'ink', 'drafts', 'view_state', 'assets', 'backups'],
     'readwrite',
   );
   const requests: Promise<unknown>[] = [transaction.done];
   if (previous) {
-    const { drafts: _drafts, ...records } = previous;
+    const { drafts, ...saved } = previous;
+    // 损坏的原始记录只供导出，完整保留。
+    const records = damaged ? { ...saved, drafts } : saved;
     const store = transaction.objectStore('backups');
     const backups = (await store.getAll()) as WorkspaceBackup[];
     backups.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    const value: WorkspaceBackup = { id: uid(), createdAt: new Date().toISOString(), records };
+    const value: WorkspaceBackup = { id: uid(), createdAt: new Date().toISOString(), records, damaged };
     requests.push(store.put(value), ...backups.slice(4).map((backup) => store.delete(backup.id)));
     if (replace) {
       for (const item of recordWrites(previous)) {
@@ -688,6 +760,13 @@ async function rawRecords(database: IDBPDatabase) {
   );
   await tx.done;
   return Object.fromEntries(raw);
+}
+
+export async function exportBackup(id: string) {
+  const backup: WorkspaceBackup | undefined = await (await db()).get('backups', id);
+  assert(backup, '无法读取本地工作区');
+  const file = new Blob([JSON.stringify(backup.records)], { type: 'application/json' });
+  await download(file, 'GraphicLLM-raw.json');
 }
 
 export async function exportRawData() {

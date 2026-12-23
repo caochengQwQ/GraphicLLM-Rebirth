@@ -23,6 +23,7 @@ import { ExportDialog } from './components/ExportDialog';
 import { AppHeader } from './app/AppHeader';
 import { ArchivePage } from './app/ArchivePage';
 import { DeleteDialog, type PendingDelete } from './app/DeleteDialog';
+import { RepairDialog } from './app/RepairDialog';
 import { createNodeActions } from './app/nodeActions';
 import { runExport } from './app/runExport';
 import { useAppListeners } from './app/useAppListeners';
@@ -110,6 +111,9 @@ export function App({
     openWorkspaceFile,
     pendingImport,
     setPendingImport,
+    pendingRepair,
+    setPendingRepair,
+    repair,
     finishImport,
     save,
     workspaceJob,
@@ -365,6 +369,14 @@ export function App({
       )}
       {pendingImport && (
         <ImportDialog close={() => setPendingImport(undefined)} confirm={finishImport} busy={!!busy} />
+      )}
+      {pendingRepair && (
+        <RepairDialog
+          damaged={pendingRepair}
+          busy={busy}
+          repair={repair}
+          close={() => setPendingRepair(undefined)}
+        />
       )}
       {pendingDelete && (
         <DeleteDialog pendingDelete={pendingDelete} close={() => setPendingDelete(undefined)} />

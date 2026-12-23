@@ -12,6 +12,15 @@ import { download, getAsset, referencedAssets } from './persistence';
 import { assert, isHash, validateLegacyWorkspace, validateRecords } from './workspaceRecords';
 
 type ManifestEntry = Pick<Asset, 'hash' | 'name' | 'mimeType'> & { file: string };
+
+/** 导入时的内存保护。导出使用同一组上限，保证导出的文件一定能重新打开。 */
+const maxFileSize = 250 * 1024 * 1024;
+const maxEntrySize = 150 * 1024 * 1024;
+const maxContentSize = 500 * 1024 * 1024;
+const contentTooLarge = (entrySize: number, total: number) =>
+  entrySize > maxEntrySize || total > maxContentSize;
+const exportTooLarge = '内容太大，导出的 .gllm 将无法重新打开。请在“导出”中按画布或选中节点分别导出。';
+
 const assetPath = (hash: string, mimeType: string) => {
   assert(Object.hasOwn(assetExtensions, mimeType));
   return `assets/${hash}.${assetExtensions[mimeType as keyof typeof assetExtensions]}`;
@@ -42,7 +51,14 @@ export async function encodeWorkspace(records: WorkspaceRecords): Promise<Blob> 
       assets,
     }),
   );
-  return new Blob([zipSync(files, { level: 6 }) as BlobPart], { type: 'application/x-graphicllm' });
+  let total = 0;
+  for (const { byteLength } of Object.values(files)) {
+    total += byteLength;
+    if (contentTooLarge(byteLength, total)) throw new Error(exportTooLarge);
+  }
+  const blob = new Blob([zipSync(files, { level: 6 }) as BlobPart], { type: 'application/x-graphicllm' });
+  if (blob.size > maxFileSize) throw new Error(exportTooLarge);
+  return blob;
 }
 
 export async function exportWorkspace(records: WorkspaceRecords, filename = 'GraphicLLM.gllm') {
@@ -50,7 +66,7 @@ export async function exportWorkspace(records: WorkspaceRecords, filename = 'Gra
 }
 
 export async function readWorkspaceFile(file: File): Promise<WorkspaceData> {
-  if (file.size > 250 * 1024 * 1024) throw new Error('工作区文件不能超过 250 MB。');
+  if (file.size > maxFileSize) throw new Error('工作区文件不能超过 250 MB。');
   const bytes = new Uint8Array(await file.arrayBuffer());
   let entries: Record<string, Uint8Array> | undefined;
   if (bytes[0] === 0x50 && bytes[1] === 0x4b) {
@@ -59,8 +75,7 @@ export async function readWorkspaceFile(file: File): Promise<WorkspaceData> {
     entries = unzipSync(bytes, {
       filter: (entry) => {
         total += entry.originalSize;
-        if (entry.originalSize > 150 * 1024 * 1024 || total > 500 * 1024 * 1024)
-          throw new Error('工作区解压后的体积过大。');
+        if (contentTooLarge(entry.originalSize, total)) throw new Error('工作区解压后的体积过大。');
         assert(!names.has(entry.name));
         names.add(entry.name);
         return entry.name === 'workspace.json' || entry.name.startsWith('assets/');

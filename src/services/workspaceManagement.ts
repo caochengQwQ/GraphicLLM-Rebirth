@@ -6,6 +6,8 @@ export type WorkspaceBackup = {
   id: string;
   createdAt: string;
   records: Omit<WorkspaceRecords, 'drafts'>;
+  /** 修复前的原始记录，不能直接恢复，只能导出。 */
+  damaged?: boolean;
 };
 
 export function recordWrites(records: WorkspaceRecords): StoreWrite[] {

@@ -8,6 +8,9 @@ import {
   deleteWorkspace,
   download,
   readWorkspaceRecords,
+  repairWorkspace,
+  DamagedWorkspaceError,
+  exportBackup,
   renameWorkspace,
   restoreWorkspaceBackup,
   switchWorkspace,
@@ -50,6 +53,7 @@ export function useWorkspaceFiles({
   const [drawer, setDrawer] = useState(false);
   const [drawerRevision, setDrawerRevision] = useState(0);
   const [pendingImport, setPendingImport] = useState<{ data: WorkspaceData; token?: string }>();
+  const [pendingRepair, setPendingRepair] = useState<DamagedWorkspaceError>();
   const restoreFile = useRef<HTMLInputElement>(null);
   const workspaceJob = useRef(false);
   const runWorkspaceJob = async (run: () => Promise<void>) => {
@@ -179,6 +183,16 @@ export function useWorkspaceFiles({
       showToast('已保存');
     });
 
+  // 恢复或修复后沿用原工作区 ID，但内容已和绑定的文件不同，继续绑定会在保存时覆盖那个文件。
+  const unbindFile = async ({ records }: WorkspaceSession) => {
+    await window.graphicllmDesktop?.bindWorkspaceFile(records.workspace.id);
+  };
+  const repair = () => {
+    if (!pendingRepair) return;
+    void changeWorkspace(() => repairWorkspace(pendingRepair.workspaceId, session), unbindFile);
+    setPendingRepair(undefined);
+  };
+
   const drawerActions = {
     revision: drawerRevision,
     onClose: () => setDrawer(false),
@@ -186,7 +200,15 @@ export function useWorkspaceFiles({
     onOpen: openWorkspaceFile,
     onSwitch: (id: string) => {
       if (id === workspace.id) setDrawer(false);
-      else void changeWorkspace(() => switchWorkspace(session, id));
+      else
+        void changeWorkspace(async () => {
+          try {
+            return await switchWorkspace(session, id);
+          } catch (error) {
+            if (!(error instanceof DamagedWorkspaceError && error.repair)) throw error;
+            setPendingRepair(error);
+          }
+        });
     },
     onRename: rename,
     onCopy: (id: string) =>
@@ -197,14 +219,8 @@ export function useWorkspaceFiles({
         await exportWorkspace(records, `${exportName(records.workspace.name)}.gllm`);
       }),
     onDelete: removeWorkspace,
-    onRestore: (id: string) =>
-      void changeWorkspace(
-        () => restoreWorkspaceBackup(session, id),
-        // 备份沿用原工作区 ID，但内容与已绑定的文件无关，继续绑定会在保存时覆盖那个文件。
-        async ({ records }) => {
-          await window.graphicllmDesktop?.bindWorkspaceFile(records.workspace.id);
-        },
-      ),
+    onRestore: (id: string) => void changeWorkspace(() => restoreWorkspaceBackup(session, id), unbindFile),
+    onExportBackup: (id: string) => void runWorkspaceJob(() => exportBackup(id)),
     onError: showToast,
   };
   return {
@@ -217,6 +233,9 @@ export function useWorkspaceFiles({
     pendingImport,
     setPendingImport,
     finishImport,
+    pendingRepair,
+    setPendingRepair,
+    repair,
     save,
     workspaceJob,
   };
