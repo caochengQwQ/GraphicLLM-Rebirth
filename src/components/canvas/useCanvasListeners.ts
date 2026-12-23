@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import type { ScrollGesture } from '../../core/scrollGesture';
 import { modalOpen, resolveFocusScope } from '../../core/shortcuts';
 import { store } from '../../core/store';
@@ -7,6 +7,48 @@ import { clientPoint, type DockingView } from './useDockingView';
 import type { Placement } from './usePlacement';
 import type { CanvasTool, PointerRouter } from './usePointerRouter';
 import type { CanvasSelection } from './useSelection';
+
+const WASD_PAN_KEY = 'graphicllm:wasdPan';
+
+function loadWasdPan(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(WASD_PAN_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+let cachedWasdPan = loadWasdPan();
+const wasdPanListeners = new Set<() => void>();
+
+export function getWasdPanEnabled(): boolean {
+  return cachedWasdPan;
+}
+
+export function setWasdPanEnabled(enabled: boolean) {
+  cachedWasdPan = enabled;
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(WASD_PAN_KEY, enabled ? '1' : '0');
+  } catch {
+    // ignore storage errors
+  }
+  for (const listener of wasdPanListeners) listener();
+}
+
+export function useWasdPanEnabled(): [boolean, (next: boolean) => void] {
+  const enabled = useSyncExternalStore(
+    (cb) => {
+      wasdPanListeners.add(cb);
+      return () => wasdPanListeners.delete(cb);
+    },
+    () => cachedWasdPan,
+    () => cachedWasdPan,
+  );
+  return [enabled, setWasdPanEnabled];
+}
+
+const ARROW_PAN_CODES = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+const WASD_PAN_CODES = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD']);
 
 export function useCanvasListeners(handlers: {
   view: DockingView;
@@ -45,8 +87,12 @@ export function useCanvasListeners(handlers: {
     };
 
     const panDirection = () => {
-      const dx = (panKeys.has('ArrowLeft') ? 1 : 0) - (panKeys.has('ArrowRight') ? 1 : 0);
-      const dy = (panKeys.has('ArrowUp') ? 1 : 0) - (panKeys.has('ArrowDown') ? 1 : 0);
+      const up = panKeys.has('ArrowUp') || panKeys.has('KeyW');
+      const down = panKeys.has('ArrowDown') || panKeys.has('KeyS');
+      const left = panKeys.has('ArrowLeft') || panKeys.has('KeyA');
+      const right = panKeys.has('ArrowRight') || panKeys.has('KeyD');
+      const dx = (left ? 1 : 0) - (right ? 1 : 0);
+      const dy = (up ? 1 : 0) - (down ? 1 : 0);
       if (!dx && !dy) return undefined;
       const scale = dx && dy ? Math.SQRT1_2 : 1;
       return { x: dx * scale, y: dy * scale };
@@ -150,6 +196,8 @@ export function useCanvasListeners(handlers: {
     };
 
     const keydown = (event: KeyboardEvent) => {
+      // macOS 按住 ⌘ 时不派发其他键的 keyup，继续记录按键会让画布一直平移。
+      if (event.metaKey || event.ctrlKey || event.altKey) stopKeyboardPan();
       if (event.defaultPrevented || event.isComposing || modalOpen()) return;
       const { router, setTool, view, deleteSelection } = latest.current;
       if (event.key === 'Escape') {
@@ -230,18 +278,14 @@ export function useCanvasListeners(handlers: {
         }
       }
       if (scope === 'input' || event.ctrlKey || event.metaKey || event.altKey) return;
-      if (
-        !event.shiftKey &&
-        event.keyCode !== 229 &&
-        (event.key === 'ArrowUp' ||
-          event.key === 'ArrowDown' ||
-          event.key === 'ArrowLeft' ||
-          event.key === 'ArrowRight')
-      ) {
+      const isPanCode =
+        ARROW_PAN_CODES.has(event.code) || (getWasdPanEnabled() && WASD_PAN_CODES.has(event.code));
+      if (!event.shiftKey && event.keyCode !== 229 && isPanCode) {
         if (!canKeyboardPan()) return;
+        const fresh = !panKeys.has(event.code);
+        if (fresh && event.repeat) return;
         event.preventDefault();
-        const fresh = !panKeys.has(event.key);
-        panKeys.add(event.key);
+        panKeys.add(event.code);
         if (fresh) {
           const dir = panDirection();
           if (dir) view.panViewport({ x: dir.x * PAN_INITIAL_STEP, y: dir.y * PAN_INITIAL_STEP });
@@ -272,7 +316,7 @@ export function useCanvasListeners(handlers: {
     };
     const keyup = (event: KeyboardEvent) => {
       if (event.code === 'Space') latest.current.router.space.current = false;
-      if (panKeys.delete(event.key) && !panKeys.size) stopKeyboardPan();
+      if (panKeys.delete(event.code) && !panKeys.size) stopKeyboardPan();
     };
     const blur = () => {
       const { router, wheelGesture, placement } = latest.current;

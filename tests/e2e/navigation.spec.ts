@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { readingWorkspace } from '../fixtures/reading';
 import { loadReadingWorkspace, readingState } from '../helpers/reading';
 import { answeredNode } from '../fixtures/workspace';
@@ -98,6 +98,19 @@ test('a canvas wheel gesture continues when a source moves under the cursor and 
   expect((await readingState(page)).canvases[0].view.viewport.y).toBe(-160);
 });
 
+// 视角停止变化 800ms 后才写入 IndexedDB，「没有移动」要看屏幕位置才测得出来。
+const nodePosition = (page: Page) =>
+  page.locator('[data-node-id=left]').evaluate((element) => {
+    const { x, y } = element.getBoundingClientRect();
+    return { x, y };
+  });
+
+// 每帧位移随机器负载变化，按住到确实移够为止，不按固定时长判断。
+const waitForPan = async (page: Page, from: { x: number; y: number }) => {
+  await expect.poll(async () => (await nodePosition(page)).x).toBeLessThan(from.x - 50);
+  await expect.poll(async () => (await nodePosition(page)).y).toBeLessThan(from.y - 50);
+};
+
 test('right-click drags blank canvas without opening menu while click opens menu and nodes stay native', async ({
   page,
 }) => {
@@ -122,14 +135,14 @@ test('right-click drags blank canvas without opening menu while click opens menu
   await expect(page.locator('.canvas-context-menu')).toHaveCount(0);
 
   // 右键拖出阈值后再回到原点：仍判为拖动，不弹菜单。
-  const afterDrag = (await readingState(page)).canvases[0].view.viewport;
+  const afterDrag = await nodePosition(page);
   await page.mouse.move(blank.x, blank.y);
   await page.mouse.down({ button: 'right' });
   await page.mouse.move(blank.x + 30, blank.y, { steps: 3 });
   await page.mouse.move(blank.x, blank.y, { steps: 3 });
   await page.mouse.up({ button: 'right' });
   await expect(page.locator('.canvas-context-menu')).toHaveCount(0);
-  await expect.poll(async () => (await readingState(page)).canvases[0].view.viewport).toEqual(afterDrag);
+  expect(await nodePosition(page)).toEqual(afterDrag);
 
   // 节点内部右键拖动：不平移画布，也不弹画布菜单。
   const nodeBox = (await page.locator('[data-node-id=left]').boundingBox())!;
@@ -138,7 +151,7 @@ test('right-click drags blank canvas without opening menu while click opens menu
   await page.mouse.move(nodeBox.x + 150, nodeBox.y + 170, { steps: 4 });
   await page.mouse.up({ button: 'right' });
   await expect(page.locator('.canvas-context-menu')).toHaveCount(0);
-  expect((await readingState(page)).canvases[0].view.viewport).toEqual(afterDrag);
+  expect(await nodePosition(page)).toEqual(afterDrag);
 
   // 空白处右键轻点（<= 6px 抖动）：不平移，正常弹出一次画布菜单。
   await page.mouse.move(blank.x, blank.y);
@@ -146,7 +159,7 @@ test('right-click drags blank canvas without opening menu while click opens menu
   await page.mouse.move(blank.x + 3, blank.y - 2);
   await page.mouse.up({ button: 'right' });
   await expect(page.locator('.canvas-context-menu')).toHaveCount(1);
-  expect((await readingState(page)).canvases[0].view.viewport).toEqual(afterDrag);
+  expect(await nodePosition(page)).toEqual(afterDrag);
 });
 
 test('arrow keys smoothly pan focused canvas diagonally and respect menu, selection, and input guards', async ({
@@ -166,11 +179,12 @@ test('arrow keys smoothly pan focused canvas diagonally and respect menu, select
   await page.mouse.click(blank.x, blank.y);
   await expect(page.getByTestId('canvas')).toBeFocused();
   const start = (await readingState(page)).canvases[0].view.viewport;
+  const startPosition = await nodePosition(page);
 
   // 同时按住右 + 下方向键，应斜向平滑移动视角（视口 x、y 均减小），松开后停止。
   await page.keyboard.down('ArrowRight');
   await page.keyboard.down('ArrowDown');
-  await page.waitForTimeout(160);
+  await waitForPan(page, startPosition);
   await page.keyboard.up('ArrowRight');
   await page.keyboard.up('ArrowDown');
 
@@ -180,10 +194,10 @@ test('arrow keys smoothly pan focused canvas diagonally and respect menu, select
   await expect
     .poll(async () => (await readingState(page)).canvases[0].view.viewport.y)
     .toBeLessThan(start.y - 40);
-  const moved = (await readingState(page)).canvases[0].view.viewport;
+  const moved = await nodePosition(page);
   expect((await readingState(page)).canvases[0].nodes[0]).toMatchObject({ x: 180, y: 140 });
   await page.waitForTimeout(120);
-  expect((await readingState(page)).canvases[0].view.viewport).toEqual(moved);
+  expect(await nodePosition(page)).toEqual(moved);
 
   // 打开右键菜单时（即使画布仍聚焦），方向键不应平移。
   await page.mouse.click(blank.x, blank.y, { button: 'right' });
@@ -192,7 +206,7 @@ test('arrow keys smoothly pan focused canvas diagonally and respect menu, select
   await page.waitForTimeout(100);
   await page.keyboard.up('ArrowLeft');
   await page.waitForTimeout(120);
-  expect((await readingState(page)).canvases[0].view.viewport).toEqual(moved);
+  expect(await nodePosition(page)).toEqual(moved);
 
   // 选中节点后按方向键，不应平移画布。
   await page.locator('[data-node-id=left] .node-header').click();
@@ -200,5 +214,103 @@ test('arrow keys smoothly pan focused canvas diagonally and respect menu, select
   await page.waitForTimeout(100);
   await page.keyboard.up('ArrowUp');
   await page.waitForTimeout(120);
-  expect((await readingState(page)).canvases[0].view.viewport).toEqual(moved);
+  expect(await nodePosition(page)).toEqual(moved);
+});
+
+test('WASD canvas panning is disabled by default and works smoothly once enabled in settings', async ({
+  page,
+}) => {
+  const workspace = readingWorkspace();
+  const source = workspace.nodes[0];
+  workspace.viewStates[0].dock = {};
+  Object.assign(source, { x: 180, y: 140, width: 320, height: 300 });
+  workspace.nodes = [source];
+  await loadReadingWorkspace(page, workspace);
+
+  const root = (await page.getByTestId('canvas').boundingBox())!;
+  const blank = { x: root.x + root.width - 140, y: root.y + 220 };
+  await page.mouse.click(blank.x, blank.y);
+  await expect(page.getByTestId('canvas')).toBeFocused();
+  const initial = (await readingState(page)).canvases[0].view.viewport;
+  const initialPosition = await nodePosition(page);
+
+  // 默认关闭：按 W/D 不移动画布。
+  await page.keyboard.down('KeyD');
+  await page.keyboard.down('KeyS');
+  await page.waitForTimeout(120);
+  await page.keyboard.up('KeyD');
+  await page.keyboard.up('KeyS');
+  await page.waitForTimeout(120);
+  expect(await nodePosition(page)).toEqual(initialPosition);
+
+  // 打开设置开启 WASD 平移开关。
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  const checkbox = page.getByLabel('使用 WASD 平移画布');
+  await expect(checkbox).not.toBeChecked();
+  await checkbox.check();
+  await page.getByRole('button', { name: '关闭', exact: true }).click();
+
+  // 开启后点击画布聚焦，按住 D + S 斜向平滑平移。
+  await page.mouse.click(blank.x, blank.y);
+  await expect(page.getByTestId('canvas')).toBeFocused();
+  await page.keyboard.down('KeyD');
+  await page.keyboard.down('KeyS');
+  await waitForPan(page, initialPosition);
+  await page.keyboard.up('KeyD');
+  await page.keyboard.up('KeyS');
+
+  await expect
+    .poll(async () => (await readingState(page)).canvases[0].view.viewport.x)
+    .toBeLessThan(initial.x - 40);
+  await expect
+    .poll(async () => (await readingState(page)).canvases[0].view.viewport.y)
+    .toBeLessThan(initial.y - 40);
+
+  // 刷新后开关保持开启，且取消勾选后立即失效。
+  await page.reload();
+  await expect(page.getByTestId('canvas')).toBeVisible();
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  const persisted = page.getByLabel('使用 WASD 平移画布');
+  await expect(persisted).toBeChecked();
+  await persisted.uncheck();
+  await page.getByRole('button', { name: '关闭', exact: true }).click();
+
+  await page.mouse.click(blank.x, blank.y);
+  const afterDisable = await nodePosition(page);
+  await page.keyboard.down('KeyW');
+  await page.waitForTimeout(120);
+  await page.keyboard.up('KeyW');
+  await page.waitForTimeout(120);
+  expect(await nodePosition(page)).toEqual(afterDisable);
+});
+
+test('pressing Command stops keyboard panning even when the pan key never reports keyup', async ({
+  page,
+}) => {
+  const workspace = readingWorkspace();
+  const source = workspace.nodes[0];
+  workspace.viewStates[0].dock = {};
+  Object.assign(source, { x: 180, y: 140, width: 320, height: 300 });
+  workspace.nodes = [source];
+  await loadReadingWorkspace(page, workspace);
+
+  const root = (await page.getByTestId('canvas').boundingBox())!;
+  await page.mouse.click(root.x + root.width - 140, root.y + 220);
+  await expect(page.getByTestId('canvas')).toBeFocused();
+  const start = await nodePosition(page);
+
+  // macOS 按住 ⌘ 期间松开方向键不会触发 keyup。
+  await page.keyboard.down('ArrowRight');
+  await expect.poll(async () => (await nodePosition(page)).x).toBeLessThan(start.x - 20);
+  await page.keyboard.down('Meta');
+  await page.keyboard.up('Meta');
+  const stopped = await nodePosition(page);
+  await page.waitForTimeout(200);
+  expect(await nodePosition(page)).toEqual(stopped);
+
+  // 停止后重新按键仍可平移。
+  await page.keyboard.up('ArrowRight');
+  await page.keyboard.down('ArrowRight');
+  await expect.poll(async () => (await nodePosition(page)).x).toBeLessThan(stopped.x - 20);
+  await page.keyboard.up('ArrowRight');
 });

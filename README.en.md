@@ -56,17 +56,18 @@ The selection panel separates **文本**, **矩形**, and **自由** shapes from
 
 Use **手写** for ink. Enable **识别手势** for closed enclosures and single-stroke arrows: draw the shaft, reach the intended endpoint, and backtrack to draw an arrowhead. Both recognized and dragged arrows use the same destination state machine. Unrecognized strokes remain ink. Undo reverses recognized graph operations and ink. Ink uses a dedicated Canvas 2D layer and perfect-freehand smoothing. Coalesced samples do not trigger React renders or read layout; completed paths are cached. Physical Pencil latency still requires device evaluation.
 
-| Shortcut                | Action                        |
-| ----------------------- | ----------------------------- |
-| V                       | Selection tool                |
-| H / hold Space          | Pan                           |
-| P                       | Pen                           |
-| F                       | Fit visible windows           |
-| Cmd/Ctrl + wheel; pinch | Zoom around pointer / fingers |
-| Cmd/Ctrl + Z            | Undo                          |
-| Shift + Cmd/Ctrl + Z    | Redo                          |
-| Escape                  | Cancel placement or selection |
-| Cmd/Ctrl + Enter        | Submit the current draft      |
+| Shortcut                                              | Action                                   |
+| ----------------------------------------------------- | ---------------------------------------- |
+| V                                                     | Selection tool                           |
+| H / hold Space / right-drag blank canvas / arrow keys | Pan                                      |
+| W A S D                                               | Pan (off by default; enable in **设置**) |
+| P                                                     | Pen                                      |
+| F                                                     | Fit visible windows                      |
+| Cmd/Ctrl + wheel; pinch                               | Zoom around pointer / fingers            |
+| Cmd/Ctrl + Z                                          | Undo                                     |
+| Shift + Cmd/Ctrl + Z                                  | Redo                                     |
+| Escape                                                | Cancel placement or selection            |
+| Cmd/Ctrl + Enter                                      | Submit the current draft                 |
 
 Double-click a canvas tab to rename it. The plus button creates a separate canvas.
 

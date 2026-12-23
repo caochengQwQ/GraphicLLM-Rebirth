@@ -13,6 +13,7 @@ import { contextBranches } from '../core/context';
 import { DEFAULT_CONTEXT_WINDOW } from '../core/compression';
 import { AssetImage } from './AssetImage';
 import { useEdgeDisplayPrefs } from './canvas/EdgeInspector';
+import { useWasdPanEnabled } from './canvas/useCanvasListeners';
 import { setMathEngine, useMathEngine, type MathEngine } from './Markdown';
 import type { ImportMode } from '../services/workspaceFile';
 import type { Canvas, DocumentFormat, InputSource, ProviderSettings } from '../core/types';
@@ -235,6 +236,7 @@ export function CanvasSettingsDialog({
   const percent = Math.round(opacity * 100);
   const mathEngine = useMathEngine();
   const [edgePrefs, setEdgePrefs] = useEdgeDisplayPrefs();
+  const [wasdPan, setWasdPan] = useWasdPanEnabled();
   return (
     <Dialog title="设置" close={close}>
       <div className="reference-opacity">
@@ -292,6 +294,10 @@ export function CanvasSettingsDialog({
             />
           </div>
         )}
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5, cursor: 'pointer' }}>
+          <input type="checkbox" checked={wasdPan} onChange={(e) => setWasdPan(e.target.checked)} />
+          <span>使用 WASD 平移画布</span>
+        </label>
       </div>
       <div className="dialog-footer">
         <button className="ghost-button" onClick={onShortcuts}>
@@ -760,17 +766,21 @@ const shortcuts = [
 ] as const;
 
 export function HelpDialog({ close }: { close: () => void }) {
+  const [wasdPan] = useWasdPanEnabled();
   return (
     <Dialog title="快捷键" close={close}>
       <dl className="shortcut-grid">
-        {shortcuts.map(([label, key]) => (
-          <div key={key}>
-            <dt>{label}</dt>
-            <dd>
-              <kbd>{key}</kbd>
-            </dd>
-          </div>
-        ))}
+        {shortcuts.map(([label, key]) => {
+          const displayKey = label === '平移' && wasdPan ? `${key} / WASD` : key;
+          return (
+            <div key={key}>
+              <dt>{label}</dt>
+              <dd>
+                <kbd>{displayKey}</kbd>
+              </dd>
+            </div>
+          );
+        })}
       </dl>
     </Dialog>
   );
