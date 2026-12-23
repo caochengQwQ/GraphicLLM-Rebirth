@@ -13,7 +13,7 @@ import {
 import { isNativeApp, nativeCapture } from '../services/native';
 import type { Point, Rect } from '../core/types';
 import { bounds } from '../core/geometry';
-import { readSavedWorkspace } from '../services/persistence';
+import { captureWorkspaceId, readWorkspaceRecords } from '../services/persistence';
 import type { CaptureResult } from '../core/types';
 import { Markdown } from './Markdown';
 import { TooltipButton } from './TooltipButton';
@@ -27,6 +27,7 @@ export function CaptureWindow() {
   const [receiptSync, setReceiptSync] = useState(false);
   const [receiptId, setReceiptId] = useState<string>(),
     [receipt, setReceipt] = useState<CaptureResult>();
+  const [receiptWorkspaceId, setReceiptWorkspaceId] = useState<string>();
   const [receiptImage, setReceiptImage] = useState<string>();
   const [message, setMessage] = useState(''),
     [busy, setBusy] = useState(false);
@@ -78,7 +79,8 @@ export function CaptureWindow() {
     const refresh = async () => {
       let finished = false;
       try {
-        const workspace = receiptSync ? await readSavedWorkspace() : undefined;
+        const workspace =
+          receiptSync && receiptWorkspaceId ? await readWorkspaceRecords(receiptWorkspaceId) : undefined;
         const node = workspace?.nodes.find((item) => item.captureId === receiptId);
         const turn = node?.turns.at(-1);
         const draft = workspace?.drafts.find((item) => item.nodeId === node?.id);
@@ -109,7 +111,7 @@ export function CaptureWindow() {
       disposed = true;
       clearTimeout(timer);
     };
-  }, [receiptId, receiptMode, receiptSync]);
+  }, [receiptId, receiptMode, receiptSync, receiptWorkspaceId]);
   const point = (event: { clientX: number; clientY: number }) => {
     const rect = preview.current!.getBoundingClientRect();
     return {
@@ -127,8 +129,10 @@ export function CaptureWindow() {
     setMessage('');
     try {
       const id = uid();
+      const workspaceId = captureWorkspaceId();
       const cropped = await selectedImage();
-      await submitCapture({ id, image: cropped, mode, question, syncToCanvas });
+      await submitCapture({ id, image: cropped, mode, question, syncToCanvas, workspaceId });
+      setReceiptWorkspaceId(workspaceId);
       setReceiptImage(cropped);
       setReceiptMode(mode);
       setReceiptSync(syncToCanvas);

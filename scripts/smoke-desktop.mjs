@@ -27,7 +27,10 @@ try {
   const packagedExecutable = process.env.GRAPHICLLM_TEST_EXECUTABLE;
   application = await electron.launch({
     executablePath: packagedExecutable,
-    args: [...(packagedExecutable ? [] : [path.resolve('.')]), `--user-data-dir=${profile}`],
+    args: [
+      ...(packagedExecutable ? [] : [path.resolve('scripts/background-electron.cjs')]),
+      `--user-data-dir=${profile}`,
+    ],
     env: { ...process.env, GRAPHICLLM_DEV: '' },
   });
   const page = await application.firstWindow();

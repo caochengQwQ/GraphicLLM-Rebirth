@@ -137,6 +137,7 @@ module.exports = function installCapture({ getMain, ensureMain, preload, develop
       !['image', 'question', 'ask'].includes(item.mode) ||
       typeof item.question !== 'string' ||
       (item.syncToCanvas !== undefined && typeof item.syncToCanvas !== 'boolean') ||
+      (item.workspaceId !== undefined && typeof item.workspaceId !== 'string') ||
       item.question.length > 20000 ||
       (item.mode === 'ask' && !item.question.trim())
     )
@@ -151,6 +152,7 @@ module.exports = function installCapture({ getMain, ensureMain, preload, develop
         mode: item.mode,
         question: item.question,
         syncToCanvas: item.syncToCanvas,
+        workspaceId: item.workspaceId,
       }),
     );
     await fs.rename(target + '.tmp', target);

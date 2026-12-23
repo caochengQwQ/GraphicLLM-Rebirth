@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { setDock, updateDockBindings, dockSides } from './docking';
+import { graphError } from './graph';
 import { resolveFocusScope } from './shortcuts';
 import { deleteTab, openTab } from './tabs';
 import { changedFields, entityPatches, History, type HistoryCommand } from './history';
@@ -546,7 +547,10 @@ export class WorkspaceStore {
     const { document, interaction } = this.state;
     if (interaction.readOnly || document.workspace.activeCanvasId !== canvasId) return;
     const canvas = this.getCanvas(canvasId);
-    if (canvas) this.applyHistory(canvas, this.history.correct(canvasId, editId));
+    if (canvas) {
+      const patches = this.history.correct(canvasId, editId, (ops) => this.keepsReferences(canvas, ops));
+      this.applyHistory(canvas, patches);
+    }
   }
 
   executeHistoryCommand(command: HistoryCommand, scope: FocusScope = this.state.interaction.focusScope) {
@@ -554,7 +558,32 @@ export class WorkspaceStore {
     if (interaction.readOnly || scope === 'input' || !this.canEditHistory(command)) return;
     const canvas = this.getCanvas(document.workspace.activeCanvasId);
     if (!canvas) return;
-    this.applyHistory(canvas, this.history.take(canvas.id, command));
+    while (this.canEditHistory(command)) {
+      const patches = this.history.take(canvas.id, command, (ops) => this.keepsReferences(canvas, ops));
+      if (patches.length) {
+        this.applyHistory(canvas, patches);
+        return;
+      }
+    }
+    this.emit();
+  }
+
+  /** 撤销和重做直接套用补丁，不经过 deleteNodes，因此要先确认不会留下悬空或循环的引用。 */
+  private keepsReferences(canvas: Canvas, patches: PatchOp[]) {
+    const { nodesById } = this.state.document;
+    const nodes = new Map(canvas.nodes.map((node) => [node.id, node]));
+    for (const op of patches) {
+      if (op.table !== 'nodes') continue;
+      const node = nodes.get(op.id);
+      if (op.op === 'delete') nodes.delete(op.id);
+      else if (op.op === 'patch') {
+        if (node) nodes.set(op.id, { ...node, ...op.fields });
+      } else {
+        if (!node && nodesById[op.id]) return false;
+        nodes.set(op.id, op.value as GraphNode);
+      }
+    }
+    return !graphError(nodes, true);
   }
 
   private applyHistory(canvas: Canvas, patches: PatchOp[]) {

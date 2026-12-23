@@ -219,9 +219,15 @@ export async function readWorkspaceRecords(id: string): Promise<WorkspaceRecords
 }
 
 const activeWorkspaceKey = 'graphicllm-active-workspace';
-export async function readSavedWorkspace(): Promise<WorkspaceRecords | undefined> {
-  const id = localStorage.getItem(activeWorkspaceKey);
-  return id ? readWorkspaceRecords(id) : undefined;
+/** 摘录窗口所属的工作区。浏览器可同时打开多个工作区，因此优先询问打开它的窗口。 */
+export function captureWorkspaceId(): string | undefined {
+  const main = window.opener as Window | null;
+  const id = main && !main.closed ? main.graphicllmWorkspaceId : undefined;
+  return id ?? localStorage.getItem(activeWorkspaceKey) ?? undefined;
+}
+
+export async function hasWorkspace(id: string) {
+  return (await (await db()).getKey('workspaces', id)) !== undefined;
 }
 
 async function writeRecords(writes: StoreWrite[]) {

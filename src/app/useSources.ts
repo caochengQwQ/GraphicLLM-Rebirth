@@ -23,7 +23,7 @@ import {
 import { processDetachedCapture } from '../services/captureSession';
 import { pairedTurns, splitConversation } from '../services/migrations';
 import { ensurePdfManifest } from '../services/pdf';
-import { putAsset } from '../services/persistence';
+import { hasWorkspace, putAsset } from '../services/persistence';
 import { addNode } from './nodeActions';
 import type { CanvasNavigation } from './useCanvasNavigation';
 import type { useGeneration } from './useGeneration';
@@ -51,7 +51,7 @@ export function useSources({
   flushNow: () => Promise<void>;
   showToast: (message: string) => void;
 }) {
-  const { apiKey, sendHandler } = generation;
+  const { apiKey, provider, keyLoaded, sendHandler } = generation;
   const { setPage, setFocusId } = navigation;
   const sourcePosition = useRef<Point | undefined>(undefined);
   const captureHandler = useRef<(item: CaptureItem) => Promise<boolean>>(async () => false);
@@ -166,12 +166,8 @@ export function useSources({
       const controller = new AbortController();
       running.current.set(item.id, controller);
       try {
-        await processDetachedCapture(
-          item,
-          { ...store.get().document.workspace.provider },
-          apiKey,
-          controller.signal,
-          (error) => showToast(error.message),
+        await processDetachedCapture(item, { ...provider }, apiKey, controller.signal, (error) =>
+          showToast(error.message),
         );
       } finally {
         running.current.delete(item.id);
@@ -209,7 +205,10 @@ export function useSources({
     return true;
   };
   useEffect(() => {
-    if (readOnly) return;
+    // 密钥异步读取，读完前发送会误报未配置。
+    if (readOnly || !keyLoaded) return;
+    const owner = store;
+    const workspaceId = owner.get().document.workspace.id;
     let working = false,
       disposed = false;
     const receive = async () => {
@@ -217,12 +216,19 @@ export function useSources({
       working = true;
       try {
         while (!disposed) {
-          const items = await pendingCaptures();
-          if (!items.length) break;
-          for (const { key, item } of items) {
-            if (item && !(await captureHandler.current(item))) return;
+          let handled = false;
+          for (const { key, item } of await pendingCaptures()) {
+            // 切换工作区后，本界面的密钥不能再用于新工作区，剩余截图留给所属工作区。
+            if (disposed || store !== owner) return;
+            const target = item?.workspaceId;
+            if (target && target !== workspaceId) {
+              if (await hasWorkspace(target)) continue;
+              showToast('截图所属的工作区已删除，未发送。');
+            } else if (item && !(await captureHandler.current(item))) return;
             await acknowledgeCapture(key);
+            handled = true;
           }
+          if (!handled) break;
         }
       } catch (error) {
         showToast((error as Error).message);
@@ -238,7 +244,7 @@ export function useSources({
       disposed = true;
       off();
     };
-  }, [readOnly]);
+  }, [readOnly, keyLoaded]);
 
   const pasteContent = (text: string, at: Point) => {
     sourcePosition.current = at;

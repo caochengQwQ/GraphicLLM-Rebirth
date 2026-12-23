@@ -7,7 +7,7 @@ const profile = await mkdtemp(path.join(os.tmpdir(), 'graphicllm-capture-test-')
 let application;
 try {
   application = await electron.launch({
-    args: [path.resolve('.'), `--user-data-dir=${profile}`],
+    args: [path.resolve('scripts/background-electron.cjs'), `--user-data-dir=${profile}`],
     env: { ...process.env, GRAPHICLLM_DEV: '' },
   });
   const main = await application.firstWindow();

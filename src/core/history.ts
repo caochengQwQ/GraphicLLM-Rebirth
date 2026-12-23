@@ -47,10 +47,10 @@ export class History {
     return this.correctionIndex(canvasId, editId) >= 0;
   }
 
-  correct(canvasId: string, editId: string): PatchOp[] {
+  correct(canvasId: string, editId: string, applicable: (ops: PatchOp[]) => boolean): PatchOp[] {
     const index = this.correctionIndex(canvasId, editId);
-    if (index < 0) return [];
     const stack = this.stack(canvasId);
+    if (index < 0 || !applicable(stack.past[index].inverse)) return [];
     const [entry] = stack.past.splice(index, 1);
     stack.future = [];
     return entry.inverse;
@@ -68,12 +68,23 @@ export class History {
     );
   }
 
-  take(canvasId: string, command: HistoryCommand): PatchOp[] {
-    const { past, future } = this.stack(canvasId);
-    const entry = (command === 'undo' ? past : future).pop();
+  /** 取出一步编辑；已不能安全应用的编辑会被丢弃，并返回空数组。 */
+  take(
+    canvasId: string,
+    command: HistoryCommand,
+    applicable: (ops: PatchOp[]) => boolean = () => true,
+  ): PatchOp[] {
+    const stack = this.stack(canvasId);
+    const entry = (command === 'undo' ? stack.past : stack.future).pop();
     if (!entry) return [];
-    (command === 'undo' ? future : past).push(entry);
-    return command === 'undo' ? entry.inverse : entry.forward;
+    const ops = command === 'undo' ? entry.inverse : entry.forward;
+    if (!applicable(ops)) {
+      // 后续重做都建立在这一步之上，不能单独保留。
+      if (command === 'redo') stack.future = [];
+      return [];
+    }
+    (command === 'undo' ? stack.future : stack.past).push(entry);
+    return ops;
   }
 
   protectFirstTurn(canvasId: string, nodeId: string) {

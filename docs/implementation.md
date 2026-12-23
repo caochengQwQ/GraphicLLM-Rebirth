@@ -20,7 +20,7 @@ The graph schema (v2) unifies all nodes into `document` (PDF, Markdown, plain te
 3. **`CanvasViewState`**: Per-canvas `viewport`, per-node scroll/page/zoom/rotation state, docking state, view-layer dock offsets (`F` / `F₀`), and `referenceOpacity`, persisted independently in `view_state` (800 ms debounce + `pagehide`/`visibilitychange` flush).
 4. **`InteractionState`**: Ephemeral selection, arrow dragging/placing, cut preview, focus scope, and read-only lease flag.
 
-History (`src/core/history.ts`) records per-canvas entity-level inverse patches (never whole-workspace snapshots) through a unified command bus (`executeHistoryCommand`). Every `beginRun` (first turn, follow-up, or retry) prunes node existence and `references` history entries so AI answers cannot be reverted or lost via undo/redo. Opening a legacy v1 database runs pure `migrateV1ToV2()` into `graphicllm-v2` while preserving the original `graphicllm` database untouched. Single-writer Web Locks + Electron `requestSingleInstanceLock` prevent multi-tab/multi-instance storage clobbering.
+History (`src/core/history.ts`) records per-canvas entity-level inverse patches (never whole-workspace snapshots) through a unified command bus (`executeHistoryCommand`). Every `beginRun` (first turn, follow-up, or retry) prunes node existence and `references` history entries so AI answers cannot be reverted or lost via undo/redo. Before applying any undo/redo entry, the store checks the resulting graph with the same `graphError` rule used when opening a workspace, and drops entries that would leave dangling or cyclic references. Opening a legacy v1 database runs pure `migrateV1ToV2()` into `graphicllm-v2` while preserving the original `graphicllm` database untouched. Single-writer Web Locks + Electron `requestSingleInstanceLock` prevent multi-tab/multi-instance storage clobbering.
 
 ### Context Assembly, PDF Tools, and Model Transport
 
@@ -40,7 +40,7 @@ History (`src/core/history.ts`) records per-canvas entity-level inverse patches 
 
 ### Multi-Workspace, Search, and Unified Export
 
-- **Workspaces & Files**: Multi-workspace drawer with create, `.gllm` import (open as new / merge canvas / replace with automatic backup; remapping canvas, node, turn, ink, dock, and reading-view IDs), rename, duplicate, backup restore, and Electron opaque-token file binding for in-place `Cmd/Ctrl+S`.
+- **Workspaces & Files**: Multi-workspace drawer with create, `.gllm` import (open as new / merge canvas / replace with automatic backup; remapping canvas, node, turn, ink, dock, and reading-view IDs), rename, duplicate, backup restore, and Electron opaque-token file binding for in-place `Cmd/Ctrl+S`. Restoring a backup clears the binding, and a file is bound to at most one workspace. Queued captures record the workspace they were submitted from; only that workspace sends them, with its own address and key.
 - **Search**: `Cmd/Ctrl+K` global workspace search (filtering scope/kind/archive, searching titles, text, turns, references, and `document_pages`) and `Cmd/Ctrl+F` in-node/PDF search.
 - **Export**: Unified export dialog supporting `.gllm` project bundles, topological Markdown (`.md` or image `.zip`), native vector print-to-PDF (`webContents.printToPDF` on Electron / `window.print()` with `@media print` elsewhere), and 2× pure-Canvas PNG (warm paper or white background). Legacy bitmap PDF export dependencies (`html-to-image`, `html2canvas`, `jspdf`) have been removed.
 
@@ -48,10 +48,10 @@ History (`src/core/history.ts`) records per-canvas entity-level inverse patches 
 
 - **Build**: `npm run build` (`tsc -b && vite build && copy-notices`) — PASS.
 - **Formatting**: `npm run format:check` (Prettier) — PASS.
-- **Unit tests**: `npm test` (Vitest) — **26 test files / 246 tests PASS**, covering v1→v2 migration, entity patch history & follow-up/retry protection, deterministic DAG context & missing-`turnId` fallback, compression, dual-protocol PDF tool loops & >900 s active stream / preamble discard, outer-normal edge geometry, edge clarity & interaction, reading view, ink gestures, search, and multi-workspace `.gllm` export/import (including reading-state ID remapping).
-- **Desktop E2E**: `npm run test:e2e` (Playwright Chromium) — **114 / 114 PASS** across 18 spec files (workspace flows, reading view, docking, edge anchors, fork boundaries, ink capture, Markdown/KaTeX, and selection).
+- **Unit tests**: `npm test` (Vitest) — **27 test files / 249 tests PASS**, covering random operation sequences that must always leave an openable workspace (`FUZZ_RUNS` raises the count), v1→v2 migration, entity patch history & follow-up/retry protection, deterministic DAG context & missing-`turnId` fallback, compression, dual-protocol PDF tool loops & >900 s active stream / preamble discard, outer-normal edge geometry, edge clarity & interaction, reading view, ink gestures, search, and multi-workspace `.gllm` export/import (including reading-state ID remapping).
+- **Desktop E2E**: `npm run test:e2e` (Playwright Chromium) — **120 / 120 PASS** across 19 spec files (workspace flows, reading view, docking, edge anchors, fork boundaries, ink capture, Markdown/KaTeX, and selection).
 - **iPad Touch E2E**: `npm run test:tablet` (Playwright WebKit tablet emulation) — **31 / 31 PASS** across 4 spec files (continuous pen, edge inspector, reading view, and tablet interactions).
-- **Electron Native Smoke**: `npm run test:desktop` and `npm run test:capture` — isolated renderer, `safeStorage`, local SSE bridge, PDFium rendering, native `printToPDF`, `.gllm` export, and capture window handoff.
+- **Electron Native Smoke**: `npm run test:desktop` and `npm run test:capture` — isolated renderer, `safeStorage`, local SSE bridge, PDFium rendering, native `printToPDF`, `.gllm` export, capture window handoff, and cross-feature workflows (undo then restart, capture ownership across workspaces, restore then save). Windows are rendered but never shown or focused (`scripts/background-electron.cjs`), except when testing a packaged app through `GRAPHICLLM_TEST_EXECUTABLE`.
 - **iPadOS Native Compile**: `xcodebuild -project ios/App/App.xcodeproj -scheme App -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO build` — **BUILD SUCCEEDED** (see [ipad.md](ipad.md) for device/signing scope).
 
 ## Deferred / Remaining Scope

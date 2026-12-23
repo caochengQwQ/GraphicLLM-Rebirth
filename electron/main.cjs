@@ -184,7 +184,10 @@ ipcMain.handle('workspace:bind-file', (event, id, token) => {
   }
   if (typeof token !== 'string' || token !== openedWorkspaceFile?.token)
     throw new Error('Invalid workspace file binding.');
-  workspacePaths.set(id, openedWorkspaceFile.filename);
+  const { filename } = openedWorkspaceFile;
+  // 一个文件只绑定最近打开它的工作区，否则两个工作区保存时会互相覆盖。
+  for (const [other, bound] of workspacePaths) if (bound === filename) workspacePaths.delete(other);
+  workspacePaths.set(id, filename);
   openedWorkspaceFile = undefined;
 });
 

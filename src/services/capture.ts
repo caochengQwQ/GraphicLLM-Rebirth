@@ -9,6 +9,8 @@ export interface CaptureItem {
   mode: 'image' | 'question' | 'ask';
   question: string;
   syncToCanvas?: boolean;
+  /** 提交时所在的工作区。只有它能接收并发送这张截图。 */
+  workspaceId?: string;
 }
 function isCapture(value: unknown): value is CaptureItem {
   const item = value as CaptureItem;
@@ -19,6 +21,7 @@ function isCapture(value: unknown): value is CaptureItem {
     ['image', 'question', 'ask'].includes(item.mode) &&
     typeof item.question === 'string' &&
     (item.syncToCanvas === undefined || typeof item.syncToCanvas === 'boolean') &&
+    (item.workspaceId === undefined || typeof item.workspaceId === 'string') &&
     item.question.length <= 20000 &&
     typeof item.image === 'string' &&
     item.image.length <= 24 * 1024 * 1024 &&
@@ -58,6 +61,7 @@ export async function readCaptureResult(id: string): Promise<CaptureResult | und
 declare global {
   interface Window {
     graphicllmWindowRole?: 'capture';
+    graphicllmWorkspaceId?: string;
   }
 }
 export const captureWindow = () =>

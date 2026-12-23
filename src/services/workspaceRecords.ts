@@ -1,3 +1,4 @@
+import { graphError } from '../core/graph';
 import { READING_PIN_COLORS, READING_ZOOM_MAX, READING_ZOOM_MIN } from '../core/reading';
 import {
   MAX_EDGE_WAYPOINTS,
@@ -114,27 +115,9 @@ function validateSelection(selection: unknown) {
       optional(selection.polygon, (polygon) => list(polygon) && polygon.every(point)),
   );
 }
-function validateGraph(
-  seen: Map<string, { canvasId: string; references: { sourceId: string; inkLink?: unknown }[] }>,
-  allowInk = false,
-) {
-  const visited = new Set<string>();
-  const visiting = new Set<string>();
-  const visit = (id: string) => {
-    if (visited.has(id)) return;
-    assert(!visiting.has(id), '引用关系存在循环。');
-    const node = seen.get(id);
-    assert(node, '找不到引用来源。');
-    visiting.add(id);
-    for (const ref of node.references) {
-      if (allowInk && ref.inkLink) continue;
-      assert(seen.get(ref.sourceId)?.canvasId === node.canvasId, '引用来源不在当前画布中。');
-      visit(ref.sourceId);
-    }
-    visiting.delete(id);
-    visited.add(id);
-  };
-  for (const id of seen.keys()) visit(id);
+function validateGraph(nodes: Parameters<typeof graphError>[0], allowInk = false) {
+  const error = graphError(nodes, allowInk);
+  assert(!error, error);
 }
 
 export function validateLegacyWorkspace(value: unknown): LegacyWorkspace {

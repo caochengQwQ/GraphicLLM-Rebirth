@@ -197,7 +197,14 @@ export function useWorkspaceFiles({
         await exportWorkspace(records, `${exportName(records.workspace.name)}.gllm`);
       }),
     onDelete: removeWorkspace,
-    onRestore: (id: string) => void changeWorkspace(() => restoreWorkspaceBackup(session, id)),
+    onRestore: (id: string) =>
+      void changeWorkspace(
+        () => restoreWorkspaceBackup(session, id),
+        // 备份沿用原工作区 ID，但内容与已绑定的文件无关，继续绑定会在保存时覆盖那个文件。
+        async ({ records }) => {
+          await window.graphicllmDesktop?.bindWorkspaceFile(records.workspace.id);
+        },
+      ),
     onError: showToast,
   };
   return {

@@ -154,7 +154,7 @@ npm run dev
 ```sh
 npm run desktop:pack   # 打包当前平台 Electron 应用至 release/
 npm run check          # 构建 + 单元测试 + Playwright 浏览器 E2E
-npm run test:desktop   # Electron 桌面端冒烟测试
+npm run test:desktop   # Electron 桌面端冒烟与使用流程测试（后台运行，不弹窗口）
 ```
 
 ### iPadOS 构建（需 macOS + Xcode + XcodeGen）

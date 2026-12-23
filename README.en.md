@@ -140,7 +140,7 @@ npm run check
 npm run test:desktop
 ```
 
-`check` builds the production renderer, tests graph/context/geometry/protocol/persistence behavior, and exercises real browser interactions with Playwright. `test:desktop` opens an isolated Electron profile and checks the production asset protocol, model request bridge, and PDFium pixels. Model tests use controlled responses rather than a paid account. See [implementation and validation notes](docs/implementation.md) for scope and remaining device work.
+`check` builds the production renderer, tests graph/context/geometry/protocol/persistence behavior, and exercises real browser interactions with Playwright. `test:desktop` runs an isolated Electron profile in hidden windows and checks undo, workspace switching, and backup restore workflows as well as the production asset protocol, model request bridge, and PDFium pixels. Model tests use controlled responses rather than a paid account. See [implementation and validation notes](docs/implementation.md) for scope and remaining device work.
 
 ## Structure
 

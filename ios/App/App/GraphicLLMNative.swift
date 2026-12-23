@@ -42,6 +42,7 @@ public class GraphicLLMNativePlugin: CAPPlugin, CAPBridgedPlugin {
         do {
             var item: [String: Any] = ["id": call.getString("id") ?? "", "image": call.getString("image") ?? "", "mode": call.getString("mode") ?? "", "question": call.getString("question") ?? ""]
             if let sync = call.getBool("syncToCanvas") { item["syncToCanvas"] = sync }
+            if let workspaceId = call.getString("workspaceId") { item["workspaceId"] = workspaceId }
             try CaptureInbox.save(item)
             DispatchQueue.main.async {
                 NotificationCenter.default.post(name: CaptureInbox.notification, object: nil)

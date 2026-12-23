@@ -3,7 +3,9 @@ import { WorkspaceStore } from '../../src/core/store';
 import { History } from '../../src/core/history';
 import { createQuestion, deleteNodes } from '../../src/core/graph';
 import { newTab } from '../../src/core/tabs';
-import { INTERRUPTED, makeNode, wholeSource } from '../../src/core/types';
+import { emptyWorkspace, INTERRUPTED, makeNode, wholeSource } from '../../src/core/types';
+import { copyNodes, pasteNodes } from '../../src/services/nodeClipboard';
+import { validateRecords } from '../../src/services/workspaceRecords';
 import { workspaceFixture } from '../fixtures/workspace';
 
 it('applies field patches without reverting a concurrent run or later view state', () => {
@@ -223,4 +225,42 @@ it('keeps gesture ink without reverting a later edit to a separate node', () => 
   expect(store.get().document.nodesById[source.id].x).toBe(source.x);
   store.executeHistoryCommand('undo');
   expect(store.getCanvas(canvasId)?.ink).toEqual([]);
+});
+
+it('回答引用的来源不会被撤销删除', () => {
+  const store = new WorkspaceStore(emptyWorkspace());
+  const canvasId = store.get().document.workspace.activeCanvasId;
+  const source = makeNode('document', { x: 0, y: 0 });
+  store.canvas(canvasId, (value) => ({ ...value, nodes: [source] }));
+  store.node(canvasId, source.id, { x: 80 });
+  const question = createQuestion(store.getCanvas(canvasId)!, [wholeSource(source)], { x: 500, y: 0 });
+  store.canvas(canvasId, (value) => ({ ...value, nodes: [...value.nodes, question] }));
+  const run = store.beginRun(canvasId, question.id, 'Why?', [])!;
+  store.finishRun(question.id, run.runId);
+  store.executeHistoryCommand('undo');
+  expect(store.get().document.nodesById[source.id].x).toBe(0);
+  store.executeHistoryCommand('undo');
+  expect(store.get().document.nodesById[source.id]).toBeDefined();
+  expect(store.canUndo()).toBe(false);
+  expect(() => validateRecords(store.records())).not.toThrow();
+});
+
+it('来源移到其他画布后，重做不会恢复悬空的引用', () => {
+  const store = new WorkspaceStore(emptyWorkspace());
+  const first = store.get().document.workspace.activeCanvasId;
+  const source = makeNode('document', { x: 0, y: 0 });
+  store.canvas(first, (value) => ({ ...value, nodes: [source] }));
+  const question = createQuestion(store.getCanvas(first)!, [wholeSource(source)], { x: 500, y: 0 });
+  store.canvas(first, (value) => ({ ...value, nodes: [...value.nodes, question] }));
+  store.executeHistoryCommand('undo');
+  store.updateWorkspace(newTab);
+  const second = store.get().document.workspace.activeCanvasId;
+  const copied = copyNodes(store.getCanvas(first)!, [source.id]);
+  const moved = pasteNodes(copied, store.getCanvas(second)!, { x: 0, y: 0 }, true, store.getCanvas(first)!);
+  store.replaceCanvases([moved.source!, moved.target]);
+  store.browseCanvas(first);
+  store.executeHistoryCommand('redo');
+  expect(store.getCanvas(first)?.nodes).toHaveLength(0);
+  expect(store.canRedo()).toBe(false);
+  expect(() => validateRecords(store.records())).not.toThrow();
 });

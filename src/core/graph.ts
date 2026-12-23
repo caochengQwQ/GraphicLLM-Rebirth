@@ -11,6 +11,7 @@ import {
   type Point,
   type Reference,
   type Rect,
+  type Turn,
 } from './types';
 import { intersects } from './geometry';
 import { canonicalY, displayOffset, displayRect, dockSide, scrollBindings } from './docking';
@@ -400,4 +401,40 @@ export function canCollapse(canvas: Canvas, id: string): boolean {
     node.references.length > 0 &&
     canvas.nodes.some((n) => !n.archivedAt && n.references.some((ref) => ref.sourceId === id))
   );
+}
+
+interface GraphEntry {
+  canvasId: string;
+  references: { sourceId: string; inkLink?: unknown; selection?: { turnId?: string } }[];
+  turns?: Pick<Turn, 'id' | 'status'>[];
+}
+/** 引用图的共同约束：来源在同一画布、无循环，且引用的轮次已有回答。 */
+export function graphError(nodes: ReadonlyMap<string, GraphEntry>, allowInk = false): string | undefined {
+  const visited = new Set<string>();
+  const visiting = new Set<string>();
+  const visit = (id: string, node: GraphEntry): string | undefined => {
+    if (visited.has(id)) return;
+    if (visiting.has(id)) return '引用关系存在循环。';
+    visiting.add(id);
+    for (const { sourceId, inkLink, selection } of node.references) {
+      if (allowInk && inkLink) continue;
+      const source = nodes.get(sourceId);
+      if (source?.canvasId !== node.canvasId) return '引用来源不在当前画布中。';
+      const turnId = selection?.turnId;
+      if (
+        turnId !== undefined &&
+        source.turns &&
+        !source.turns.some((turn) => turn.id === turnId && turn.status === 'answered')
+      )
+        return '引用的对话轮次不存在。';
+      const error = visit(sourceId, source);
+      if (error) return error;
+    }
+    visiting.delete(id);
+    visited.add(id);
+  };
+  for (const [id, node] of nodes) {
+    const error = visit(id, node);
+    if (error) return error;
+  }
 }

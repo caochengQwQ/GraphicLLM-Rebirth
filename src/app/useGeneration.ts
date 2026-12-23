@@ -7,6 +7,7 @@ import { readModelKey, saveModelKey, secretAddress } from '../services/secrets';
 
 export function useGeneration(workspace: WorkspaceMeta, setToast: (message: string) => void) {
   const [credential, setCredential] = useState<{ address: string; key: string }>();
+  const [keyLoaded, setKeyLoaded] = useState(!workspace.provider.baseUrl.trim());
   const [requestStats, setRequestStats] = useState<Record<string, RequestStats>>({});
   const sendHandler = useRef<(canvasId: string, id: string) => void>(() => {});
   const address = secretAddress(workspace.provider.baseUrl);
@@ -17,10 +18,14 @@ export function useGeneration(workspace: WorkspaceMeta, setToast: (message: stri
     let active = true;
     void readModelKey(workspace.id, address).then(
       (key) => {
-        if (active) setCredential((current) => (current?.address === address ? current : { address, key }));
+        if (!active) return;
+        setCredential((current) => (current?.address === address ? current : { address, key }));
+        setKeyLoaded(true);
       },
       (error: Error) => {
-        if (active) setToast(error.message);
+        if (!active) return;
+        setToast(error.message);
+        setKeyLoaded(true);
       },
     );
     return () => {
@@ -36,10 +41,11 @@ export function useGeneration(workspace: WorkspaceMeta, setToast: (message: stri
       node.kind !== 'dialog' ||
       node.archivedAt ||
       runtime.runsByNodeId[id] ||
-      !modelConfigured(document.workspace.provider, apiKey)
+      !modelConfigured(workspace.provider, apiKey)
     )
       return;
-    const settings = document.workspace.provider;
+    // 地址与密钥取自同一次渲染，避免切换工作区时把密钥发给别的服务。
+    const settings = workspace.provider;
     const retry = node.turns.find((turn) => turn.id === retryId && turn.status === 'error');
     if (!retry && node.turns.some((turn) => turn.status === 'error')) return;
     const draft = draftsByNodeId[id];
@@ -90,5 +96,14 @@ export function useGeneration(workspace: WorkspaceMeta, setToast: (message: stri
     store.updateWorkspace((doc) => ({ ...doc, workspace: { ...doc.workspace, provider } }));
     setToast('已保存');
   };
-  return { apiKey, configured, send, sendHandler, requestStats, saveSettings };
+  return {
+    apiKey,
+    provider: workspace.provider,
+    keyLoaded,
+    configured,
+    send,
+    sendHandler,
+    requestStats,
+    saveSettings,
+  };
 }

@@ -18,7 +18,7 @@
     "desktop:pack": "npm run build && electron-builder --dir",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "test:desktop": "npm run build && node scripts/smoke-desktop.mjs",
+    "test:desktop": "npm run build && node scripts/smoke-desktop.mjs && node scripts/smoke-workflows.mjs",
     "format": "prettier --write src tests scripts electron '*.ts' '*.json' '*.md' docs/implementation.md",
     "format:check": "prettier --check src tests scripts electron '*.ts' '*.json' '*.md' docs/implementation.md",
     "check": "npm run build && npm test && npm run test:e2e",
