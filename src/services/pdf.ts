@@ -6,6 +6,7 @@ import {
   type PdfTextRun,
 } from '@embedpdf/models';
 import wasmUrl from '@embedpdf/pdfium/pdfium.wasm?url';
+import { joinHyphenated } from '../core/pdfText';
 import {
   uid,
   type DocumentManifest,
@@ -32,12 +33,13 @@ export type PdfTextFragment = Rect & { text: string; fontSize: number };
 /**
  * 有些 PDF（例如 Chromium 打印生成的）逐字存放文字。把同一行相邻的字拼回一段，划词和搜索才能按词句工作。
  * 不用 getPageTextRects：它会把缓冲区里的残留字符一起返回。
+ * 行末保留一个换行符，跨行划词时前后两个词才不会粘在一起；行末断开的词没有换行符，直接相连。
  */
 export function pdfTextFragments(runs: PdfTextRun[]): PdfTextFragment[] {
   const fragments: PdfTextFragment[] = [];
   let lineEnded = true;
   for (const run of runs) {
-    const text = run.text.replace(/[\r\n]+/g, '');
+    const text = joinHyphenated(run.text.replace(/[\r\n]+/g, ''));
     const { x, y } = run.rect.origin;
     const { width, height } = run.rect.size;
     const last = fragments.at(-1);
@@ -55,6 +57,8 @@ export function pdfTextFragments(runs: PdfTextRun[]): PdfTextFragment[] {
       last.text += text;
     } else if (text.trim()) fragments.push({ x, y, width, height, text, fontSize: run.fontSize });
     lineEnded = /[\r\n]$/.test(run.text);
+    const ended = fragments.at(-1);
+    if (lineEnded && ended && !ended.text.endsWith('\n')) ended.text += '\n';
   }
   return fragments;
 }
@@ -140,7 +144,7 @@ async function extractPdfPages(engine: PdfEngine<Blob>, doc: PdfDocumentObject, 
   const pages: DocumentPage[] = [];
   for (const { index: pageIndex } of doc.pages) {
     const text = await engine.extractText(doc, [pageIndex]).toPromise();
-    pages.push({ hash, pageIndex, text: text.replace(/\r\n?/g, '\n').trim() });
+    pages.push({ hash, pageIndex, text: joinHyphenated(text).replace(/\r\n?/g, '\n').trim() });
   }
   return pages;
 }

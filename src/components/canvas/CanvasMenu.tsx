@@ -1,6 +1,6 @@
 import { ClipboardPaste, FileText, LayoutTemplate, MessageSquare, type LucideIcon } from 'lucide-react';
 import type { RefObject } from 'react';
-import { autoLayout, vacantPositionNear } from '../../core/graph';
+import { vacantPositionNear } from '../../core/graph';
 import { store } from '../../core/store';
 import type { Point } from '../../core/types';
 import { FloatingMenu } from '../FloatingMenu';
@@ -55,7 +55,7 @@ export function CanvasMenu({
         () => void clipboard.pasteAt(world),
         readOnly || !clipboard.canPaste(),
       )}
-      {item(LayoutTemplate, '自动布局', () => store.canvas(view.canvas.id, autoLayout), readOnly)}
+      {item(LayoutTemplate, '自动布局', view.arrange, readOnly)}
     </FloatingMenu>
   );
 }

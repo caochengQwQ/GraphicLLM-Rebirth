@@ -206,15 +206,14 @@ export function vacantPositionNear(
   const stepX = size.width + 60;
   const stepY = size.height + 40;
   const minY = Math.min(preferred.y, 40);
-  for (let column = 0; column < 8; column++) {
-    for (let row = 0; row < 25; row++) {
-      const sign = row % 2 === 0 ? 1 : -1;
-      const offset = Math.ceil(row / 2);
-      const y = preferred.y + sign * offset * stepY;
-      if (y < minY) continue;
-      const at = { x: preferred.x + column * stepX, y };
-      if (clear(at)) return at;
-    }
+  const slots: { x: number; y: number }[] = [];
+  for (let column = 0; column < 8; column++)
+    for (let row = -12; row <= 12; row++) slots.push({ x: column * stepX, y: row * stepY });
+  // 由近到远找空位，连续新建的卡片才会聚在一起，不会一直往下排到屏幕外。
+  slots.sort((a, b) => a.x + Math.abs(a.y) - b.x - Math.abs(b.y) || b.y - a.y);
+  for (const slot of slots) {
+    const at = { x: preferred.x + slot.x, y: preferred.y + slot.y };
+    if (at.y >= minY && clear(at)) return at;
   }
   return { x: Math.max(preferred.x, ...nodes.map((node) => node.x + node.width + 80)), y: preferred.y };
 }

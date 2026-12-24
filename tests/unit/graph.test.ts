@@ -7,6 +7,7 @@ import {
   editTurnContext,
   exclusiveBranch,
   resolveArrow,
+  vacantPositionNear,
   visibleEdges,
 } from '../../src/core/graph';
 import { WorkspaceStore } from '../../src/core/store';
@@ -130,6 +131,20 @@ describe('arrow destination semantics', () => {
 });
 
 describe('visual organization', () => {
+  it('fills the nearest free cells instead of stacking one long column', () => {
+    const { canvas } = fixture();
+    const size = { width: 400, height: 300 };
+    const start = { x: 100, y: 100 };
+    const nodes: typeof canvas.nodes = [];
+    for (let index = 0; index < 6; index++) {
+      const at = vacantPositionNear({ ...canvas, nodes }, start, size);
+      nodes.push({ ...makeNode('document', at), ...size, id: `card-${index}` });
+    }
+    expect(new Set(nodes.map(({ x, y }) => `${x},${y}`)).size).toBe(6);
+    expect(Math.max(...nodes.map(({ x }) => x))).toBeLessThanOrEqual(100 + 2 * 460);
+    expect(Math.max(...nodes.map(({ y }) => y))).toBeLessThanOrEqual(100 + 2 * 340);
+  });
+
   it('stops branch archive at junctions with external inputs', () => {
     const { canvas, branch, child, other, joint } = fixture();
     expect(exclusiveBranch(canvas, [branch.id])).toEqual([branch.id, child.id]);

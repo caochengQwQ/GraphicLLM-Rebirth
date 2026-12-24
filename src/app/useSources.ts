@@ -94,9 +94,10 @@ export function useSources({
     if (readOnly || busy || !files.length) return;
     const canvasId = canvas.id;
     setBusy(true);
-    try {
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i];
+    const failures = new Set<string>();
+    let added = 0;
+    for (const file of files) {
+      try {
         if (file.size > 80 * 1024 * 1024) throw new Error('单份材料不能超过 80 MB。');
         const ext = file.name.split('.').at(-1)?.toLowerCase();
         if (file.type.startsWith('image/') || ['png', 'jpg', 'jpeg', 'webp'].includes(ext ?? '')) {
@@ -106,11 +107,12 @@ export function useSources({
             mode: 'image',
             question: '',
           });
+          added++;
           continue;
         }
         const node = makeNode(
           'document',
-          positionForNewSource(i, ext === 'pdf' ? NODE_SIZES.L : NODE_SIZES.M),
+          positionForNewSource(added, ext === 'pdf' ? NODE_SIZES.L : NODE_SIZES.M),
           file.name.replace(/\.[^.]+$/, ''),
         );
         if (ext === 'pdf') {
@@ -154,14 +156,17 @@ export function useSources({
           }
         } else throw new Error('支持 PDF、Markdown、纯文本与对话 JSON 文件。');
         addNode(canvasId, node);
+        added++;
+      } catch (e) {
+        failures.add((e as Error).message);
       }
+    }
+    setBusy(false);
+    if (added) {
       setDialog(null);
       setPage('canvas');
-    } catch (e) {
-      showToast((e as Error).message);
-    } finally {
-      setBusy(false);
     }
+    if (failures.size) showToast([...failures].join('\n'));
   };
   captureHandler.current = async (input) => {
     const targetStore = store;

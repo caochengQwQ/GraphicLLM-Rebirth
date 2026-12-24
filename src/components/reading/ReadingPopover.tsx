@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
-import { Pin, PinOff, X } from 'lucide-react';
+import { Pin, PinOff, Square, X } from 'lucide-react';
 import { placeReadingPopover, READING_POPOVER_WIDTH } from '../../core/reading';
 import { store, useNode, useNodeDraft, useNodeRun } from '../../core/store';
 import { MODEL_REQUIRED, type Point, type ReadingViewState } from '../../core/types';
@@ -251,14 +251,21 @@ export function ReadingPopover({
             if (canSend) onSend(id);
           }}
         />
-        <button
-          className="primary-button"
-          disabled={!canSend}
-          title={configured ? undefined : MODEL_REQUIRED}
-          onClick={() => onSend(id)}
-        >
-          发送
-        </button>
+        {run ? (
+          <button className="secondary-button stop-button" onClick={() => store.abortRun(id)}>
+            <Square size={12} />
+            停止
+          </button>
+        ) : (
+          <button
+            className="primary-button"
+            disabled={!canSend}
+            title={configured ? undefined : MODEL_REQUIRED}
+            onClick={() => onSend(id)}
+          >
+            发送
+          </button>
+        )}
       </footer>
     </section>
   );

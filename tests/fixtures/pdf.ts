@@ -1,3 +1,18 @@
+function assemblePdf(objects: string[]): Buffer {
+  let pdf = '%PDF-1.4\n';
+  const offsets = [0];
+  objects.forEach((object, i) => {
+    offsets.push(Buffer.byteLength(pdf));
+    pdf += `${i + 1} 0 obj\n${object}\nendobj\n`;
+  });
+  const xref = Buffer.byteLength(pdf);
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets
+    .slice(1)
+    .map((offset) => `${String(offset).padStart(10, '0')} 00000 n \n`)
+    .join('')}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+  return Buffer.from(pdf);
+}
+
 export function samplePdf(rotation = 0): Buffer {
   const stream1 =
     'BT /F1 20 Tf 40 730 Td (Independent branches) Tj 0 -40 Td /F1 12 Tf (Select this passage and ask a local question.) Tj ET\n0.15 0.6 0.5 rg 40 500 180 120 re f';
@@ -12,18 +27,7 @@ export function samplePdf(rotation = 0): Buffer {
     `<< /Length ${stream1.length} >>\nstream\n${stream1}\nendstream`,
     `<< /Length ${stream2.length} >>\nstream\n${stream2}\nendstream`,
   ];
-  let pdf = '%PDF-1.4\n';
-  const offsets = [0];
-  objects.forEach((object, i) => {
-    offsets.push(Buffer.byteLength(pdf));
-    pdf += `${i + 1} 0 obj\n${object}\nendobj\n`;
-  });
-  const xref = Buffer.byteLength(pdf);
-  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets
-    .slice(1)
-    .map((offset) => `${String(offset).padStart(10, '0')} 00000 n \n`)
-    .join('')}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
-  return Buffer.from(pdf);
+  return assemblePdf(objects);
 }
 
 export function multipagePdf(count = 12, size: [number, number] = [600, 800]): Buffer {
@@ -43,16 +47,18 @@ export function multipagePdf(count = 12, size: [number, number] = [600, 800]): B
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
     ...streams.map((stream) => `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`),
   ];
-  let pdf = '%PDF-1.4\n';
-  const offsets = [0];
-  objects.forEach((object, i) => {
-    offsets.push(Buffer.byteLength(pdf));
-    pdf += `${i + 1} 0 obj\n${object}\nendobj\n`;
-  });
-  const xref = Buffer.byteLength(pdf);
-  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets
-    .slice(1)
-    .map((offset) => `${String(offset).padStart(10, '0')} 00000 n \n`)
-    .join('')}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
-  return Buffer.from(pdf);
+  return assemblePdf(objects);
+}
+
+/** 一页连续的正文，每项是一行；以连字符结尾的行会被 PDFium 当作断词。 */
+export function linesPdf(lines: string[]): Buffer {
+  const stream = `BT /F1 14 Tf 40 730 Td ${lines.map((line) => `(${line}) Tj 0 -18 Td`).join(' ')} ET`;
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+  ];
+  return assemblePdf(objects);
 }

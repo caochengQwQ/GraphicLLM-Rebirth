@@ -7,6 +7,7 @@ import {
   panViewport as panView,
   scrollBindings,
 } from '../../core/docking';
+import { autoLayout, floatingRects } from '../../core/graph';
 import { inkRegion } from '../../core/references';
 import { bounds, intersects } from '../../core/geometry';
 import {
@@ -215,6 +216,18 @@ export function useDockingView(
     });
   };
 
+  /** 自动布局从画布原点排起，用户可能正看着别处，排完把结果移回视野。 */
+  const arrange = () => {
+    store.canvas(canvas.id, autoLayout);
+    const after = store.getCanvas(canvas.id);
+    const rects = after ? floatingRects(after) : [];
+    if (!after || !rects.length) return;
+    const box = bounds(rects.flatMap((rect) => [rect, { x: rect.x + rect.width, y: rect.y + rect.height }]));
+    const { viewport } = after.view;
+    const next = revealInViewport(viewport, cardArea({ dock, size, toolbarHeight, root }), box);
+    if (next !== viewport) updateViewport(next);
+  };
+
   const scrollToSelection = (source: InputSource) => {
     const surface = findSurface(source.sourceId, source.selection.pageIndex, source.selection.turnId);
     const scroll = surface?.closest<HTMLElement>('.node-scroll,.pdf-scroll');
@@ -402,6 +415,7 @@ export function useDockingView(
     revealNode,
     absorbScroll,
     fit,
+    arrange,
     locate,
     centerNode,
     geometryChanged,

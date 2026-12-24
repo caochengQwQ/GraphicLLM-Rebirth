@@ -49,6 +49,33 @@ function referenceText(root: Node): string {
   return text;
 }
 
+/** PDF 的换行只是排版：中日文直接相连，其他文字用空格隔开。 */
+const joinPdfLines = (text: string) =>
+  text
+    .replace(
+      /(?<=[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{P}])\s*\n\s*(?=[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}])/gu,
+      '',
+    )
+    .replace(/\s*\n\s*/g, ' ');
+
+/** Range 会把完整选中的元素和其中的文字各返回一个矩形，只取文字的，底色才不会画两遍。 */
+function textRects(range: Range): DOMRect[] {
+  const { startContainer, startOffset, endContainer, endOffset, commonAncestorContainer: root } = range;
+  if (root instanceof Text) return [...range.getClientRects()];
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const part = document.createRange();
+  const rects: DOMRect[] = [];
+  let node: Node | null;
+  while ((node = walker.nextNode())) {
+    if (!range.intersectsNode(node)) continue;
+    part.selectNodeContents(node);
+    if (node === startContainer) part.setStart(node, startOffset);
+    if (node === endContainer) part.setEnd(node, endOffset);
+    rects.push(...part.getClientRects());
+  }
+  return rects;
+}
+
 /** Caret APIs snap to nearby text; confirm a visible glyph actually contains the pointer. */
 export function textAtPoint(surface: HTMLElement, point: Point): boolean {
   const caret = caretAtPoint(point);
@@ -184,11 +211,13 @@ export function selectedTextSource(ink: InkStroke[]): InputSource | undefined {
   const sourceId = surface?.dataset.sourceSurface;
   if (!surface || !sourceId || !surface.contains(range.endContainer)) return;
   const contents = range.cloneContents();
-  const quote = contents.querySelector('button,.katex-mathml')
+  const pdf = surface.dataset.pageIndex !== undefined;
+  const text = contents.querySelector('button,.katex-mathml')
     ? referenceText(contents).trim()
     : selection.toString().trim();
+  const quote = pdf ? joinPdfLines(text) : text;
   if (!quote) return;
-  const rects = [...range.getClientRects()]
+  const rects = (pdf ? textRects(range) : [...range.getClientRects()])
     .filter((r) => r.width > 0 && r.height > 0)
     .map((r) => normalizedRect(surface, r));
   const before = range.cloneRange();
@@ -203,7 +232,7 @@ export function selectedTextSource(ink: InkStroke[]): InputSource | undefined {
     startOffset,
     endOffset: startOffset + referenceText(contents).length,
   };
-  if (surface.dataset.pageIndex !== undefined) {
+  if (pdf) {
     result.pageIndex = Number(surface.dataset.pageIndex);
     if (rects.length) {
       const image = snapshot(

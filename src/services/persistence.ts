@@ -1,4 +1,5 @@
 import { openDB, type IDBPDatabase } from 'idb';
+import { joinHyphenated } from '../core/pdfText';
 import {
   emptyWorkspace,
   uid,
@@ -97,15 +98,19 @@ async function readLegacy() {
 }
 
 export const getAsset = async (hash: string): Promise<Asset | undefined> => (await db()).get('assets', hash);
-export const getManifest = async (hash: string): Promise<DocumentManifest | undefined> =>
-  (await db()).get('document_manifests', hash);
+// 旧版本建立的索引里还留有断词标记，读取时一并去掉。
+export async function getManifest(hash: string): Promise<DocumentManifest | undefined> {
+  const manifest = await (await db()).get('document_manifests', hash);
+  return manifest && { ...manifest, localOverview: joinHyphenated(manifest.localOverview) };
+}
 
 export async function getDocumentPages(
   hash: string,
   start = 0,
   end = Number.MAX_SAFE_INTEGER,
 ): Promise<DocumentPage[]> {
-  return (await db()).getAll('document_pages', IDBKeyRange.bound([hash, start], [hash, end]));
+  const pages = await (await db()).getAll('document_pages', IDBKeyRange.bound([hash, start], [hash, end]));
+  return pages.map((page) => ({ ...page, text: joinHyphenated(page.text) }));
 }
 
 export async function putPdfIndex(manifest: DocumentManifest, pages: DocumentPage[]) {

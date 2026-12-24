@@ -1053,12 +1053,13 @@ a {
   padding: 4px 8px;
   border: 1px solid var(--border-default);
   font-size: 14px;
+  /* 放不下时横向滚动，不把 max_batch 这样的词拆成两行。 */
+  overflow-wrap: break-word;
 }
 
 /* 列多时宁可横向滚动，也不把每列压到只剩几个字。 */
 .prose table:has(tr > :nth-child(5)) :is(th, td) {
   min-width: 9em;
-  overflow-wrap: break-word;
 }
 
 .prose th {
@@ -1774,6 +1775,7 @@ a {
   background: var(--bg-surface);
   box-shadow: var(--shadow-floating);
   overflow-wrap: anywhere;
+  white-space: pre-line;
 }
 
 .archive-page {
@@ -2000,9 +2002,10 @@ dialog.dialog form > p[role='status'] {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  margin-bottom: 8px;
 }
 
-.model-field > label {
+dialog.dialog .model-field > label {
   margin: 0;
 }
 

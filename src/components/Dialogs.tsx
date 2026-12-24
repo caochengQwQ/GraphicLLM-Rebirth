@@ -49,6 +49,17 @@ export function Dialog({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const pressedBackdrop = useRef(false);
+  // 点在对话框的内边距上，事件目标同样是 dialog，要看位置才能和背景区分。
+  const onBackdrop = (e: {
+    target: EventTarget;
+    currentTarget: Element;
+    clientX: number;
+    clientY: number;
+  }) => {
+    if (e.target !== e.currentTarget) return false;
+    const { left, right, top, bottom } = e.currentTarget.getBoundingClientRect();
+    return e.clientX < left || e.clientX > right || e.clientY < top || e.clientY > bottom;
+  };
   useEffect(() => {
     const element = ref.current;
     element?.showModal();
@@ -67,11 +78,11 @@ export function Dialog({
         close();
       }}
       onPointerDown={(e) => {
-        pressedBackdrop.current = e.target === e.currentTarget;
+        pressedBackdrop.current = onBackdrop(e);
       }}
       onClick={(e) => {
         // 从对话框内拖到外面松开（调整输入框大小、划选文字）不算点击背景。
-        if (e.target === e.currentTarget && pressedBackdrop.current) close();
+        if (pressedBackdrop.current && onBackdrop(e)) close();
       }}
     >
       <div className="dialog-heading">

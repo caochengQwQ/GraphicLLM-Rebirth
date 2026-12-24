@@ -50,6 +50,20 @@ test('文档标签显示已有轮次，追问通过同一对话返回画布', as
   await expect(turns.last()).toContainText('第二轮回答');
 });
 
+test('回答生成中可以在阅读视图里停止', async ({ page }) => {
+  await setup(page);
+  await mockModel(page, '不会送达');
+  await page.unroute('https://model.test/v1/responses');
+  await page.route('https://model.test/v1/responses', () => undefined);
+  await button(page, 'left-branch').click();
+  await page.getByPlaceholder('继续追问…').fill('继续解释');
+  await popover(page).getByRole('button', { name: '发送', exact: true }).click();
+  const stop = popover(page).getByRole('button', { name: '停止', exact: true });
+  await stop.click();
+  await expect(stop).toHaveCount(0);
+  await expect(popover(page).getByRole('button', { name: '重试', exact: true })).toBeVisible();
+});
+
 test('固定颜色、边缘停靠、跳回与收起重开', async ({ page }) => {
   await setup(page);
   await button(page, 'whole').click();

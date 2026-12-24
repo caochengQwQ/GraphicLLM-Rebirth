@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { makeNode, type GraphNode, type InkStroke } from '../../src/core/types';
-import { multipagePdf, samplePdf } from '../fixtures/pdf';
+import { linesPdf, multipagePdf, samplePdf } from '../fixtures/pdf';
 import { workspaceFixture } from '../fixtures/workspace';
 import { configureModel } from '../helpers/model';
 import { loadReadingWorkspace, readingState } from '../helpers/reading';
@@ -300,4 +300,95 @@ test('搜索摘要不显示 Markdown 标记，粘贴的内容用首行作标题'
   await expect(page.getByRole('option').first().locator('.search-result-text > span')).toHaveText(
     /Heading\s+Some bold words and code nearby\./,
   );
+});
+
+test('点对话框的内边距不会关闭它，点外面才关闭', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: '导入文档', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: '粘贴内容', exact: true }).click();
+  const content = dialog.getByLabel('内容', { exact: true });
+  await content.fill('typed text');
+  const area = await box(dialog);
+  await page.mouse.click(area.x + 8, area.y + area.height / 2);
+  await expect(content).toHaveValue('typed text');
+  await page.mouse.click(area.x - 20, area.y + area.height / 2);
+  await expect(dialog).toHaveCount(0);
+});
+
+test('一个文件有问题时，其余文件照常导入', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: '导入文档', exact: true }).click();
+  const file = (name: string, text: string) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(text) });
+  await page
+    .locator('dialog input[type=file]')
+    .setInputFiles([file('first.md', 'one'), file('broken.json', '{'), file('last.md', 'two')]);
+  await expect(page.locator('[data-kind=document]')).toHaveCount(2);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.locator('.toast')).toContainText('“broken.json”不是有效的 JSON 文件');
+});
+
+test('PDF 跨行划词时词与词分开、断词相连，底色不重叠', async ({ page }) => {
+  const pdf = await importPdf(
+    page,
+    linesPdf(['Our scheduler reduces', 'median latency while keep-', 'ing pace']),
+  );
+  await pdf.locator('.pdf-text-layer').evaluate((layer) => {
+    const range = document.createRange();
+    range.setStart(layer.firstElementChild!.firstChild!, 4);
+    range.setEnd(layer.lastElementChild!.firstChild!, 3);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+  });
+  await page.getByRole('button', { name: '引出提问' }).click();
+  const selection = async () =>
+    (await readingState(page)).canvases[0].nodes.find((node) => node.kind === 'dialog')?.references[0]
+      .selection;
+  await expect
+    .poll(async () => (await selection())?.quote)
+    .toBe('scheduler reduces median latency while keeping');
+  expect((await selection())!.rects).toHaveLength(3);
+});
+
+test('自动布局后第一行卡片在视野内', async ({ page }) => {
+  await load(page, [doc('a', 60, 900), doc('b', 700, 1500)]);
+  await page.getByTestId('canvas').focus();
+  const area = await box(page.getByTestId('canvas'));
+  await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2);
+  await page.mouse.wheel(0, 700);
+  await page.mouse.click(area.x + area.width - 60, area.y + area.height - 150, { button: 'right' });
+  await page.getByRole('menuitem', { name: '自动布局', exact: true }).click();
+  const toolbar = await box(page.locator('.canvas-toolbar'));
+  await expect
+    .poll(async () => (await box(card(page, 'a'))).y)
+    .toBeGreaterThanOrEqual(toolbar.y + toolbar.height);
+});
+
+test('窄卡片里的表格不会把单词拆成两行', async ({ page }) => {
+  await load(page, [
+    doc('table', 60, 60, {
+      width: 340,
+      content: `| Parameter | Notes |\n| --- | --- |\n| max_batch | ${'a longer explanation '.repeat(12)}|`,
+    }),
+  ]);
+  const lines = await card(page, 'table')
+    .locator('td')
+    .first()
+    .evaluate((cell) => {
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      return new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size;
+    });
+  expect(lines).toBe(1);
+});
+
+test('模型设置里的模型输入框和下一项之间有间距', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: '配置模型', exact: true }).click();
+  const field = page.locator('.model-field');
+  const gap = await field.evaluate(
+    (element) =>
+      element.nextElementSibling!.getBoundingClientRect().top - element.getBoundingClientRect().bottom,
+  );
+  expect(gap).toBeGreaterThanOrEqual(8);
 });

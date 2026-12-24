@@ -11,6 +11,7 @@ import {
   type DocumentPage,
   type GraphNode,
 } from '../../src/core/types';
+import { joinHyphenated } from '../../src/core/pdfText';
 import { modelContext } from '../../src/services/modelContext';
 import { describePdf, ensurePdfManifest, pdfOutline, pdfTextFragments } from '../../src/services/pdf';
 import {
@@ -19,7 +20,7 @@ import {
   responsesPdfTools,
   searchDocumentPages,
 } from '../../src/services/pdfTools';
-import { multipagePdf } from '../fixtures/pdf';
+import { linesPdf, multipagePdf } from '../fixtures/pdf';
 
 const io = vi.hoisted(() => ({
   getAsset: vi.fn(),
@@ -382,9 +383,31 @@ it('joins single-character PDF text runs into lines without merging columns or r
       run('right', 200, 40, 30),
     ]).map(({ text, x, width }) => [text, x, width]),
   ).toEqual([
-    ['Ma b', 10, 24],
+    ['Ma b\n', 10, 24],
     ['n', 34, 6],
     ['left', 10, 24],
     ['right', 200, 30],
   ]);
+});
+
+it('joins words hyphenated at a line end and keeps other lines apart', () => {
+  const line = (text: string, y: number): PdfTextRun =>
+    ({ text, fontSize: 10, rect: { origin: { x: 10, y }, size: { width: 100, height: 10 } } }) as PdfTextRun;
+  expect(
+    pdfTextFragments([line('on a single device.\r\n', 10), line('while keep', 22), line('ing pace\r\n', 34)])
+      .map(({ text }) => text)
+      .join(''),
+  ).toBe('on a single device.\nwhile keeping pace\n');
+  expect(joinHyphenated('while keep\uFFFEing pace')).toBe('while keeping pace');
+});
+
+it('indexes a real PDF without the hyphenation marker', async () => {
+  const data = new Blob([
+    new Uint8Array(linesPdf(['median latency while keep-', 'ing throughput within bounds'])),
+  ]);
+  await ensurePdfManifest('hyphenated', data);
+  const [manifest, pages] = io.putPdfIndex.mock.calls[0];
+  expect(pages[0].text).toContain('while keeping throughput');
+  expect(manifest.localOverview).not.toContain('\uFFFE');
+  expect(searchDocumentPages(pages, 'keeping throughput', 5)).toHaveLength(1);
 });
