@@ -58,6 +58,7 @@ export function scopedWorkspace(
     viewStates: records.viewStates
       .filter((view) => view.canvasId === canvas.id)
       .map((view) => cleanView(view, portableById)),
+    // .gllm 会分享给别人，不带未发送的草稿。
     drafts: [],
   };
 }
@@ -115,6 +116,13 @@ export async function exportPages({ nodes }: ExportContent, readOnly: boolean): 
 }
 
 const text = (value: string) => value.replace(/[\\`*_{}\[\]()<>#+!|]/g, '\\$&');
+/** 纯文本里的换行和缩进在 Markdown 中会被合并：有缩进的内容放进代码块，其余保留换行。 */
+function plainText(value: string) {
+  if (!/^[ \t]+\S/m.test(value)) return text(value).replace(/([^\n])\r?\n(?=[^\r\n])/g, '$1  \n');
+  const longest = Math.max(2, ...[...value.matchAll(/`+/g)].map(([run]) => run.length));
+  const fence = '`'.repeat(longest + 1);
+  return `${fence}\n${value}\n${fence}`;
+}
 const heading = (value: string) => text(value.replace(/\s+/g, ' '));
 
 export function markdownExport(content: ExportContent, pages: ExportPages, image: (hash: string) => string) {
@@ -122,7 +130,7 @@ export function markdownExport(content: ExportContent, pages: ExportPages, image
   const attachment = (hash: string) => `![](${image(hash)})`;
   for (const node of exportOrder(content.nodes)) {
     output.push(`## ${heading(node.title)}`);
-    if (node.content) output.push(node.documentFormat === 'text' ? text(node.content) : node.content);
+    if (node.content) output.push(node.documentFormat === 'text' ? plainText(node.content) : node.content);
     if (node.imageAssetId) output.push(attachment(node.imageAssetId));
     for (const { pageIndex, text: page } of node.assetId ? (pages.get(node.assetId) ?? []) : [])
       if (page) output.push(`### p.${pageIndex + 1}`, text(page));

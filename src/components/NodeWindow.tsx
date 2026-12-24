@@ -9,6 +9,7 @@ import {
   type PointerEvent,
   type ReactNode,
 } from 'react';
+import { flushSync } from 'react-dom';
 import {
   Archive,
   BookOpen,
@@ -44,7 +45,7 @@ import { FloatingMenu } from './FloatingMenu';
 import type { ReferenceHighlight } from '../core/references';
 import { NodeMaterial } from './canvas/NodeMaterial';
 import { ReferenceChip, SelectionPreview } from './canvas/ReferenceChip';
-import { useReadingPosition } from '../services/readingPosition';
+import { keepReadingPosition, useReadingPosition } from '../services/readingPosition';
 import { useStickyBottomScroll } from './useStickyBottomScroll';
 import { AssetImage } from './AssetImage';
 import { Markdown } from './Markdown';
@@ -264,6 +265,11 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
   const showComposer = canCompose && (!canCollapseComposer || composerOpen || hasDraft || composerFocused);
   const hasLatestFork = Boolean(latestAnswered && highlightsByTurn.get(latestAnswered.id)?.length);
   const showForkHint = showComposer && !readOnly && composerFocused && hasLatestFork;
+  const generationStatus = run
+    ? (run.toolStatus ?? (run.streamingAnswer ? undefined : '处理中'))
+    : !configured && draft?.text.trim()
+      ? MODEL_REQUIRED
+      : undefined;
   const sendNow = () => {
     if (readOnly || !configured || !draft?.text.trim() || pastingImage) return;
     setComposerOpen(false);
@@ -318,7 +324,11 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
                 aria-pressed={
                   node.width === NODE_SIZES[size].width && node.height === NODE_SIZES[size].height
                 }
-                onClick={() => update(NODE_SIZES[size])}
+                onClick={() => {
+                  keepReadingPosition(scrollRef.current, () => flushSync(() => update(NODE_SIZES[size])));
+                  // 选中的卡片显示在最上层，放大后不会被邻近卡片盖住。
+                  store.interact({ selectedNodeIds: [nodeId], selectedInkIds: [], revealNodeId: nodeId });
+                }}
               >
                 {size}
               </button>
@@ -567,9 +577,9 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
               (node.frozenInputs?.filter((block) => block.selection).length ?? 0)}{' '}
             处引用
           </button>
-          {(run?.toolStatus || (!configured && draft?.text.trim())) && (
-            <span className="node-generation-status" role="status" title={run?.toolStatus ?? MODEL_REQUIRED}>
-              {run?.toolStatus ?? MODEL_REQUIRED}
+          {generationStatus && (
+            <span className="node-generation-status" role="status" title={generationStatus}>
+              {generationStatus}
             </span>
           )}
           {!run && !error && showComposer && (

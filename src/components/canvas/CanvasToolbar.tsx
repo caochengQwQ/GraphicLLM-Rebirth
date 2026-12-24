@@ -59,6 +59,7 @@ export function CanvasToolbar({
             contextMenu: contextMenu
               ? undefined
               : {
+                  vacant: true,
                   screen: { x: box.left, y: box.bottom },
                   world: view.toWorld({
                     x: frame.left + view.dock.insets.left + 70,

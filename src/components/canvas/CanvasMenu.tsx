@@ -1,9 +1,8 @@
 import { ClipboardPaste, FileText, LayoutTemplate, MessageSquare, type LucideIcon } from 'lucide-react';
 import type { RefObject } from 'react';
-import { autoLayout } from '../../core/graph';
+import { autoLayout, vacantPositionNear } from '../../core/graph';
 import { store } from '../../core/store';
 import type { Point } from '../../core/types';
-import { clipboardState } from '../../services/nodeClipboard';
 import { FloatingMenu } from '../FloatingMenu';
 import type { CanvasClipboard } from './useCanvasClipboard';
 import type { DockingView } from './useDockingView';
@@ -23,7 +22,8 @@ export function CanvasMenu({
 }) {
   const { contextMenu, readOnly } = store.get().interaction;
   if (!contextMenu) return null;
-  const { world, screen } = contextMenu;
+  const { screen, vacant } = contextMenu;
+  const world = vacant ? vacantPositionNear(view.canvas, contextMenu.world) : contextMenu.world;
   const close = () => store.interact({ contextMenu: undefined });
   const item = (Icon: LucideIcon, label: string, action: () => void, disabled = false) => (
     <button
@@ -52,11 +52,8 @@ export function CanvasMenu({
       {item(
         ClipboardPaste,
         '粘贴内容',
-        () => {
-          const payload = clipboardState.get();
-          if (payload) void clipboard.applyPaste(payload, world);
-        },
-        readOnly || !clipboardState.get(),
+        () => void clipboard.pasteAt(world),
+        readOnly || !clipboard.canPaste(),
       )}
       {item(LayoutTemplate, '自动布局', () => store.canvas(view.canvas.id, autoLayout), readOnly)}
     </FloatingMenu>

@@ -94,3 +94,52 @@ test('两个标签页打开不同工作区时，截图只由摘录窗口所属�
   await expect(popup.getByLabel('摘录窗口')).toContainText('Capture answer');
   expect(requests).toEqual(['first.test Bearer key-first.test', 'first.test Bearer key-first.test']);
 });
+
+test('导入对话框不会因取消选文件或拖动输入框而关闭，坏 JSON 有中文说明', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: '导入文档', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '导入文档' });
+  await dialog.locator('input[type=file]').dispatchEvent('cancel', { bubbles: true });
+  await expect(dialog).toBeVisible();
+  await dialog.locator('input[type=file]').setInputFiles({
+    name: '笔记.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from('普通文字'),
+  });
+  await expect(page.getByRole('status').filter({ hasText: '“笔记.json”不是有效的 JSON 文件' })).toBeVisible();
+
+  await dialog.getByRole('button', { name: '粘贴内容', exact: true }).click();
+  const editor = dialog.getByLabel('内容', { exact: true });
+  await editor.fill('还没保存的内容');
+  const box = (await editor.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(8, 8, { steps: 4 });
+  await page.mouse.up();
+  await expect(editor).toHaveValue('还没保存的内容');
+  await page.mouse.click(8, 8);
+  await expect(dialog).toHaveCount(0);
+});
+
+test('关闭摘录窗口后，未同步到画布的摘录仍能找回', async ({ page }) => {
+  await page.goto('/');
+  const open = async () => {
+    const opened = page.waitForEvent('popup');
+    await page.getByRole('button', { name: '摘录窗口', exact: true }).click();
+    return opened;
+  };
+  const popup = await open();
+  await popup
+    .locator('input[type=file]')
+    .setInputFiles({ name: 'screen.png', mimeType: 'image/png', buffer: pixel });
+  await popup.getByRole('textbox', { name: '输入问题…' }).fill('留着以后看');
+  await popup.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(popup.getByLabel('摘录窗口')).toContainText('留着以后看');
+  await popup.close();
+  const reopened = await open();
+  const saved = reopened.locator('.capture-receipt');
+  await expect(saved).toContainText('留着以后看');
+  await saved.getByRole('button', { name: '重新编辑' }).click();
+  await expect(reopened.getByAltText('摘录预览')).toBeVisible();
+  await expect(reopened.getByRole('textbox', { name: '输入问题…' })).toHaveValue('留着以后看');
+});

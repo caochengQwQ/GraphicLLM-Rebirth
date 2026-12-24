@@ -48,6 +48,7 @@ export function Dialog({
   footer?: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const pressedBackdrop = useRef(false);
   useEffect(() => {
     const element = ref.current;
     element?.showModal();
@@ -60,11 +61,17 @@ export function Dialog({
       aria-label={title}
       className={`dialog ${wide ? 'dialog-wide' : ''} ${className}`}
       onCancel={(e) => {
+        // 取消系统的选文件窗口也会冒泡出 cancel 事件，那时只应回到本对话框。
+        if (e.target !== e.currentTarget) return;
         e.preventDefault();
         close();
       }}
+      onPointerDown={(e) => {
+        pressedBackdrop.current = e.target === e.currentTarget;
+      }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) close();
+        // 从对话框内拖到外面松开（调整输入框大小、划选文字）不算点击背景。
+        if (e.target === e.currentTarget && pressedBackdrop.current) close();
       }}
     >
       <div className="dialog-heading">

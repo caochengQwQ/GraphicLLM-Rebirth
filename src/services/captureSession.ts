@@ -27,6 +27,8 @@ export async function processDetachedCapture(
     question: item.question,
     answer: '',
     status: item.mode === 'ask' ? 'streaming' : 'answered',
+    image: item.image,
+    createdAt: new Date().toISOString(),
   };
   if (item.mode === 'ask') {
     void saveCaptureResult({ ...result }).catch(onError);

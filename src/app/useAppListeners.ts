@@ -61,7 +61,21 @@ export function useAppListeners({
       if (!event.repeat) handlers.current(command);
     };
     window.addEventListener('keydown', keydown);
-    const unsubscribe = window.graphicllmDesktop?.onShortcut((command) => handlers.current(command, true));
+    const unsubscribe = window.graphicllmDesktop?.onShortcut((command) => {
+      if (command !== 'selectAll') return handlers.current(command, true);
+      // 与按下快捷键走同一套判断，页面没有处理时才全选文字。
+      const mac = /Mac/.test(navigator.platform);
+      const event = new KeyboardEvent('keydown', {
+        key: 'a',
+        code: 'KeyA',
+        metaKey: mac,
+        ctrlKey: !mac,
+        bubbles: true,
+        cancelable: true,
+      });
+      if ((document.activeElement ?? document.body).dispatchEvent(event))
+        window.graphicllmDesktop?.edit('selectAll');
+    });
     const nativeShortcut = (event: Event) => {
       const command = (event as CustomEvent).detail;
       if (['newTab', 'closeTab', 'reopenTab', 'save', 'undo', 'redo', 'find', 'search'].includes(command))

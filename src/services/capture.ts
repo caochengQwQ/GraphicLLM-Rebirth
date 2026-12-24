@@ -51,8 +51,26 @@ const inbox = () =>
     captureConnection = undefined;
     throw error;
   }));
+const recentLimit = 20;
 export async function saveCaptureResult(result: CaptureResult) {
-  await (await inbox()).put('results', result);
+  const tx = (await inbox()).transaction('results', 'readwrite');
+  const saved: CaptureResult[] = (await tx.store.getAll()).filter(({ id }) => id !== result.id);
+  // 图片较大，只保留最近的摘录。
+  const expired = saved
+    .filter(({ image }) => image)
+    .sort(newestFirst)
+    .slice(recentLimit - 1);
+  await Promise.all([tx.store.put(result), ...expired.map(({ id }) => tx.store.delete(id)), tx.done]);
+}
+const newestFirst = (a: CaptureResult, b: CaptureResult) =>
+  (b.createdAt ?? '').localeCompare(a.createdAt ?? '');
+/** 未同步到画布的摘录只存在这里，重新打开摘录窗口时要能找回。 */
+export async function recentCaptureResults(): Promise<CaptureResult[]> {
+  const saved: CaptureResult[] = await (await inbox()).getAll('results');
+  return saved
+    .filter(({ image }) => image)
+    .sort(newestFirst)
+    .slice(0, recentLimit);
 }
 export async function readCaptureResult(id: string): Promise<CaptureResult | undefined> {
   const result = await (await inbox()).get('results', id);

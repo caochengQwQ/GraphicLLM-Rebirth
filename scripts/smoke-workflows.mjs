@@ -191,9 +191,48 @@ try {
   await restart();
   await expect(page.locator('[data-kind=document]')).toContainText('Second material');
 
+  // 四、编辑菜单的“全选”与快捷键一致：在画布上选卡片，在输入框里选文字；菜单粘贴要送到画布。
+  const selectAll = () =>
+    application.evaluate(({ Menu }) => {
+      const items = Menu.getApplicationMenu().items.flatMap((item) => item.submenu?.items ?? []);
+      items.find((item) => item.label === 'Select All').click();
+    });
+  await page.getByTestId('canvas').focus();
+  await selectAll();
+  await expect(page.locator('.node-window.node-selected')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: '搜索', exact: true }).click();
+  const search = page.locator('dialog[open] input').first();
+  await search.fill('hello');
+  await search.evaluate((input) => input.setSelectionRange(0, 0));
+  await selectAll();
+  await expect.poll(() => search.evaluate((input) => input.selectionEnd - input.selectionStart)).toBe(5);
+  await expect(page.locator('.node-window.node-selected')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  // 收到系统粘贴事件后换成固定文字，不读取也不改动用户的剪贴板。
+  await page.evaluate(() => {
+    const replace = (event) => {
+      event.stopImmediatePropagation();
+      event.preventDefault();
+      const clipboardData = new DataTransfer();
+      clipboardData.setData('text/plain', `Menu paste ${event.isTrusted}`);
+      const options = { clipboardData, bubbles: true, cancelable: true };
+      document.activeElement.dispatchEvent(new ClipboardEvent('paste', options));
+    };
+    window.addEventListener('paste', replace, { capture: true, once: true });
+  });
+  const stage = await page.getByTestId('canvas').boundingBox();
+  const point = { x: stage.x + stage.width / 2, y: stage.y + 120 };
+  await page.mouse.click(point.x, point.y, { button: 'right' });
+  await page.getByRole('menuitem', { name: '粘贴内容', exact: true }).click();
+  const pasted = page.locator('[data-kind=document]').filter({ hasText: 'Menu paste true' });
+  await expect(pasted).toHaveCount(1);
+  const placed = await pasted.boundingBox();
+  assert.ok(Math.abs(placed.x - point.x) < 2, `Pasted at ${placed.x}, expected ${point.x}`);
+
   assert.deepEqual(errors, []);
   console.log(
-    'Desktop workflow smoke passed: undo after answer and restart, capture ownership across workspaces, and restore without overwriting the opened file.',
+    'Desktop workflow smoke passed: undo after answer and restart, capture ownership across workspaces, restore without overwriting the opened file, and menu select-all and paste.',
   );
 } catch (error) {
   await page?.screenshot({ path: 'test-results/desktop-workflows.png' }).catch(() => {});

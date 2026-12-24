@@ -13,6 +13,13 @@ const scopes: [SearchScope, string][] = [
   ['archived', '已归档'],
 ];
 
+/** 摘要里去掉 Markdown 标记。命中的文字保持原样。 */
+const plainExcerpt = (text: string) =>
+  text
+    .replace(/^ {0,3}#{1,6} +/gm, '')
+    .replace(/\*\*|`+/g, '')
+    .replace(/\|/g, ' ');
+
 export function SearchDialog({
   document,
   initialScope,
@@ -142,9 +149,9 @@ export function SearchDialog({
               <span className="search-result-text">
                 <strong>{node.title}</strong>
                 <span>
-                  {hit.excerpt.slice(0, hit.start)}
+                  {plainExcerpt(hit.excerpt.slice(0, hit.start))}
                   <mark>{hit.excerpt.slice(hit.start, hit.end)}</mark>
-                  {hit.excerpt.slice(hit.end)}
+                  {plainExcerpt(hit.excerpt.slice(hit.end))}
                 </span>
               </span>
               <span className="search-result-meta">

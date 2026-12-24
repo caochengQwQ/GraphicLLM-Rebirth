@@ -64,11 +64,14 @@ export async function runExport(
       });
     const stage = document.querySelector<HTMLElement>('.canvas');
     if (!stage) throw new Error('无法读取本地工作区');
+    // 绘制会占住主线程，先让“处理中”显示出来。
+    await new Promise((resolve) => setTimeout(resolve, 50));
     const blob = await encodeCanvasImage(
       canvas,
       stage,
       pages,
       background,
+      records.drafts,
       scope === 'selection' ? selected : undefined,
     );
     await download(blob, `${filename}.png`);

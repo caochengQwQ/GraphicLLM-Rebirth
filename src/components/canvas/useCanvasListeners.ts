@@ -2,6 +2,7 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
 import type { ScrollGesture } from '../../core/scrollGesture';
 import { modalOpen, resolveFocusScope } from '../../core/shortcuts';
 import { store } from '../../core/store';
+import { selectAllText } from '../../services/selection';
 import type { CanvasClipboard } from './useCanvasClipboard';
 import { clientPoint, type DockingView } from './useDockingView';
 import type { Placement } from './usePlacement';
@@ -50,6 +51,19 @@ export function useWasdPanEnabled(): [boolean, (next: boolean) => void] {
 const ARROW_PAN_CODES = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
 const WASD_PAN_CODES = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD']);
 
+function readingStep(key: string, pane: HTMLElement) {
+  const page = pane.clientHeight * 0.9;
+  const steps: Record<string, number> = {
+    ArrowUp: -60,
+    ArrowDown: 60,
+    PageUp: -page,
+    PageDown: page,
+    Home: -pane.scrollHeight,
+    End: pane.scrollHeight,
+  };
+  return steps[key] as number | undefined;
+}
+
 export function useCanvasListeners(handlers: {
   view: DockingView;
   router: PointerRouter;
@@ -97,6 +111,10 @@ export function useCanvasListeners(handlers: {
       const scale = dx && dy ? Math.SQRT1_2 : 1;
       return { x: dx * scale, y: dy * scale };
     };
+
+    // 分屏时最后点过的正文，方向键和全选作用于它而不是背后的画布。
+    let reader: HTMLElement | undefined;
+    const readingPane = () => (reader?.isConnected ? reader : undefined);
 
     const canKeyboardPan = () => {
       const { router, view } = latest.current;
@@ -265,10 +283,15 @@ export function useCanvasListeners(handlers: {
         }
         if (k === 'a' && scope !== 'input') {
           event.preventDefault();
+          if (scope === 'text' || scope === 'canvas') {
+            if (selectAllText(readingPane())) return;
+          }
           const ids = view.canvas.nodes
             .filter((node) => !node.archivedAt && !node.collapsed && !view.dock.rects.has(node.id))
             .map((node) => node.id);
-          store.interact({ selectedNodeIds: ids, selectedInkIds: [] });
+          // 写在卡片里的笔迹本来就跟随卡片一起移动、复制和删除。
+          const inkIds = view.canvas.ink.filter((stroke) => !stroke.anchor).map((stroke) => stroke.id);
+          store.interact({ selectedNodeIds: ids, selectedInkIds: inkIds });
           return;
         }
         if (k === 'd' && scope === 'objects' && !state.readOnly && !event.repeat) {
@@ -278,6 +301,13 @@ export function useCanvasListeners(handlers: {
         }
       }
       if (scope === 'input' || event.ctrlKey || event.metaKey || event.altKey) return;
+      const pane = scope === 'objects' ? undefined : readingPane();
+      const step = pane && readingStep(event.key, pane);
+      if (pane && step !== undefined) {
+        event.preventDefault();
+        pane.scrollTop += step;
+        return;
+      }
       const isPanCode =
         ARROW_PAN_CODES.has(event.code) || (getWasdPanEnabled() && WASD_PAN_CODES.has(event.code));
       if (!event.shiftKey && event.keyCode !== 229 && isPanCode) {
@@ -364,6 +394,16 @@ export function useCanvasListeners(handlers: {
     const cut = (event: ClipboardEvent) => latest.current.clipboard.copy(event, true);
     const paste = (event: ClipboardEvent) => latest.current.clipboard.paste(event);
 
+    // 画布手势会拦下空白处的按下事件，所以在 window 上监听。
+    const pressed = (event: PointerEvent) => {
+      const target = event.target as Element;
+      if (!element.contains(target)) return;
+      reader = target.closest<HTMLElement>('.docked-node :is(.node-scroll,.pdf-scroll)') ?? undefined;
+      if (!target.closest('.node-window,[data-controls]'))
+        latest.current.clipboard.rememberPoint(clientPoint(event));
+    };
+
+    window.addEventListener('pointerdown', pressed, true);
     element.addEventListener('focusin', revealEditor);
     window.addEventListener('graphicllm:viewport', revealEditor);
     element.addEventListener('wheel', wheel, { passive: false });
@@ -387,6 +427,7 @@ export function useCanvasListeners(handlers: {
       latest.current.router.dispose();
       cancelAnimationFrame(revealFrame);
       cancelAnimationFrame(selectionFrame);
+      window.removeEventListener('pointerdown', pressed, true);
       element.removeEventListener('focusin', revealEditor);
       window.removeEventListener('graphicllm:viewport', revealEditor);
       element.removeEventListener('wheel', wheel);

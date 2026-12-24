@@ -222,6 +222,9 @@ export interface CaptureResult {
   answer: string;
   status: 'streaming' | 'answered' | 'error';
   error?: string;
+  /** 旧版本的记录没有图片和时间。 */
+  image?: string;
+  createdAt?: string;
 }
 
 export type ArrowState =
@@ -241,6 +244,8 @@ export interface HistoryEntry {
   label: string;
   forward: PatchOp[];
   inverse: PatchOp[];
+  /** 跨画布移动时另一侧的画布。撤销会同时改动两张画布。 */
+  linkedCanvasId?: string;
 }
 
 export type DocumentFormat = NonNullable<GraphNode['documentFormat']>;
@@ -259,6 +264,8 @@ export interface GenerationRun {
   turnId: string;
   status: Turn['status'];
   streamingAnswer: string;
+  /** 重试前已有的部分回答。 */
+  previousAnswer?: string;
   toolStatus?: string;
   abortController: AbortController;
   error?: string;
@@ -276,7 +283,10 @@ export interface InteractionState {
   activeSelection?: InputSource;
   arrowState: ArrowState;
   cutState?: { clipboardId: string; canvasId: string; nodeIds: string[] };
-  contextMenu?: { screen: Point; world: Point };
+  /** 从工具栏打开时没有明确落点，新建的卡片要避开已有卡片。 */
+  contextMenu?: { screen: Point; world: Point; vacant?: boolean };
+  /** 刚创建或放大的卡片，画布会平移到能看见它的位置。 */
+  revealNodeId?: string;
   focusScope: FocusScope;
   readOnly: boolean;
 }

@@ -225,9 +225,9 @@ export function ReadingPopover({
           <AssetImage key={hash} hash={hash} className="node-attached-image" alt="附件" />
         ))}
       </div>
-      {((!configured && draft?.text.trim()) || run?.toolStatus) && (
+      {(run ? run.toolStatus || !run.streamingAnswer : !configured && draft?.text.trim()) && (
         <span className="node-generation-status" role="status">
-          {run?.toolStatus ?? MODEL_REQUIRED}
+          {run ? (run.toolStatus ?? '处理中') : MODEL_REQUIRED}
         </span>
       )}
       <footer>

@@ -675,13 +675,15 @@ async function writeImport(
   );
   const requests: Promise<unknown>[] = [transaction.done];
   if (previous) {
-    const { drafts, ...saved } = previous;
-    // 损坏的原始记录只供导出，完整保留。
-    const records = damaged ? { ...saved, drafts } : saved;
     const store = transaction.objectStore('backups');
     const backups = (await store.getAll()) as WorkspaceBackup[];
     backups.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    const value: WorkspaceBackup = { id: uid(), createdAt: new Date().toISOString(), records, damaged };
+    const value: WorkspaceBackup = {
+      id: uid(),
+      createdAt: new Date().toISOString(),
+      records: previous,
+      damaged,
+    };
     requests.push(store.put(value), ...backups.slice(4).map((backup) => store.delete(backup.id)));
     if (replace) {
       for (const item of recordWrites(previous)) {

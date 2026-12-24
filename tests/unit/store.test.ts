@@ -194,6 +194,28 @@ it('emits streamed deltas once per frame and flushes all text on completion', ()
   }
 });
 
+it('keeps the previous partial answer until a retry produces new text', () => {
+  const records = workspaceFixture();
+  const node = records.nodes[2];
+  const store = new WorkspaceStore(records);
+  const last = () => store.get().document.nodesById[node.id].turns.at(-1)!;
+  const first = store.beginRun(node.canvasId, node.id, 'Question', [])!;
+  store.appendDelta(node.id, first.runId, 'Partial answer');
+  store.abortRun(node.id);
+  expect(last()).toMatchObject({ status: 'error', answer: 'Partial answer' });
+
+  const failed = store.beginRun(node.canvasId, node.id, 'Question', [], last())!;
+  expect(last()).toMatchObject({ status: 'streaming', answer: 'Partial answer' });
+  store.resetStreamingAnswer(node.id, failed.runId);
+  store.finishRun(node.id, failed.runId, 'network error');
+  expect(last()).toMatchObject({ status: 'error', answer: 'Partial answer' });
+
+  const retried = store.beginRun(node.canvasId, node.id, 'Question', [], last())!;
+  store.appendDelta(node.id, retried.runId, 'Full');
+  store.finishRun(node.id, retried.runId);
+  expect(last()).toMatchObject({ status: 'answered', answer: 'Full' });
+});
+
 it('never starts a retry over an answered turn', () => {
   const records = workspaceFixture();
   const node = records.nodes[2];
@@ -257,10 +279,59 @@ it('来源移到其他画布后，重做不会恢复悬空的引用', () => {
   const second = store.get().document.workspace.activeCanvasId;
   const copied = copyNodes(store.getCanvas(first)!, [source.id]);
   const moved = pasteNodes(copied, store.getCanvas(second)!, { x: 0, y: 0 }, true, store.getCanvas(first)!);
-  store.replaceCanvases([moved.source!, moved.target]);
+  store.moveBetweenCanvases(moved.source!, moved.target);
   store.browseCanvas(first);
   store.executeHistoryCommand('redo');
   expect(store.getCanvas(first)?.nodes).toHaveLength(0);
   expect(store.canRedo()).toBe(false);
   expect(() => validateRecords(store.records())).not.toThrow();
+});
+
+it('跨画布移动后，撤销只还原这次移动；对象又被改过就不再整体撤销', () => {
+  const setup = () => {
+    const store = new WorkspaceStore(emptyWorkspace());
+    const first = store.get().document.workspace.activeCanvasId;
+    const stroke = (id: string, canvasId: string) => ({
+      id,
+      canvasId,
+      points: [{ x: 0, y: 0, pressure: 0.5 }],
+      color: '#000000',
+      width: 3,
+    });
+    store.canvas(first, (value) => ({ ...value, ink: [stroke('moved', first)] }));
+    store.updateWorkspace(newTab);
+    const second = store.get().document.workspace.activeCanvasId;
+    store.canvas(second, (value) => ({ ...value, ink: [stroke('existing', second)] }));
+    const payload = copyNodes(store.getCanvas(first)!, [], ['moved']);
+    const result = pasteNodes(
+      payload,
+      store.getCanvas(second)!,
+      { x: 32, y: 32 },
+      true,
+      store.getCanvas(first)!,
+    );
+    store.moveBetweenCanvases(result.source!, result.target);
+    const ink = () => [first, second].map((id) => store.getCanvas(id)?.ink.map((item) => item.id));
+    return { store, first, second, ink };
+  };
+  const { store, first, second, ink } = setup();
+  expect(ink()).toEqual([[], ['existing', 'moved']]);
+  store.executeHistoryCommand('undo');
+  expect(ink()).toEqual([['moved'], ['existing']]);
+  expect(store.getCanvas(first)!.ink[0].points[0]).toMatchObject({ x: 0, y: 0 });
+  store.executeHistoryCommand('redo');
+  expect(ink()).toEqual([[], ['existing', 'moved']]);
+  store.executeHistoryCommand('undo');
+  // 回到原画布删除它之后，重做不能让它重新出现。
+  store.browseCanvas(first);
+  store.canvas(first, (value) => ({ ...value, ink: [] }));
+  store.browseCanvas(second);
+  store.executeHistoryCommand('redo');
+  expect(ink()).toEqual([[], ['existing']]);
+
+  const removed = setup();
+  removed.store.deleteCanvas(removed.first);
+  removed.store.executeHistoryCommand('undo');
+  expect(removed.store.get().document.inkById.moved.canvasId).toBe(removed.second);
+  expect(() => validateRecords(removed.store.records())).not.toThrow();
 });

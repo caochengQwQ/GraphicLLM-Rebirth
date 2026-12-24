@@ -14,7 +14,14 @@ export class History {
     return stack;
   }
 
-  record(canvasId: string, label: string, forward: PatchOp[], inverse: PatchOp[], mergeWith?: string) {
+  record(
+    canvasId: string,
+    label: string,
+    forward: PatchOp[],
+    inverse: PatchOp[],
+    mergeWith?: string,
+    linkedCanvasId?: string,
+  ) {
     if (!forward.length) return;
     const stack = this.stack(canvasId);
     const previous = stack.past.at(-1);
@@ -22,7 +29,10 @@ export class History {
       previous.forward.push(...forward);
       previous.inverse.unshift(...inverse);
     } else {
-      stack.past = [...stack.past.slice(-99), { id: uid(), canvasId, label, forward, inverse }];
+      stack.past = [
+        ...stack.past.slice(-99),
+        { id: uid(), canvasId, label, forward, inverse, linkedCanvasId },
+      ];
     }
     stack.future = [];
     return stack.past.at(-1)?.id;
@@ -59,6 +69,7 @@ export class History {
   can(canvasId: string, command: HistoryCommand, readingId?: string) {
     const entry = this.stacks.get(canvasId)?.[command === 'undo' ? 'past' : 'future'].at(-1);
     if (!entry || !readingId) return Boolean(entry);
+    if (entry.linkedCanvasId) return false;
     // 阅读工具栏只处理本页文档的增删笔迹，不跨过其他编辑或改变历史次序。
     return [...entry.forward, ...entry.inverse].every(
       (op) =>
@@ -72,13 +83,13 @@ export class History {
   take(
     canvasId: string,
     command: HistoryCommand,
-    applicable: (ops: PatchOp[]) => boolean = () => true,
+    applicable: (ops: PatchOp[], entry: HistoryEntry) => boolean = () => true,
   ): PatchOp[] {
     const stack = this.stack(canvasId);
     const entry = (command === 'undo' ? stack.past : stack.future).pop();
     if (!entry) return [];
     const ops = command === 'undo' ? entry.inverse : entry.forward;
-    if (!applicable(ops)) {
+    if (!applicable(ops, entry)) {
       // 后续重做都建立在这一步之上，不能单独保留。
       if (command === 'redo') stack.future = [];
       return [];

@@ -176,6 +176,13 @@ export function CanvasView(props: Props) {
     store.interact({ selectedNodeIds: [node.id], selectedInkIds: [], activeSelection: undefined });
   }, [props.searchTarget?.nonce]);
 
+  const { revealNodeId } = interaction;
+  useEffect(() => {
+    if (!revealNodeId) return;
+    view.revealNode(revealNodeId);
+    store.interact({ revealNodeId: undefined });
+  }, [revealNodeId]);
+
   const edges = useMemo(() => visibleEdges(canvas), [canvas.nodes]);
   const highlights = useRef(new Map<string, ReferenceHighlight[]>());
   const nodeHighlights = useMemo(() => {
@@ -312,6 +319,7 @@ export function CanvasView(props: Props) {
       data-grid-hidden={v.zoom < 0.45}
       tabIndex={0}
       aria-label="画布"
+      onScroll={view.absorbScroll}
       onContextMenu={router.contextMenu}
       onPointerDownCapture={router.down}
       onClickCapture={router.click}

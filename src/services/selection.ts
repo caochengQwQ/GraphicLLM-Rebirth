@@ -216,6 +216,28 @@ export function selectedTextSource(ink: InkStroke[]): InputSource | undefined {
   }
   return { sourceId, selection: result };
 }
+/** 全选正在阅读的正文：有选区时选它所在的一段，否则选阅读区中央的那一段（PDF 为一页）。 */
+export function selectAllText(pane?: HTMLElement): boolean {
+  const selection = window.getSelection();
+  if (!selection) return false;
+  const anchor = selection.isCollapsed ? null : selection.anchorNode;
+  let surface = (anchor instanceof Element ? anchor : anchor?.parentElement)?.closest<HTMLElement>(
+    '[data-source-surface]',
+  );
+  if (!surface && pane) {
+    const { top, height } = pane.getBoundingClientRect();
+    const middle = top + height / 2;
+    let nearest = Infinity;
+    for (const item of pane.querySelectorAll<HTMLElement>('[data-source-surface]')) {
+      const rect = item.getBoundingClientRect();
+      const distance = Math.max(rect.top - middle, middle - rect.bottom, 0);
+      if (distance < nearest) [surface, nearest] = [item, distance];
+    }
+  }
+  if (!surface) return false;
+  selection.selectAllChildren(surface);
+  return true;
+}
 // 对图片及文本上的批注按屏幕位置裁剪。原文另存为可检索的引用，不把圈线画进图片。
 function materialSnapshot(surface: HTMLElement, polygon: Point[], ink: InkStroke[]) {
   const host = surface.closest<HTMLElement>('.reading-paper,.node-scroll');

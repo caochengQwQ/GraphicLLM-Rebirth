@@ -8,8 +8,13 @@ import {
   scrollBindings,
 } from '../../core/docking';
 import { inkRegion } from '../../core/references';
-import { bounds } from '../../core/geometry';
-import { dockRevealViewport, undockPosition, undockRevealViewport } from '../../core/placement';
+import { bounds, intersects } from '../../core/geometry';
+import {
+  dockRevealViewport,
+  revealInViewport,
+  undockPosition,
+  undockRevealViewport,
+} from '../../core/placement';
 import { store } from '../../core/store';
 import {
   defaultNodeView,
@@ -26,6 +31,28 @@ export const clientPoint = (event: { clientX: number; clientY: number }): Point 
   x: event.clientX,
   y: event.clientY,
 });
+
+/** 停靠区、工具栏和缩放控件之外，能完整显示一张卡片的区域。 */
+export function cardArea({
+  dock: { insets },
+  size,
+  toolbarHeight,
+  root,
+}: Pick<DockingView, 'dock' | 'size' | 'toolbarHeight' | 'root'>) {
+  const middle = size.width - insets.left - insets.right;
+  const margin = Math.min(16, middle * 0.04);
+  // 快捷条在主工具栏下方 8px，高度比主栏多 2px。选中新卡片时两行都要留出。
+  const actionsTop = insets.top + 24 + toolbarHeight + 8;
+  const actionsHeight = toolbarHeight + 2;
+  const top = actionsTop + actionsHeight + 16;
+  const controls = root.current?.querySelector<HTMLElement>('.zoom-controls')?.offsetHeight || 40;
+  return {
+    x: insets.left + margin,
+    y: top,
+    width: middle - margin * 2,
+    height: Math.max(1, size.height - top - controls - 26),
+  };
+}
 
 export function useDockingView(
   canvas: Canvas,
@@ -121,6 +148,32 @@ export function useDockingView(
       .map((element) => element.closest<HTMLElement>('.node-window[data-node-id]'))
       .find((element) => element && root.current?.contains(element));
 
+  /** 卡片有一部分在画布外时才平移，完整可见的卡片保持原位。 */
+  const revealNode = (nodeId: string) => {
+    const rect = display.get(nodeId);
+    if (!rect || dock.rects.has(nodeId)) return;
+    const { insets } = dock;
+    const stage = {
+      x: insets.left,
+      y: insets.top,
+      width: size.width - insets.left - insets.right,
+      height: size.height - insets.top - insets.bottom,
+    };
+    const { viewport } = view();
+    if (revealInViewport(viewport, stage, rect) !== viewport)
+      updateViewport(revealInViewport(viewport, cardArea({ dock, size, toolbarHeight, root }), rect));
+  };
+
+  /** 焦点移到画布外的卡片时，浏览器会滚动画布容器本身。改为平移画布，工具栏和坐标才不会错位。 */
+  const absorbScroll = () => {
+    const element = root.current;
+    if (!element) return;
+    const { scrollLeft, scrollTop } = element;
+    if (!scrollLeft && !scrollTop) return;
+    element.scrollTo(0, 0);
+    panViewport({ x: -scrollLeft, y: -scrollTop });
+  };
+
   const panViewport = (pan: Point) => store.view(canvas.id, (state) => panView(state, pan));
 
   const zoomAt = (zoom: number, client: Point) => {
@@ -141,6 +194,8 @@ export function useDockingView(
         ? [rect, { x: rect.x + rect.width, y: rect.y + rect.height }]
         : [];
     });
+    // 写在卡片里的笔迹跟随卡片，这里只需补上画布空白处的笔迹。
+    for (const stroke of canvas.ink) if (!stroke.anchor) points.push(...stroke.points);
     if (!points.length) {
       updateViewport({ x: 0, y: 0, zoom: 1 });
       return;
@@ -287,7 +342,6 @@ export function useDockingView(
   };
 
   const revealEditor = () => {
-    if (!dock.insets.left && !dock.insets.right && !matchMedia('(pointer: coarse)').matches) return;
     const editor = document.activeElement;
     const element = root.current;
     if (
@@ -309,6 +363,11 @@ export function useDockingView(
     const tools = element.querySelector('.zoom-controls')?.getBoundingClientRect();
     const top = area.top + toolbarHeight + 32;
     const bottom = Math.min(area.bottom - 12, tools?.height ? tools.top - 10 : area.bottom - 64);
+    // 用鼠标时，只有发送按钮被缩放控件挡住才移动画布。
+    if (!dock.insets.left && !dock.insets.right && !matchMedia('(pointer: coarse)').matches) {
+      const send = card.querySelector('.send-button')?.getBoundingClientRect();
+      if (!send?.width || !tools?.width || !intersects(send, tools)) return;
+    }
     const target = rect.width <= right - left ? rect : box;
     const dx = target.right > right ? right - target.right : Math.max(0, left - target.left);
     const first = rect.height <= bottom - top ? rect.top : box.top;
@@ -340,6 +399,8 @@ export function useDockingView(
     nodeAt,
     panViewport,
     zoomAt,
+    revealNode,
+    absorbScroll,
     fit,
     locate,
     centerNode,

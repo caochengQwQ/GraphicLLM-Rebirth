@@ -123,7 +123,12 @@ export function useSources({
           if (file.size > 5 * 1024 * 1024) throw new Error('文本材料不能超过 5 MB。');
           const text = await file.text();
           if (ext === 'json') {
-            const parsed = JSON.parse(text);
+            let parsed;
+            try {
+              parsed = JSON.parse(text);
+            } catch {
+              throw new Error(`“${file.name}”不是有效的 JSON 文件，请检查内容是否完整。`);
+            }
             const messages = Array.isArray(parsed) ? parsed : parsed?.messages;
             if (!Array.isArray(messages) || !messages.length)
               throw new Error('对话 JSON 需要包含 messages 数组，每项具有 role 和 content。');
@@ -195,7 +200,8 @@ export function useSources({
       return false;
     node.captureId = item.id;
     if (item.mode === 'image') node.imageAssetId = asset.hash;
-    addNode(canvasId, node);
+    // 截图随时可能送达，不能打断正在看的位置。
+    addNode(canvasId, node, false);
     if (item.mode !== 'image') store.draft(node.id, item.question, [asset.hash]);
     setPage('canvas');
     setFocusId(undefined);
@@ -248,7 +254,8 @@ export function useSources({
 
   const pasteContent = (text: string, at: Point) => {
     sourcePosition.current = at;
-    addText('粘贴内容', text, 'document', 'text');
+    const firstLine = text.split('\n').find((line) => line.trim()) ?? '';
+    addText([...firstLine.trim()].slice(0, 30).join(''), text, 'document', 'text');
     sourcePosition.current = undefined;
   };
   const pasteFiles = (files: File[], at: Point) => {

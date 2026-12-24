@@ -1,4 +1,5 @@
 import { GitBranch, LayoutGrid, LoaderCircle, Plus, Search, X } from 'lucide-react';
+import { useEffect, useRef } from 'react';
 import { CanvasDirectory } from '../components/CanvasDirectory';
 import type { GraphDocument } from '../core/types';
 import type { CanvasNavigation } from './useCanvasNavigation';
@@ -39,6 +40,17 @@ export function AppHeader({
       removeCanvas,
     },
   } = navigation;
+  const tabs = useRef<HTMLDivElement>(null);
+  const showActiveTab = () =>
+    tabs.current
+      ?.querySelector(`[data-canvas-tab="${CSS.escape(activeCanvasId)}"]`)
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  useEffect(() => {
+    // 切换画布或标签栏变窄后，都要让当前标签留在可见范围。
+    const observer = new ResizeObserver(showActiveTab);
+    observer.observe(tabs.current!);
+    return () => observer.disconnect();
+  }, [activeCanvasId]);
   return (
     <header className="app-header">
       <div className="brand">
@@ -50,7 +62,7 @@ export function AppHeader({
         </strong>
       </div>
       <nav className="canvas-navigation" aria-label="画布">
-        <div className="canvas-tabs">
+        <div className="canvas-tabs" ref={tabs}>
           {workspace.openCanvasIds
             .flatMap((id) => (canvasesById[id] ? [canvasesById[id]] : []))
             .map((c) =>
@@ -60,6 +72,7 @@ export function AppHeader({
                   autoFocus
                   aria-label="重命名"
                   value={name}
+                  onFocus={(e) => e.target.select()}
                   onChange={(e) => setName(e.target.value)}
                   onBlur={commitRename}
                   onKeyDown={(e) => {
@@ -111,7 +124,10 @@ export function AppHeader({
           workspace={workspace}
           canvases={canvasesById}
           disabled={readOnly || busy}
-          onOpen={switchCanvas}
+          onOpen={(id) => {
+            switchCanvas(id);
+            if (id === activeCanvasId) showActiveTab();
+          }}
           onDelete={removeCanvas}
         />
       </nav>

@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { PdfEngine, PdfiumNative } from '@embedpdf/engines/pdfium';
-import { PdfActionType, PdfZoomMode } from '@embedpdf/models';
+import { PdfActionType, PdfZoomMode, type PdfTextRun } from '@embedpdf/models';
 import { init } from '@embedpdf/pdfium';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import {
@@ -12,7 +12,7 @@ import {
   type GraphNode,
 } from '../../src/core/types';
 import { modelContext } from '../../src/services/modelContext';
-import { describePdf, ensurePdfManifest, pdfOutline } from '../../src/services/pdf';
+import { describePdf, ensurePdfManifest, pdfOutline, pdfTextFragments } from '../../src/services/pdf';
 import {
   chatPdfTools,
   createPdfTools,
@@ -366,4 +366,25 @@ it('adds selected and surrounding pages before the six BM25 passages without att
       )?.text ?? '{}',
     ),
   ).toHaveProperty('error');
+});
+
+it('joins single-character PDF text runs into lines without merging columns or rows', () => {
+  const run = (text: string, x: number, y: number, width = 6) =>
+    ({ text, rect: { origin: { x, y }, size: { width, height: 12 } }, fontSize: 12 }) as PdfTextRun;
+  expect(
+    pdfTextFragments([
+      run('M', 10, 20),
+      run('a', 16, 20),
+      run(' ', 22, 20),
+      run('b\r\n', 28, 20),
+      run('n', 34, 20),
+      run('left', 10, 40, 24),
+      run('right', 200, 40, 30),
+    ]).map(({ text, x, width }) => [text, x, width]),
+  ).toEqual([
+    ['Ma b', 10, 24],
+    ['n', 34, 6],
+    ['left', 10, 24],
+    ['right', 200, 30],
+  ]);
 });

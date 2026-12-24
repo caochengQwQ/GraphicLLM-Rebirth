@@ -10,7 +10,7 @@ import {
 import { visibleEdges } from '../core/graph';
 import { drawInk, inkGeometry, segments } from '../core/ink';
 import { inkRegion, REFERENCE_COLOR_COUNT } from '../core/references';
-import type { Canvas, GraphNode, Point, Rect } from '../core/types';
+import type { Canvas, Draft, GraphNode, Point, Rect } from '../core/types';
 import type { ExportPages } from './workspaceExport';
 
 export type CanvasBackground = 'paper' | 'white';
@@ -18,10 +18,12 @@ const padding = 48;
 const scale = 2;
 const arrowhead = 'M 0 0 L 9 4.5 L 0 9 L 2.2 4.5 Z';
 
-function preview(node: GraphNode, pages: ExportPages) {
+function preview(node: GraphNode, pages: ExportPages, draft?: string) {
   if (node.assetId) return pages.get(node.assetId)?.find((page) => page.text)?.text ?? '';
   if (node.kind === 'document') return node.content;
-  return node.turns.map((turn) => `${turn.question}\n${turn.answer}`).join('\n');
+  return [...node.turns.map((turn) => `${turn.question}\n${turn.answer}`), ...(draft ? [draft] : [])].join(
+    '\n',
+  );
 }
 
 function previewLines(context: CanvasRenderingContext2D, text: string, width: number, count: number) {
@@ -44,9 +46,11 @@ export function encodeCanvasImage(
   stage: HTMLElement,
   pages: ExportPages,
   background: CanvasBackground,
+  drafts: Draft[],
   selected?: string[],
 ) {
   const selectedIds = selected && new Set(selected);
+  const draftText = new Map(drafts.map(({ nodeId, text }) => [nodeId, text.trim()]));
   const nodes = canvas.nodes.filter(
     (node) => !node.archivedAt && !node.collapsed && (!selectedIds || selectedIds.has(node.id)),
   );
@@ -185,7 +189,12 @@ export function encodeCanvasImage(
     context.beginPath();
     context.rect(x + 16, y + 52, width - 32, height - 64);
     context.clip();
-    const lines = previewLines(context, preview(node, pages), width - 32, Math.floor((height - 64) / 24));
+    const lines = previewLines(
+      context,
+      preview(node, pages, draftText.get(node.id)),
+      width - 32,
+      Math.floor((height - 64) / 24),
+    );
     for (const [i, line] of lines.entries()) context.fillText(line, x + 16, y + 72 + i * 24);
     context.restore();
   };

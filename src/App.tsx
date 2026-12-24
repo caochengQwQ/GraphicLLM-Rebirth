@@ -96,12 +96,6 @@ export function App({
   const generation = useGeneration(workspace, setToast);
   const { apiKey, configured, send, requestStats, saveSettings } = generation;
 
-  useEffect(() => {
-    document
-      .querySelector(`[data-canvas-tab="${CSS.escape(workspace.activeCanvasId)}"]`)
-      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [workspace.activeCanvasId]);
-
   const {
     drawer,
     setDrawer,

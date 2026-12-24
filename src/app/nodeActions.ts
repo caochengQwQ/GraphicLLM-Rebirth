@@ -4,8 +4,10 @@ import { lastAnswered, type Canvas, type GraphNode, type Point } from '../core/t
 import type { CanvasNavigation } from './useCanvasNavigation';
 import type { PendingDelete } from './DeleteDialog';
 
-export const addNode = (canvasId: string, node: GraphNode) =>
+export const addNode = (canvasId: string, node: GraphNode, reveal = true) => {
   store.canvas(canvasId, (current) => ({ ...current, nodes: [...current.nodes, node] }), 'Add node');
+  if (reveal) store.interact({ revealNodeId: node.id });
+};
 
 export function createNodeActions({
   canvas,

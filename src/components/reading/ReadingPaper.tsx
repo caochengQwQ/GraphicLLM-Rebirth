@@ -1,7 +1,7 @@
 import { memo, useLayoutEffect, useState, type CSSProperties, type RefObject } from 'react';
 import { LoaderCircle } from 'lucide-react';
 import { pinColorToken, READING_PAGE_WIDTH, readingDialogsForDocument } from '../../core/reading';
-import { defaultNodeView, type GraphNode, type Point, type Rect } from '../../core/types';
+import { defaultNodeView, type GraphNode, type NodeViewState, type Point, type Rect } from '../../core/types';
 import { findSurface, screenPoint, selectionRects } from '../../services/selection';
 import { AssetImage } from '../AssetImage';
 import { Markdown } from '../Markdown';
@@ -12,10 +12,11 @@ type PaperProps = {
   zoom: number;
   doc: GraphNode;
   readOnly: boolean;
+  rotation: NodeViewState['rotation'];
   scroll: RefObject<HTMLDivElement | null>;
 };
 const noHighlights: never[] = [];
-function PdfPaper({ doc: node, readOnly, scroll, zoom }: PaperProps) {
+function PdfPaper({ doc: node, readOnly, scroll, zoom, rotation }: PaperProps) {
   const { doc, error } = usePdfDocument(node, readOnly);
   if (error) return <div className="inline-error">{error}</div>;
   if (!doc)
@@ -24,7 +25,7 @@ function PdfPaper({ doc: node, readOnly, scroll, zoom }: PaperProps) {
         <LoaderCircle size={18} className="spin" />
       </div>
     );
-  const view = { ...defaultNodeView, pdfZoom: READING_PAGE_WIDTH / (node.width - 44) };
+  const view = { ...defaultNodeView, rotation, pdfZoom: READING_PAGE_WIDTH / (node.width - 44) };
   return doc.pages.map((page) => (
     <PdfPage
       key={page.index}

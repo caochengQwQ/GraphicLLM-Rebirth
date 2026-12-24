@@ -18,7 +18,7 @@ import {
 } from '../../core/types';
 import { persistSelectionSources } from '../../services/selection';
 import { sourceAnchor } from './EdgeLayer';
-import type { DockingView } from './useDockingView';
+import { cardArea, type DockingView } from './useDockingView';
 
 export interface InkArrowEdit {
   strokeIds: string[];
@@ -53,30 +53,11 @@ export function usePlacement(
     baseSize?: { width: number; height: number },
     preferred?: Point,
   ) => {
-    const { insets } = view.dock;
-    const middle = view.size.width - insets.left - insets.right;
-    const margin = Math.min(16, middle * 0.04);
-    // 快捷条在主工具栏下方 8px，高度比主栏多 2px。选中新卡片时两行都要留出。
-    const actionsTop = insets.top + 24 + view.toolbarHeight + 8;
-    const actionsHeight = view.toolbarHeight + 2;
-    const top = actionsTop + actionsHeight + 16;
-    const area = {
-      x: insets.left + margin,
-      y: top,
-      width: middle - margin * 2,
-      height: Math.max(
-        1,
-        view.size.height -
-          top -
-          (view.root.current?.querySelector<HTMLElement>('.zoom-controls')?.offsetHeight || 40) -
-          26,
-      ),
-    };
     const canvas = store.getCanvas(canvasId) ?? view.canvas;
     return referenceQuestionPlacement(
       canvas,
       sources,
-      area,
+      cardArea(view),
       sources.flatMap((source) => sourceAnchor(view, source) ?? []),
       baseSize,
       preferred,
@@ -165,10 +146,32 @@ export function usePlacement(
     const fromInk = ink || placementEdit.current;
     cancel();
     focus(fromInk ? undefined : result.node.id);
+    if (!fromInk && result.kind === 'created') store.interact({ revealNodeId: result.node.id });
+  };
+
+  /** 松手时差几像素没碰到空白对话，也算连到它，否则会新建一张盖住它的卡片。 */
+  const emptyDialogNear = (client: Point, sources: InputSource[]) => {
+    const { nodesById } = store.get().document;
+    let nearest: { id: string; gap: number } | undefined;
+    for (const element of view.root.current?.querySelectorAll<HTMLElement>('.node-window') ?? []) {
+      const id = element.dataset.nodeId!;
+      const node = nodesById[id];
+      if (node?.kind !== 'dialog' || node.turns.length || sources.some(({ sourceId }) => sourceId === id))
+        continue;
+      const rect = element.getBoundingClientRect();
+      const gap = Math.hypot(
+        Math.max(rect.left - client.x, 0, client.x - rect.right),
+        Math.max(rect.top - client.y, 0, client.y - rect.bottom),
+      );
+      if (gap <= 14 && gap < (nearest?.gap ?? Infinity)) nearest = { id, gap };
+    }
+    return nearest?.id;
   };
 
   const finish = (sources: InputSource[], point: Point, ink?: InkArrowEdit, fromAnchor?: EdgePort) => {
-    const targetId = view.nodeAt(view.toClient(point))?.dataset.nodeId;
+    const client = view.toClient(point);
+    const targetId =
+      view.nodeAt(client)?.dataset.nodeId ?? (ink ? undefined : emptyDialogNear(client, sources));
     const activeArrow = arrow();
     const token = ++request.current;
     void persistSelectionSources(sources).then(

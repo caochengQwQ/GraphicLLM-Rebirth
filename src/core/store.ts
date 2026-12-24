@@ -21,6 +21,7 @@ import {
   type FocusScope,
   type InteractionState,
   type NodeViewState,
+  type HistoryEntry,
   type PatchOp,
   type Turn,
   type WorkspaceMeta,
@@ -384,25 +385,52 @@ export class WorkspaceStore {
     return editId;
   }
 
-  replaceCanvases(canvases: Canvas[]) {
+  /** 把对象从 source 移到 target，作为 target 上的一步编辑，撤销时两张画布一起恢复。 */
+  moveBetweenCanvases(source: Canvas, target: Canvas) {
     if (this.state.interaction.readOnly) return;
-    const previous = canvases
-      .map(({ id }) => this.getCanvas(id))
-      .filter((canvas): canvas is Canvas => !!canvas);
-    const beforeById = byId(previous);
-    const operations = canvases.flatMap((canvas) => {
-      const before = beforeById[canvas.id];
-      if (!before) return [];
-      const result = this.canvasPatches(before, canvas);
-      const changed = new Set(result.forward.map((op) => op.id));
-      this.history.prune(canvas.id, (op) => changed.has(op.id));
-      return result.forward;
+    const before = [source, target].map(({ id }) => this.getCanvas(id));
+    const [oldSource, oldTarget] = before;
+    if (!oldSource || !oldTarget) return;
+    const operations = [this.canvasPatches(oldSource, source), this.canvasPatches(oldTarget, target)];
+    // 同一 ID 会先从一张画布删除，再写入另一张，所以删除必须排在前面。
+    const deletesFirst = (ops: PatchOp[]) => [
+      ...ops.filter((op) => op.op === 'delete'),
+      ...ops.filter((op) => op.op !== 'delete'),
+    ];
+    const forward = deletesFirst(operations.flatMap((result) => result.forward));
+    const inverse = deletesFirst(operations.flatMap((result) => result.inverse));
+    const changed = new Set(forward.map((op) => op.id));
+    for (const { id } of [source, target]) this.history.prune(id, (op) => changed.has(op.id));
+    this.history.record(target.id, 'Move objects', forward, inverse, undefined, source.id);
+    this.applyPatches(forward, [oldSource, oldTarget]);
+  }
+
+  /** 两张画布的历史各自独立。移动后任何一侧又被改过，就不能再整体撤销或重做。 */
+  private canApplyMove(ops: PatchOp[], entry: HistoryEntry) {
+    const other = entry.linkedCanvasId && this.getCanvas(entry.linkedCanvasId);
+    if (!other) return false;
+    const { nodesById, inkById } = this.state.document;
+    const applied = ops === entry.inverse ? entry.forward : entry.inverse;
+    const expected = new Map(applied.map((op) => [op.id, op]));
+    const unchanged = [...expected.values()].every((op) => {
+      const current = (op.table === 'nodes' ? nodesById : inkById)[op.id];
+      if (op.op === 'delete') return !current;
+      if (!current) return false;
+      if (op.op === 'put') return !Object.keys(changedFields(op.value, current)[0]).length;
+      return Object.entries(op.fields).every(([key, value]) =>
+        Object.is((current as unknown as Record<string, unknown>)[key], value),
+      );
     });
-    // Delete the old canvas records before reassigning the same IDs.
-    this.applyPatches(
-      [...operations.filter((op) => op.op === 'delete'), ...operations.filter((op) => op.op !== 'delete')],
-      previous,
-    );
+    if (!unchanged) return false;
+    const nodes = new Map(Object.entries(nodesById));
+    for (const op of ops) {
+      if (op.table !== 'nodes') continue;
+      const node = nodes.get(op.id);
+      if (op.op === 'delete') nodes.delete(op.id);
+      else if (op.op === 'put') nodes.set(op.id, op.value as GraphNode);
+      else if (node) nodes.set(op.id, { ...node, ...op.fields });
+    }
+    return !graphError(nodes, true);
   }
 
   private canvasPatches(before: Canvas, after: Canvas) {
@@ -549,7 +577,7 @@ export class WorkspaceStore {
     const canvas = this.getCanvas(canvasId);
     if (canvas) {
       const patches = this.history.correct(canvasId, editId, (ops) => this.keepsReferences(canvas, ops));
-      this.applyHistory(canvas, patches);
+      this.applyHistory([canvas], patches);
     }
   }
 
@@ -559,9 +587,18 @@ export class WorkspaceStore {
     const canvas = this.getCanvas(document.workspace.activeCanvasId);
     if (!canvas) return;
     while (this.canEditHistory(command)) {
-      const patches = this.history.take(canvas.id, command, (ops) => this.keepsReferences(canvas, ops));
+      let linked: Canvas | undefined;
+      const patches = this.history.take(canvas.id, command, (ops, entry) => {
+        if (!entry.linkedCanvasId) return this.keepsReferences(canvas, ops);
+        linked = this.getCanvas(entry.linkedCanvasId);
+        return this.canApplyMove(ops, entry);
+      });
       if (patches.length) {
-        this.applyHistory(canvas, patches);
+        if (linked) {
+          const changed = new Set(patches.map((op) => op.id));
+          this.history.prune(linked.id, (op) => changed.has(op.id));
+        }
+        this.applyHistory(linked ? [canvas, linked] : [canvas], patches);
         return;
       }
     }
@@ -586,7 +623,7 @@ export class WorkspaceStore {
     return !graphError(nodes, true);
   }
 
-  private applyHistory(canvas: Canvas, patches: PatchOp[]) {
+  private applyHistory(canvases: Canvas[], patches: PatchOp[]) {
     const { document, interaction } = this.state;
     this.state = {
       ...this.state,
@@ -602,7 +639,7 @@ export class WorkspaceStore {
         document,
       ),
     };
-    if (patches.length) this.applyPatches(patches, [canvas]);
+    if (patches.length) this.applyPatches(patches, canvases);
     else this.emit();
   }
 
@@ -632,7 +669,8 @@ export class WorkspaceStore {
       seq: retry?.seq ?? workspace.nextSeq,
       createdAt: retry?.createdAt ?? new Date().toISOString(),
       question,
-      answer: '',
+      // 新内容到来之前一直保留上次的部分回答，重试失败或中途退出都不会丢。
+      answer: retry?.answer ?? '',
       status: 'streaming',
       imageAssetIds: images.length ? images : undefined,
     };
@@ -641,6 +679,7 @@ export class WorkspaceStore {
       turnId: turn.id,
       status: 'streaming',
       streamingAnswer: '',
+      previousAnswer: retry?.answer,
       abortController: new AbortController(),
     };
     const nextWorkspace = {
@@ -758,11 +797,10 @@ export class WorkspaceStore {
       this.runCheckpoints.delete(nodeId);
       delete runsByNodeId[nodeId];
     }
+    const answer = run.streamingAnswer || (status === 'answered' ? '' : (run.previousAnswer ?? ''));
     const value = {
       ...node,
-      turns: node.turns.map((turn) =>
-        turn.id === run.turnId ? { ...turn, status, error, answer: run.streamingAnswer } : turn,
-      ),
+      turns: node.turns.map((turn) => (turn.id === run.turnId ? { ...turn, status, error, answer } : turn)),
     };
     this.canvasRows.clear();
     this.state = {

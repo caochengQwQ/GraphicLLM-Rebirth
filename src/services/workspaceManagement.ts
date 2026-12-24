@@ -5,7 +5,8 @@ import { restoreNode } from './migrations';
 export type WorkspaceBackup = {
   id: string;
   createdAt: string;
-  records: Omit<WorkspaceRecords, 'drafts'>;
+  /** 旧版本的备份没有草稿。 */
+  records: Omit<WorkspaceRecords, 'drafts'> & Partial<Pick<WorkspaceRecords, 'drafts'>>;
   /** 修复前的原始记录，不能直接恢复，只能导出。 */
   damaged?: boolean;
 };
@@ -40,6 +41,6 @@ export function recordsFromBackup(backup: WorkspaceBackup): WorkspaceRecords {
     ...backup.records,
     workspace: { ...backup.records.workspace, updatedAt: new Date().toISOString() },
     nodes: backup.records.nodes.map(restoreNode),
-    drafts: [],
+    drafts: backup.records.drafts ?? [],
   };
 }

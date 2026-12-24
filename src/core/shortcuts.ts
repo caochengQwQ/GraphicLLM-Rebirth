@@ -1,6 +1,8 @@
 import type { FocusScope } from './types';
 
 export type AppShortcut = 'newTab' | 'closeTab' | 'reopenTab' | 'undo' | 'redo' | 'save' | 'find' | 'search';
+/** 只由桌面版菜单触发。 */
+export type MenuCommand = AppShortcut | 'selectAll';
 export function shortcutFor(
   event: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'isComposing'>,
 ): AppShortcut | undefined {

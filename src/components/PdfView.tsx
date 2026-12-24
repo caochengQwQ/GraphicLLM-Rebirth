@@ -4,10 +4,15 @@ import {
   type PdfDocumentObject,
   type PdfErrorReason,
   type PdfPageObject,
-  type PdfTextRectObject,
 } from '@embedpdf/models';
 import { RotateCw, Minus, Plus, LoaderCircle } from 'lucide-react';
-import { ensurePdfManifest, pdfEngine, openPdf } from '../services/pdf';
+import {
+  ensurePdfManifest,
+  pdfEngine,
+  openPdf,
+  pdfTextFragments,
+  type PdfTextFragment,
+} from '../services/pdf';
 import { getAsset } from '../services/persistence';
 import { pageAtOffset, useReadingPosition, transferredPdfTop } from '../services/readingPosition';
 import { uid, type GraphNode, type NodeViewState, type SourceSelection } from '../core/types';
@@ -55,7 +60,7 @@ export const PdfPage = memo(
     const frame = useRef<HTMLDivElement>(null);
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const [near, setNear] = useState(false);
-    const [text, setText] = useState<PdfTextRectObject[]>([]);
+    const [text, setText] = useState<PdfTextFragment[]>([]);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
     const { rotation, scale, width, height, frameWidth, frameHeight } = pageGeometry(node, view, page);
@@ -90,19 +95,19 @@ export const PdfPage = memo(
             rotation: 0,
             withAnnotations: true,
           });
-          const rectangles = engine.getPageTextRects(doc, page);
+          const runs = engine.getPageTextRuns(doc, page);
           aborters.push(
             (reason) => render.abort(reason),
-            (reason) => rectangles.abort(reason),
+            (reason) => runs.abort(reason),
           );
-          const [blob, fragments] = await Promise.all([render.toPromise(), rectangles.toPromise()]);
+          const [blob, content] = await Promise.all([render.toPromise(), runs.toPromise()]);
           if (cancelled) return;
           const image = await createImageBitmap(blob);
           if (!cancelled) {
             canvas.width = image.width;
             canvas.height = image.height;
             canvas.getContext('2d')?.drawImage(image, 0, 0);
-            setText(fragments);
+            setText(pdfTextFragments(content.runs));
             setLoading(false);
             requestAnimationFrame(() =>
               canvas.dispatchEvent(new Event('graphicllm:geometry', { bubbles: true })),
@@ -154,23 +159,22 @@ export const PdfPage = memo(
               <span
                 key={i}
                 style={{
-                  left: fragment.rect.origin.x * scale,
-                  top: fragment.rect.origin.y * scale,
-                  width: fragment.rect.size.width * scale,
-                  height: fragment.rect.size.height * scale,
-                  fontSize: Math.max(12, fragment.font.size * scale),
-                  lineHeight: `${fragment.rect.size.height * scale}px`,
+                  left: fragment.x * scale,
+                  top: fragment.y * scale,
+                  width: fragment.width * scale,
+                  height: fragment.height * scale,
+                  fontSize: Math.max(12, fragment.fontSize * scale),
+                  lineHeight: `${fragment.height * scale}px`,
                 }}
                 ref={(el) => {
                   if (el) {
                     el.style.transform = '';
                     const natural = el.scrollWidth;
-                    if (natural)
-                      el.style.transform = `scaleX(${(fragment.rect.size.width * scale) / natural})`;
+                    if (natural) el.style.transform = `scaleX(${(fragment.width * scale) / natural})`;
                   }
                 }}
               >
-                {fragment.content}
+                {fragment.text}
               </span>
             ))}
           </div>

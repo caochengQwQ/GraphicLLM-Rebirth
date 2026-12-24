@@ -5,7 +5,7 @@ import { executeHistoryCommand, store } from '../../core/store';
 import { bounds } from '../../core/geometry';
 import { READING_PAGE_WIDTH } from '../../core/reading';
 import type { Canvas, GraphNode, InputSource, Point, ReadingViewState } from '../../core/types';
-import { persistSelectionSources, regionSource, textAtPoint } from '../../services/selection';
+import { persistSelectionSources, regionSource, selectAllText, textAtPoint } from '../../services/selection';
 import { PenOptions } from '../PenOptions';
 import { NodeSearch } from '../NodeSearch';
 import type { PenSettings } from '../PenOptions';
@@ -146,6 +146,11 @@ export function ReadingView({
         if (event.key === '-') {
           event.preventDefault();
           cur.view.manual(cur.zoom / 1.15);
+          return;
+        }
+        if (event.key.toLowerCase() === 'a' && resolveFocusScope(event.target) !== 'input') {
+          event.preventDefault();
+          selectAllText(cur.view.scroll.current ?? undefined);
           return;
         }
         if (event.key === '0') {
@@ -371,7 +376,13 @@ export function ReadingView({
                   if (tapped) closeLoose();
                 }}
               >
-                <ReadingPaper zoom={zoom} doc={doc} scroll={scroll} readOnly={readOnly} />
+                <ReadingPaper
+                  zoom={zoom}
+                  doc={doc}
+                  scroll={scroll}
+                  readOnly={readOnly}
+                  rotation={canvas.view.nodes[doc.id]?.rotation ?? 0}
+                />
                 <ReadingHighlights
                   anchors={anchors}
                   pins={reading.pins}

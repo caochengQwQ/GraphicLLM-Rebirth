@@ -43,5 +43,13 @@ export function useArchive({ nodesById, canvasesById }: GraphDocument, navigatio
     row?.scrollIntoView({ block: 'center' });
     row?.focus({ preventScroll: true });
   }, [page, archiveTarget]);
-  return { openArchive, archiveSearch, setArchiveSearch, archiveCanvas, setArchiveCanvas, filteredArchives };
+  return {
+    openArchive,
+    archiveSearch,
+    setArchiveSearch,
+    archiveCanvas,
+    setArchiveCanvas,
+    filteredArchives,
+    hasArchives: archives.length > 0,
+  };
 }

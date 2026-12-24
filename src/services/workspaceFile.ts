@@ -83,7 +83,12 @@ export async function readWorkspaceFile(file: File): Promise<WorkspaceData> {
     });
     assert(entries['workspace.json'], '缺少工作区清单。');
   }
-  const bundle = JSON.parse(entries ? strFromU8(entries['workspace.json']) : strFromU8(bytes));
+  let bundle;
+  try {
+    bundle = JSON.parse(strFromU8(entries ? entries['workspace.json'] : bytes));
+  } catch {
+    throw new Error('这个文件不是有效的 GraphicLLM 工作区，或内容不完整。');
+  }
   assert(bundle?.format === 'graphicllm' && Array.isArray(bundle.assets));
   if (bundle.version === 2) {
     assert(entries, '缺少工作区清单。');

@@ -1,4 +1,6 @@
 import { expect, it, vi } from 'vitest';
+import { strFromU8, unzipSync } from 'fflate';
+import { scopedWorkspace } from '../../src/services/workspaceExport';
 import { workspaceFixture } from '../fixtures/workspace';
 import { WorkspaceStore } from '../../src/core/store';
 import { closeTab, newTab, reopenTab } from '../../src/core/tabs';
@@ -13,6 +15,7 @@ import {
   readWorkspaceFile,
   type ImportMode,
 } from '../../src/services/workspaceFile';
+import { recordsFromBackup } from '../../src/services/workspaceManagement';
 import { validateRecords } from '../../src/services/workspaceRecords';
 
 function fixture() {
@@ -71,9 +74,14 @@ it('keeps cross-canvas sources as frozen blocks with the original IDs and seq wi
     { id: doc.id },
   ]);
   expect(moved.target.nodes[0].id).toBe(doc.id);
-  store.replaceCanvases([moved.source!, moved.target]);
+  store.moveBetweenCanvases(moved.source!, moved.target);
   expect(store.get().document.nodesById[doc.id].canvasId).toBe(target.id);
-  expect(store.canUndo()).toBe(false);
+  store.browseCanvas(target.id);
+  store.executeHistoryCommand('undo');
+  expect(store.getCanvas(source.id)?.nodes).toEqual(source.nodes);
+  expect(store.getCanvas(target.id)?.nodes).toHaveLength(0);
+  store.executeHistoryCommand('redo');
+  expect(store.get().document.nodesById[doc.id].canvasId).toBe(target.id);
 });
 
 it('moves objects in place for a same-canvas cut and rejects malformed clipboard data', () => {
@@ -226,4 +234,25 @@ it('remaps reading view IDs across open, merge, replace imports and duplicateWor
   expect(copy.viewStates[0].reading?.pins).toEqual({ [copy.nodes[2].id]: 2 });
   expect(copy.viewStates[0].reading?.open).toEqual([copy.nodes[2].id]);
   expect(copy.viewStates[0].reading?.free).toEqual({ [copy.nodes[2].id]: { x: 24, y: 48 } });
+});
+
+it('导出的 .gllm 不带未发送的草稿，本地副本和备份保留草稿', async () => {
+  const records = {
+    ...workspaceFixture(),
+    drafts: [
+      { nodeId: 'branch', text: '还没发送', imageAssetIds: ['a'.repeat(64)], updatedAt: '2026-12-23' },
+    ],
+  };
+  const file = await encodeWorkspace(records);
+  const [json] = Object.values(unzipSync(new Uint8Array(await file.arrayBuffer())));
+  expect(strFromU8(json)).not.toContain('还没发送');
+  expect((await readWorkspaceFile(new File([file], '导出.gllm'))).drafts).toEqual([]);
+  expect(scopedWorkspace(records, 'canvas', []).drafts).toEqual([]);
+
+  expect(duplicateWorkspace(records).drafts).toMatchObject([{ text: '还没发送' }]);
+  const backup = { id: 'backup', createdAt: '2026-12-23', records };
+  expect(recordsFromBackup(backup).drafts).toMatchObject([{ text: '还没发送' }]);
+  const { drafts: _, ...legacy } = records;
+  expect(recordsFromBackup({ ...backup, records: legacy }).drafts).toEqual([]);
+  await expect(readWorkspaceFile(new File(['普通文字'], '坏.json'))).rejects.toThrow('不是有效的');
 });

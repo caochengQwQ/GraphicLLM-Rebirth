@@ -74,7 +74,8 @@ export function referenceQuestionPlacement(
     preferred,
     size,
   );
-  if (vacancy) return { at: vacancy, ...size, viewport };
+  if (vacancy)
+    return { at: vacancy, ...size, viewport: revealInViewport(viewport, area, { ...vacancy, ...size }) };
   const expanded = {
     x: side ? visible.x - visible.width : preferred.x,
     y: visible.y - visible.height,

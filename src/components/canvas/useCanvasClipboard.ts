@@ -1,4 +1,5 @@
 import { useRef } from 'react';
+import { contains } from '../../core/geometry';
 import { inkGeometry } from '../../core/ink';
 import { modalOpen, resolveFocusScope } from '../../core/shortcuts';
 import { store } from '../../core/store';
@@ -13,7 +14,7 @@ import {
   type NodeClipboard,
 } from '../../services/nodeClipboard';
 import { getAsset, referencedAssets } from '../../services/persistence';
-import type { DockingView } from './useDockingView';
+import { cardArea, type DockingView } from './useDockingView';
 
 export function useCanvasClipboard(
   view: DockingView,
@@ -25,6 +26,9 @@ export function useCanvasClipboard(
   },
 ) {
   const sequence = useRef({ id: '', count: 0 });
+  const pointer = useRef<Point | undefined>(undefined);
+  const menuPoint = useRef<Point | undefined>(undefined);
+  const copiedText = useRef<string | undefined>(undefined);
   const canvasId = view.canvas.id;
 
   const applyPaste = async (payload: NodeClipboard, at?: Point) => {
@@ -59,7 +63,7 @@ export function useCanvasClipboard(
       moving,
       store.getCanvas(payload.sourceCanvasId),
     );
-    if (result.source) store.replaceCanvases([result.source, result.target]);
+    if (result.source) store.moveBetweenCanvases(result.source, result.target);
     else store.canvas(canvasId, () => result.target, result.moved ? 'Move objects' : 'Paste objects');
     if (!result.moved) {
       const drafts = store.get().draftsByNodeId;
@@ -108,10 +112,9 @@ export function useCanvasClipboard(
     if (!payload.nodes.length && !payload.ink.length) return;
     try {
       event.clipboardData.setData(NODE_CLIPBOARD_TYPE, JSON.stringify(payload));
-      event.clipboardData.setData(
-        'text/plain',
-        payload.nodes.map((node) => `${node.title}\n${nodeText(node)}`).join('\n\n'),
-      );
+      const text = payload.nodes.map((node) => `${node.title}\n${nodeText(node)}`).join('\n\n');
+      event.clipboardData.setData('text/plain', text);
+      copiedText.current = text;
     } catch (error) {
       options.onToast((error as Error).message);
       return;
@@ -134,7 +137,43 @@ export function useCanvasClipboard(
     return applyPaste(payload);
   };
 
+  /** 贴在画布上最后一次点击的位置；那里已不在视野内时，贴在可见区域左上角。 */
+  const pastePoint = () => {
+    const area = cardArea(view);
+    const v = view.view().viewport;
+    const at = pointer.current;
+    const screen = at && { x: at.x * v.zoom + v.x, y: at.y * v.zoom + v.y };
+    if (at && screen && contains(area, screen)) return at;
+    return { x: (area.x - v.x) / v.zoom, y: (area.y - v.y) / v.zoom };
+  };
+
+  const canPaste = () =>
+    !!(window.graphicllmDesktop || clipboardState.get() || navigator.clipboard?.readText);
+
+  /** 菜单粘贴和快捷键一样以系统剪贴板为准，不能只看应用内上次复制的卡片。 */
+  const pasteAt = async (at: Point) => {
+    view.root.current?.focus({ preventScroll: true });
+    if (window.graphicllmDesktop) {
+      menuPoint.current = at;
+      window.graphicllmDesktop.edit('paste');
+      return;
+    }
+    const payload = clipboardState.get();
+    let text: string;
+    try {
+      text = await navigator.clipboard.readText();
+    } catch {
+      if (payload) await applyPaste(payload, at);
+      else options.onToast('无法读取剪贴板，请在画布上使用 ⌘/Ctrl+V。');
+      return;
+    }
+    if (payload && text === copiedText.current) await applyPaste(payload, at);
+    else if (text.trim()) options.onPasteContent(text, at);
+  };
+
   const paste = (event: ClipboardEvent) => {
+    const chosen = menuPoint.current;
+    menuPoint.current = undefined;
     if (modalOpen() || store.get().interaction.readOnly || scope() === 'input' || !event.clipboardData)
       return;
     const data = event.clipboardData;
@@ -153,16 +192,19 @@ export function useCanvasClipboard(
         options.onToast((error as Error).message);
         return;
       }
-      void applyPaste(payload);
+      void applyPaste(payload, chosen);
     } else {
-      const v = view.view().viewport;
-      const at = { x: (view.dock.insets.left + 80 - v.x) / v.zoom, y: (130 - v.y) / v.zoom };
+      const at = chosen ?? pastePoint();
       if (files.length) options.onPasteFiles(files, at);
       else options.onPasteContent(text, at);
     }
   };
 
-  return { applyPaste, copy, paste, duplicate };
+  const rememberPoint = (client: Point) => {
+    pointer.current = view.toWorld(client);
+  };
+
+  return { copy, paste, pasteAt, canPaste, rememberPoint, duplicate };
 }
 
 export type CanvasClipboard = ReturnType<typeof useCanvasClipboard>;

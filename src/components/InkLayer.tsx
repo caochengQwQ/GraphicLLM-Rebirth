@@ -1,6 +1,7 @@
-import { forwardRef, useImperativeHandle, useLayoutEffect, useRef } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef } from 'react';
 import type { Canvas, InkPoint, InkStroke, Point, Rect } from '../core/types';
 import { DocumentInk } from './DocumentInk';
+import { dockLayout } from '../core/docking';
 import { bounds } from '../core/geometry';
 import { drawInk, inkGeometry, inkPath, segments } from '../core/ink';
 import { DEFAULT_INK_COLOR, SELECTED_INK_COLOR } from '../core/inkColors';
@@ -61,6 +62,18 @@ export const InkLayer = forwardRef<InkLayerHandle, Props>(function InkLayer(prop
       ...edits.current.replacements,
     ];
     const marked = new Set(selected);
+    // 停靠栏盖住的画布笔迹不能画到正文上。写在停靠文档里的笔迹由文档自己绘制。
+    const { insets } = dockLayout(canvas, width, height);
+    const { viewport } = canvas.view;
+    context.save();
+    context.beginPath();
+    context.rect(
+      (insets.left - viewport.x) / viewport.zoom,
+      (insets.top - viewport.y) / viewport.zoom,
+      Math.max(0, width - insets.left - insets.right) / viewport.zoom,
+      Math.max(0, height - insets.top - insets.bottom) / viewport.zoom,
+    );
+    context.clip();
     if (refreshDocuments) documents.current.sync(visible, geometry, canvas.view.viewport.zoom, marked);
     const corners: Point[] = [];
     for (const stroke of visible) {
@@ -80,6 +93,7 @@ export const InkLayer = forwardRef<InkLayerHandle, Props>(function InkLayer(prop
         }
       }
     }
+    context.restore();
     if (corners.length) {
       const rect = bounds(corners);
       const zoom = canvas.view.viewport.zoom;
@@ -173,13 +187,15 @@ export const InkLayer = forwardRef<InkLayerHandle, Props>(function InkLayer(prop
     props.height,
   ]);
 
-  useLayoutEffect(() => {
+  // 父级的 ref 在子组件的 layout effect 之后才挂上，这里不能用 useLayoutEffect，否则监听永远不会注册。
+  useEffect(() => {
     const root = props.root.current;
     if (!root) return;
     const scroll = () => {
       if (latest.current.selected.length) paint();
     };
     const refresh = () => paint();
+    refresh();
     root.addEventListener('graphicllm:geometry', refresh);
     root.addEventListener('scroll', scroll, true);
     return () => {

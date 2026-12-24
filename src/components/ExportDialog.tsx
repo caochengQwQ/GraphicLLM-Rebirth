@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { flushSync } from 'react-dom';
-import { FileCode, FileText, Image, Printer } from 'lucide-react';
+import { FileCode, FileText, Image, LoaderCircle, Printer } from 'lucide-react';
 import { type CanvasBackground } from '../services/canvasImage';
 import { type ExportScope } from '../services/workspaceExport';
 import { Dialog } from './Dialogs';
@@ -60,6 +60,7 @@ export function ExportDialog({
               });
             }}
           >
+            {busy && <LoaderCircle className="spin" size={16} role="status" aria-label="处理中" />}
             导出
           </button>
         </>

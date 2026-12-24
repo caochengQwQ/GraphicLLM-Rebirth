@@ -35,6 +35,24 @@ export function useReadingPosition(
   }, [ref, ready]);
 }
 
+/** 改变卡片宽度会重新折行。以可见区顶部的段落为准，让它在改变前后停在同一高度。 */
+export function keepReadingPosition(pane: HTMLElement | null, change: () => void) {
+  if (!pane || pane.scrollTop < 1 || pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 24)
+    return change();
+  const { top } = pane.getBoundingClientRect();
+  const block = [
+    ...pane.querySelectorAll<HTMLElement>(
+      ':is(.question-text,.node-content) :is(p,li,h1,h2,h3,h4,h5,h6,pre,tr)',
+    ),
+  ].find((element) => element.getBoundingClientRect().bottom > top + 1);
+  if (!block) return change();
+  const offset = block.getBoundingClientRect().top - top;
+  change();
+  const rect = pane.getBoundingClientRect();
+  const scale = rect.height / pane.offsetHeight;
+  pane.scrollTop += (block.getBoundingClientRect().top - rect.top - offset) / scale;
+}
+
 export function pageAtOffset(tops: readonly number[], offset: number) {
   let low = 0;
   let high = tops.length;

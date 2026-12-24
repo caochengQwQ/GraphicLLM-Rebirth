@@ -48,6 +48,17 @@ const inBorder = (rect: DOMRect, client: Point) =>
     Math.abs(rect.bottom - client.y),
   ) <= 6;
 
+/** 滚动条属于滚动容器自身，按住它时不能拖动卡片或框选内容。 */
+const onScrollbar = (target: Element, client: Point) => {
+  if (!(target instanceof HTMLElement) || !target.matches('.node-scroll,.pdf-scroll')) return false;
+  const rect = target.getBoundingClientRect();
+  const scale = rect.width / target.offsetWidth;
+  return (
+    client.x > rect.left + (target.clientLeft + target.clientWidth) * scale ||
+    client.y > rect.top + (target.clientTop + target.clientHeight) * scale
+  );
+};
+
 export function usePointerRouter({
   view,
   selection,
@@ -322,7 +333,7 @@ export function usePointerRouter({
         return;
       }
     }
-    if (target.closest('button,input,textarea,a,.node-menu')) return;
+    if (target.closest('button,input,textarea,a,.node-menu') || onScrollbar(target, client)) return;
 
     const scroll = target.closest<HTMLElement>('.node-scroll,.pdf-scroll');
     // 只在空白处短按后加点。移动则沿用画布平移，双指缩放会取消此次操作。

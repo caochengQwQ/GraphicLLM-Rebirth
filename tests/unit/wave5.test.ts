@@ -180,3 +180,17 @@ it('permanently deletes a closed canvas and writes all corresponding row deletio
   expect(store.canUndo()).toBe(false);
   expect(validateRecords(store.records()).canvases).toHaveLength(1);
 });
+
+it('keeps line breaks and indentation of plain-text documents in Markdown exports', () => {
+  const records = workspaceFixture();
+  const [source] = records.nodes;
+  const render = (content: string) => {
+    source.documentFormat = 'text';
+    source.content = content;
+    return markdownExport(exportContent(records, 'selection', [source.id]), new Map(), (hash) => hash);
+  };
+  expect(render('{\n  "a": {\n    "b": "```"\n  }\n}')).toContain(
+    '````\n{\n  "a": {\n    "b": "```"\n  }\n}\n````',
+  );
+  expect(render('first\nsecond\n\nthird')).toMatch(/first(?: {2}|\\)\nsecond\n\nthird/);
+});

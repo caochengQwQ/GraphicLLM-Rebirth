@@ -1,6 +1,7 @@
 import {
   autoUpdate,
   flip,
+  FloatingFocusManager,
   FloatingPortal,
   offset,
   shift,
@@ -87,17 +88,20 @@ export function FloatingMenu({
   if (!open) return null;
   return (
     <FloatingPortal>
-      <div
-        {...getFloatingProps()}
-        ref={refs.setFloating}
-        style={floatingStyles}
-        className={`floating-menu ${className}`}
-        role="menu"
-        aria-label={label}
-        data-controls
-      >
-        {children}
-      </div>
+      {/* 菜单渲染在页面末尾，要把它接到触发按钮之后，Tab 才能直接进入。 */}
+      <FloatingFocusManager context={context} modal={false} initialFocus={-1} returnFocus={false}>
+        <div
+          {...getFloatingProps()}
+          ref={refs.setFloating}
+          style={floatingStyles}
+          className={`floating-menu ${className}`}
+          role="menu"
+          aria-label={label}
+          data-controls
+        >
+          {children}
+        </div>
+      </FloatingFocusManager>
     </FloatingPortal>
   );
 }

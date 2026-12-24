@@ -125,7 +125,7 @@ function perform([name, a, b]: Step, clipboard: { value?: NodeClipboard }) {
       const moving = store.get().interaction.cutState?.clipboardId === copied.id;
       const origin = store.getCanvas(copied.sourceCanvasId);
       const result = pasteNodes(copied, canvas, pasteOffset(copied), moving, origin);
-      if (result.source) store.replaceCanvases([result.source, result.target]);
+      if (result.source) store.moveBetweenCanvases(result.source, result.target);
       else store.canvas(canvasId, () => result.target);
       return store.interact({ cutState: undefined });
     }

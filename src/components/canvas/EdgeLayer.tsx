@@ -855,6 +855,28 @@ export function EdgeLayer({
   );
 }
 
+/** 连线画在卡片上层，但不能抢走它下面的输入框和按钮。 */
+function controlUnder(event: PointerEvent) {
+  const below = document
+    .elementsFromPoint(event.clientX, event.clientY)
+    .find((element) => !element.closest('.edges-layer'));
+  return below?.closest<HTMLElement>('.node-window :is(textarea,input,button,a)');
+}
+
+/** 指针移到控件上方时让连线不再接收指针，离开控件后恢复，这样光标定位和划选都由控件处理。 */
+function yieldToControl(event: PointerEvent<SVGPathElement>) {
+  const control = event.buttons ? undefined : controlUnder(event);
+  if (!control) return;
+  const path = event.currentTarget;
+  path.style.pointerEvents = 'none';
+  const restore = (next: globalThis.PointerEvent) => {
+    if (next.buttons || control.contains(next.target as Node)) return;
+    path.style.pointerEvents = '';
+    window.removeEventListener('pointermove', restore, true);
+  };
+  window.addEventListener('pointermove', restore, true);
+}
+
 export function EdgeStroke({
   d,
   dashed,
@@ -875,6 +897,7 @@ export function EdgeStroke({
   onDoubleClick: (event: MouseEvent) => void;
 }) {
   const id = useId();
+  const handed = useRef(false);
   const maskId = occluders.length ? `edge-mask-${id}` : undefined;
   return (
     <>
@@ -908,8 +931,22 @@ export function EdgeStroke({
           className="edge-hit-path"
           data-controls
           vectorEffect="non-scaling-stroke"
-          onPointerDown={onPointerDown}
-          onClick={onClick}
+          onPointerMove={yieldToControl}
+          onPointerDown={(event) => {
+            // 触摸没有悬停阶段，按下时直接转交。
+            const control = controlUnder(event);
+            if (!control) return onPointerDown?.(event);
+            event.preventDefault();
+            event.stopPropagation();
+            handed.current = true;
+            if (control.matches('textarea,input')) control.focus({ preventScroll: true });
+            else control.click();
+          }}
+          onClick={(event) => {
+            if (handed.current && event.detail) event.stopPropagation();
+            else onClick(event);
+            handed.current = false;
+          }}
           onDoubleClick={onDoubleClick}
         />
       )}

@@ -3,6 +3,7 @@ import {
   type PdfBookmarkObject,
   type PdfDocumentObject,
   type PdfEngine,
+  type PdfTextRun,
 } from '@embedpdf/models';
 import wasmUrl from '@embedpdf/pdfium/pdfium.wasm?url';
 import {
@@ -26,6 +27,38 @@ export async function openPdf(id: string, data: Blob): Promise<PdfDocumentObject
     .openDocumentBuffer({ id, content: await data.arrayBuffer() }, { normalizeRotation: true })
     .toPromise();
 }
+export type PdfTextFragment = Rect & { text: string; fontSize: number };
+
+/**
+ * 有些 PDF（例如 Chromium 打印生成的）逐字存放文字。把同一行相邻的字拼回一段，划词和搜索才能按词句工作。
+ * 不用 getPageTextRects：它会把缓冲区里的残留字符一起返回。
+ */
+export function pdfTextFragments(runs: PdfTextRun[]): PdfTextFragment[] {
+  const fragments: PdfTextFragment[] = [];
+  let lineEnded = true;
+  for (const run of runs) {
+    const text = run.text.replace(/[\r\n]+/g, '');
+    const { x, y } = run.rect.origin;
+    const { width, height } = run.rect.size;
+    const last = fragments.at(-1);
+    const gap = last && x - (last.x + last.width);
+    const sameLine =
+      last &&
+      !lineEnded &&
+      Math.abs(last.y + last.height / 2 - y - height / 2) < Math.min(last.height, height) / 2 &&
+      Math.max(last.fontSize, run.fontSize) < Math.min(last.fontSize, run.fontSize) * 1.5;
+    if (sameLine && gap! > -run.fontSize / 2 && gap! < run.fontSize) {
+      const top = Math.min(last.y, y);
+      last.height = Math.max(last.y + last.height, y + height) - top;
+      last.y = top;
+      last.width = Math.max(last.x + last.width, x + width) - last.x;
+      last.text += text;
+    } else if (text.trim()) fragments.push({ x, y, width, height, text, fontSize: run.fontSize });
+    lineEnded = /[\r\n]$/.test(run.text);
+  }
+  return fragments;
+}
+
 async function withPdf<T>(
   hash: string,
   use: (engine: PdfEngine<Blob>, doc: PdfDocumentObject) => Promise<T>,

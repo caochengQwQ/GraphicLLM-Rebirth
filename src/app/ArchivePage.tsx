@@ -16,7 +16,8 @@ export function ArchivePage({
   removeNodes: (ids: string[], canvasId: string) => void;
   locateArchivedNode: (canvasId: string, nodeId: string) => void;
 }) {
-  const { archiveSearch, setArchiveSearch, archiveCanvas, setArchiveCanvas, filteredArchives } = archive;
+  const { archiveSearch, setArchiveSearch, archiveCanvas, setArchiveCanvas, filteredArchives, hasArchives } =
+    archive;
   const drafts = store.get().draftsByNodeId;
   return (
     <div className="archive-page">
@@ -92,7 +93,9 @@ export function ArchivePage({
           </div>
         ))}
       </div>
-      {!filteredArchives.length && <p className="archive-empty">暂无归档</p>}
+      {!filteredArchives.length && (
+        <p className="archive-empty">{hasArchives ? '没有匹配的归档' : '暂无归档'}</p>
+      )}
     </div>
   );
 }

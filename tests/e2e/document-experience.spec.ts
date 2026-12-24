@@ -1,0 +1,303 @@
+import { expect, test, type Page } from '@playwright/test';
+import { makeNode, type GraphNode, type InkStroke } from '../../src/core/types';
+import { multipagePdf, samplePdf } from '../fixtures/pdf';
+import { workspaceFixture } from '../fixtures/workspace';
+import { configureModel } from '../helpers/model';
+import { loadReadingWorkspace, readingState } from '../helpers/reading';
+
+// 默认会隐藏滚动条，无法覆盖“按住滚动条拖动”。
+test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
+
+const paragraphs = Array.from({ length: 60 }, (_, index) => `Paragraph ${index} of the notes.`).join('\n\n');
+const doc = (id: string, x: number, y: number, extra: Partial<GraphNode> = {}): GraphNode => ({
+  ...makeNode('document', { x, y }, id),
+  id,
+  content: paragraphs,
+  ...extra,
+});
+const turn = (answer: string, extra: Partial<GraphNode['turns'][number]> = {}) => ({
+  id: 'turn',
+  seq: 0,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  status: 'answered' as const,
+  question: 'Question',
+  answer,
+  ...extra,
+});
+
+async function load(
+  page: Page,
+  nodes: GraphNode[],
+  { ink = [], dock }: { ink?: Omit<InkStroke, 'canvasId'>[]; dock?: { left?: string } } = {},
+) {
+  const records = workspaceFixture();
+  const canvasId = records.workspace.activeCanvasId;
+  let seq = 1;
+  records.nodes = nodes.map((node) => ({
+    ...node,
+    canvasId,
+    seq: seq++,
+    turns: node.turns.map((item) => ({ ...item, seq: seq++ })),
+  }));
+  records.workspace.nextSeq = seq;
+  records.ink = ink.map((stroke) => ({ ...stroke, canvasId }));
+  records.viewStates[0].viewport = { x: 0, y: 0, zoom: 1 };
+  if (dock) records.viewStates[0].dock = { ...records.viewStates[0].dock, ...dock };
+  await loadReadingWorkspace(page, records);
+}
+const card = (page: Page, id: string) => page.locator(`[data-node-id="${id}"]`);
+const box = async (locator: ReturnType<Page['locator']>) => (await locator.boundingBox())!;
+const selectedText = (page: Page) => page.evaluate(() => window.getSelection()!.toString());
+
+async function importPdf(page: Page, buffer: Buffer) {
+  await page.goto('/');
+  await page.getByRole('button', { name: '导入文档', exact: true }).click();
+  await page
+    .locator('dialog input[type=file]')
+    .setInputFiles({ name: 'paper.pdf', mimeType: 'application/pdf', buffer });
+  const pdf = page.locator('[data-kind=document]');
+  await expect(pdf.locator('.pdf-text-layer span').first()).toBeAttached({ timeout: 25_000 });
+  return pdf;
+}
+
+test('重新打开后不用点击就能看到文档里的笔迹', async ({ page }) => {
+  const points = [0, 30, 60].map((x) => ({ x, y: 0, pressure: 0.5 }));
+  const anchor = {
+    kind: 'text' as const,
+    sourceId: 'notes',
+    blockIndex: 0,
+    charStart: 0,
+    charEnd: 9,
+    offsetPx: { x: 0, y: 10 },
+  };
+  await load(page, [doc('notes', 60, 60)], {
+    ink: [{ id: 'mark', color: '#B42318', width: 3, points, anchor }],
+  });
+  await expect(card(page, 'notes').locator('.document-ink path[data-ink-id="mark"]')).toBeAttached();
+});
+
+test('画布笔迹不会画到停靠的正文上', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await load(page, [doc('notes', 60, 60)], {
+    ink: [
+      {
+        id: 'line',
+        color: '#B42318',
+        width: 6,
+        points: Array.from({ length: 60 }, (_, index) => ({ x: 20 + index * 19, y: 300, pressure: 0.5 })),
+      },
+    ],
+    dock: { left: 'notes' },
+  });
+  const edge = await box(card(page, 'notes'));
+  const painted = () =>
+    page.evaluate((right) => {
+      const layer = document.querySelector<HTMLCanvasElement>('.ink-layer canvas')!;
+      const bounds = layer.getBoundingClientRect();
+      const ratio = layer.width / bounds.width;
+      const { data } = layer.getContext('2d')!.getImageData(0, Math.round(300 * ratio), layer.width, 1);
+      const columns = Array.from({ length: layer.width }, (_, x) => x).filter((x) => data[x * 4 + 3]);
+      return { over: columns.some((x) => x / ratio + bounds.x < right - 4), beside: columns.length > 0 };
+    }, edge.x + edge.width);
+  await expect.poll(painted).toEqual({ over: false, beside: true });
+});
+
+test('分屏时方向键和全选作用于正在读的正文', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await load(page, [doc('notes', 60, 60), doc('other', 800, 80)], { dock: { left: 'notes' } });
+  const pane = card(page, 'notes').locator('.node-scroll');
+  const top = () => pane.evaluate((element) => element.scrollTop);
+  const { view } = (await readingState(page)).canvases[0];
+  await pane.getByText('Paragraph 2 of').click();
+  await page.keyboard.press('ArrowDown');
+  await expect.poll(top).toBe(60);
+  await page.keyboard.press('PageDown');
+  await expect.poll(top).toBeGreaterThan(400);
+  await page.keyboard.press('Home');
+  await expect.poll(top).toBe(0);
+
+  await page.keyboard.press('ControlOrMeta+a');
+  expect(await selectedText(page)).toContain('Paragraph 59 of');
+  await expect(page.locator('.node-selected')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  // 点回画布后，同样的按键又作用于画布。
+  const stage = await box(page.getByTestId('canvas'));
+  await page.mouse.click(stage.x + stage.width - 60, stage.y + stage.height - 160);
+  await page.keyboard.press('ControlOrMeta+a');
+  await expect(page.locator('.node-selected')).not.toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('ArrowDown');
+  await expect
+    .poll(async () => (await readingState(page)).canvases[0].view.viewport.y)
+    .not.toBe(view.viewport.y);
+  expect(await top()).toBe(0);
+});
+
+test('按住 PDF 滚动条拖动只滚动，不会框选提问', async ({ page }) => {
+  const pdf = await importPdf(page, multipagePdf());
+  // macOS 的滚动条默认浮在内容上、不占位置，这里换成 Windows 那种占位的样式。
+  await page.addStyleTag({
+    content:
+      '*{scrollbar-width:auto!important;scrollbar-color:auto!important}::-webkit-scrollbar{width:15px;height:15px}',
+  });
+  const pane = pdf.locator('.pdf-scroll');
+  const area = await box(pane);
+  const { bar, scale } = await pane.evaluate((element: HTMLElement) => ({
+    bar: element.offsetWidth - element.clientWidth,
+    scale: element.getBoundingClientRect().width / element.offsetWidth,
+  }));
+  expect(bar).toBeGreaterThan(5);
+  const x = area.x + area.width - (bar * scale) / 2;
+  await page.mouse.move(x, area.y + 30);
+  await page.mouse.down();
+  await page.mouse.move(x - 60, area.y + 160, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(() => pane.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+  await expect(page.getByText('引出提问', { exact: true })).toHaveCount(0);
+});
+
+test('打印生成的 PDF 能按词选择和搜索，引用里没有乱码', async ({ page, context }) => {
+  const maker = await context.newPage();
+  await maker.setContent(
+    '<h1>Fixture document</h1><p>Intro text 中文内容 mixed.</p><p>Marker GraphicLLM-fixture-B end</p>',
+  );
+  const buffer = await maker.pdf({ format: 'A4' });
+  await maker.close();
+  const pdf = await importPdf(page, buffer);
+  const spans = pdf.locator('.pdf-text-layer span');
+  await expect(spans).toHaveText([
+    'Fixture document',
+    'Intro text 中文内容 mixed.',
+    'Marker GraphicLLM-fixture-B end',
+  ]);
+
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.getByRole('combobox').fill('fixture-B');
+  await page.getByRole('option').first().click();
+  const highlight = page.locator('.node-search-highlights span[data-active=true]');
+  await expect(highlight).toHaveCount(1);
+  const [mark, line] = [await box(highlight), await box(spans.last())];
+  expect(mark.width).toBeLessThan(line.width / 2);
+  expect(mark.y + mark.height / 2).toBeGreaterThan(line.y);
+  expect(mark.y + mark.height / 2).toBeLessThan(line.y + line.height);
+
+  await spans.nth(1).evaluate((element) => window.getSelection()!.selectAllChildren(element));
+  await page.keyboard.press('ControlOrMeta+a');
+  const text = await selectedText(page);
+  expect(text).toContain('Fixture document');
+  expect(text).toContain('Marker GraphicLLM-fixture-B end');
+  expect(text).not.toMatch(/[^\P{C}\n]/u);
+});
+
+test('PDF 在卡片里旋转后，阅读视图保持同样的方向', async ({ page }) => {
+  const pdf = await importPdf(page, samplePdf());
+  await pdf.getByRole('button', { name: '旋转页面' }).click();
+  await pdf.locator('.node-menu-toggle').click();
+  await page.locator('.node-menu').getByText('阅读').click();
+  const frame = page.locator('.reading-paper [data-page-frame="0"]');
+  await expect(frame.locator('.pdf-text-layer span').first()).toBeAttached({ timeout: 25_000 });
+  const rect = await box(frame);
+  expect(rect.width).toBeGreaterThan(rect.height);
+});
+
+test('切换卡片尺寸后仍停在刚才读到的段落', async ({ page }) => {
+  const node: GraphNode = {
+    ...makeNode('dialog', { x: 60, y: 60 }, 'Long answer'),
+    id: 'long',
+    width: 680,
+    height: 600,
+    turns: [
+      turn(
+        Array.from(
+          { length: 30 },
+          (_, index) => `Section ${index}. ${'Some longer text here. '.repeat(14)}`,
+        ).join('\n\n'),
+      ),
+    ],
+  };
+  await load(page, [node]);
+  const pane = card(page, 'long').locator('.node-scroll');
+  const first = () =>
+    pane.evaluate((element) => {
+      const { top } = element.getBoundingClientRect();
+      return [...element.querySelectorAll('.node-content p')]
+        .find((item) => item.getBoundingClientRect().bottom > top + 1)!
+        .textContent!.split('.')[0];
+    });
+  await pane.evaluate((element) => {
+    const target = element.querySelectorAll('.node-content p')[12];
+    element.scrollTop += target.getBoundingClientRect().top - element.getBoundingClientRect().top;
+  });
+  expect(await first()).toBe('Section 12');
+  for (const size of ['S', 'L']) {
+    await card(page, 'long').getByRole('button', { name: size, exact: true }).click();
+    await expect.poll(first).toBe('Section 12');
+  }
+});
+
+test('回答里的单个换行显示为换行，硬换行不会多出空行', async ({ page }) => {
+  await load(page, [
+    {
+      ...makeNode('dialog', { x: 60, y: 60 }, 'Lines'),
+      id: 'lines',
+      turns: [turn('first\nsecond\n\nthird  \nfourth\n\nsingle')],
+    },
+  ]);
+  const heights = await card(page, 'lines')
+    .locator('.node-content p')
+    .evaluateAll((items) => items.map((item) => item.getBoundingClientRect().height));
+  expect(heights[0]).toBeCloseTo(heights[2] * 2, 0);
+  expect(heights[1]).toBeCloseTo(heights[2] * 2, 0);
+});
+
+test('等待回答时显示处理中，重试失败后保留上次的部分回答', async ({ page }) => {
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route('https://model.test/**', async (route) => {
+    await held;
+    await route.fulfill({
+      status: 400,
+      contentType: 'application/json',
+      body: '{"error":{"message":"bad"}}',
+    });
+  });
+  await load(page, [
+    {
+      ...makeNode('dialog', { x: 60, y: 60 }, 'Interrupted'),
+      id: 'broken',
+      turns: [turn('Partial answer so far.', { status: 'error', error: '已中断' })],
+    },
+  ]);
+  await configureModel(page, 'https://model.test/v1');
+  const dialog = card(page, 'broken');
+  await expect(dialog).toContainText('Partial answer so far.');
+  await dialog.getByRole('button', { name: '重试', exact: true }).click();
+  await expect(dialog.getByRole('status')).toHaveText('处理中');
+  release();
+  await expect(dialog.getByRole('button', { name: '重试', exact: true })).toBeVisible();
+  await expect(dialog).toContainText('Partial answer so far.');
+  await expect
+    .poll(async () => (await readingState(page)).canvases[0].nodes[0].turns[0])
+    .toMatchObject({ status: 'error', answer: 'Partial answer so far.' });
+});
+
+test('搜索摘要不显示 Markdown 标记，粘贴的内容用首行作标题', async ({ page }) => {
+  await load(page, [
+    doc('notes', 60, 60, { content: '## Heading\n\nSome **bold** words and `code` nearby.' }),
+  ]);
+  await page.getByTestId('canvas').focus();
+  await page.evaluate(() => {
+    const data = new DataTransfer();
+    data.setData('text/plain', '\n  First line of the clip\nsecond line');
+    document.activeElement!.dispatchEvent(
+      new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
+    );
+  });
+  await expect(page.locator('.node-heading strong', { hasText: 'First line of the clip' })).toBeVisible();
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.getByRole('combobox').fill('words');
+  await expect(page.getByRole('option').first().locator('.search-result-text > span')).toHaveText(
+    /Heading\s+Some bold words and code nearby\./,
+  );
+});

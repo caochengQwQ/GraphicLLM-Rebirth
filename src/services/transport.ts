@@ -28,8 +28,8 @@ declare global {
       getSecret: (id: string) => Promise<string | undefined>;
       setSecret: (id: string, value: string) => Promise<void>;
       deleteSecret: (id: string) => Promise<void>;
-      onShortcut: (listener: (command: import('../core/shortcuts').AppShortcut) => void) => () => void;
-      edit: (command: 'undo' | 'redo') => void;
+      onShortcut: (listener: (command: import('../core/shortcuts').MenuCommand) => void) => () => void;
+      edit: (command: 'undo' | 'redo' | 'paste' | 'selectAll') => void;
       openWorkspaceFile: () => Promise<
         { token: string; name: string; bytes: Uint8Array<ArrayBuffer> } | undefined
       >;

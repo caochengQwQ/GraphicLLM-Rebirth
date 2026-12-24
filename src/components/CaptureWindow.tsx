@@ -8,6 +8,7 @@ import {
   submitCapture,
   openMainWindow,
   readCaptureResult,
+  recentCaptureResults,
   uid,
 } from '../services/capture';
 import { isNativeApp, nativeCapture } from '../services/native';
@@ -29,6 +30,7 @@ export function CaptureWindow() {
     [receipt, setReceipt] = useState<CaptureResult>();
   const [receiptWorkspaceId, setReceiptWorkspaceId] = useState<string>();
   const [receiptImage, setReceiptImage] = useState<string>();
+  const [recent, setRecent] = useState<CaptureResult[]>([]);
   const [message, setMessage] = useState(''),
     [busy, setBusy] = useState(false);
   const picker = useRef<HTMLInputElement>(null),
@@ -112,6 +114,27 @@ export function CaptureWindow() {
       clearTimeout(timer);
     };
   }, [receiptId, receiptMode, receiptSync, receiptWorkspaceId]);
+  useEffect(() => {
+    if (overlay) return;
+    let active = true;
+    // 读不出旧摘录时仍可继续截取。
+    void recentCaptureResults().then(
+      (results) => {
+        if (active) setRecent(results);
+      },
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, [overlay, receiptId]);
+  const edit = (result: CaptureResult, picture?: string) => {
+    setImage(picture);
+    setQuestion(result.question);
+    setRegion(undefined);
+    setReceiptId(undefined);
+    setReceipt(undefined);
+  };
   const point = (event: { clientX: number; clientY: number }) => {
     const rect = preview.current!.getBoundingClientRect();
     return {
@@ -348,36 +371,61 @@ export function CaptureWindow() {
         </>
       )}
       {receipt && (
-        <section className="capture-receipt prose" aria-label="摘录窗口">
-          {receipt.question && <strong>{receipt.question}</strong>}
-          {receiptImage && <img className="markdown-image" src={receiptImage} alt="摘录图片" />}
-          {receipt.answer && <Markdown>{receipt.answer}</Markdown>}
-          {receipt.error && (
-            <p className="inline-error" role="alert">
-              {receipt.error}
-            </p>
-          )}
-          <TooltipButton
-            className="icon-button"
-            tooltip="重新编辑"
-            disabled={receipt.status === 'streaming'}
-            onClick={() => {
-              setImage(receiptImage);
-              setQuestion(receipt.question);
-              setRegion(undefined);
-              setReceiptId(undefined);
-              setReceipt(undefined);
-            }}
-          >
-            <Pencil size={16} />
-          </TooltipButton>
-        </section>
+        <CaptureReceipt
+          label="摘录窗口"
+          result={receipt}
+          image={receiptImage}
+          onEdit={() => edit(receipt, receiptImage)}
+        />
       )}
+      {recent
+        .filter(({ id }) => id !== receiptId)
+        .map((result) => (
+          <CaptureReceipt
+            key={result.id}
+            result={result}
+            image={result.image}
+            onEdit={() => edit(result, result.image)}
+          />
+        ))}
       {message && (
         <p className="capture-message" role="status">
           {message}
         </p>
       )}
     </main>
+  );
+}
+
+function CaptureReceipt({
+  label,
+  result,
+  image,
+  onEdit,
+}: {
+  label?: string;
+  result: CaptureResult;
+  image?: string;
+  onEdit: () => void;
+}) {
+  return (
+    <section className="capture-receipt prose" aria-label={label}>
+      {result.question && <strong>{result.question}</strong>}
+      {image && <img className="markdown-image" src={image} alt="摘录图片" />}
+      {result.answer && <Markdown>{result.answer}</Markdown>}
+      {result.error && (
+        <p className="inline-error" role="alert">
+          {result.error}
+        </p>
+      )}
+      <TooltipButton
+        className="icon-button"
+        tooltip="重新编辑"
+        disabled={result.status === 'streaming'}
+        onClick={onEdit}
+      >
+        <Pencil size={16} />
+      </TooltipButton>
+    </section>
   );
 }

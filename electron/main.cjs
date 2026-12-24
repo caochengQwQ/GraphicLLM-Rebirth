@@ -131,7 +131,8 @@ ipcMain.on('ai:cancel', (event, id) => {
   if (allowedSender(event)) requests.get(id)?.abort();
 });
 ipcMain.on('workspace:edit', (event, command) => {
-  if (allowedSender(event) && ['undo', 'redo'].includes(command)) event.sender[command]();
+  if (allowedSender(event) && ['undo', 'redo', 'paste', 'selectAll'].includes(command))
+    event.sender[command]();
 });
 
 async function writeFileAtomically(filename, data) {
@@ -259,7 +260,7 @@ if (primaryInstance)
         const focused = BrowserWindow.getFocusedWindow();
         if (focused && focused !== mainWindow) {
           if (command === 'closeTab') focused.close();
-          else if (['undo', 'redo'].includes(command)) focused.webContents[command]();
+          else if (['undo', 'redo', 'selectAll'].includes(command)) focused.webContents[command]();
           return;
         }
         mainWindow?.webContents.send('workspace:shortcut', command);
@@ -308,7 +309,7 @@ if (primaryInstance)
               { role: 'cut' },
               { role: 'copy' },
               { role: 'paste' },
-              { role: 'selectAll' },
+              { label: 'Select All', accelerator: 'CommandOrControl+A', click: () => dispatch('selectAll') },
             ],
           },
           { role: 'viewMenu' },
