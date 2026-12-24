@@ -87,6 +87,7 @@ function validEndpoint(value) {
 ipcMain.on('ai:start', async (event, payload) => {
   if (!allowedSender(event)) return;
   let controller;
+  let networkError;
   const emit = (data) => {
     if (!event.sender.isDestroyed()) event.sender.send('ai:chunk', { id: payload?.id, ...data });
   };
@@ -104,6 +105,7 @@ ipcMain.on('ai:start', async (event, payload) => {
     requests.set(payload.id, controller);
     const endpoint = validEndpoint(payload.url);
     const isList = new URL(endpoint).pathname.endsWith('/models');
+    networkError = '无法连接模型服务，请检查网络和服务地址。';
     const response = await fetch(endpoint, {
       method: isList ? 'GET' : 'POST',
       redirect: 'error',
@@ -114,6 +116,7 @@ ipcMain.on('ai:start', async (event, payload) => {
       ...(isList ? {} : { body: payload.body }),
       signal: controller.signal,
     });
+    networkError = '连接已断开，回答不完整，可以重试。';
     emit({ kind: 'headers', status: response.status, contentType: response.headers.get('content-type') });
     const decoder = new TextDecoder();
     for await (const chunk of response.body ?? [])
@@ -122,7 +125,10 @@ ipcMain.on('ai:start', async (event, payload) => {
     if (final) emit({ kind: 'data', data: final });
     emit({ kind: 'done' });
   } catch (error) {
-    emit({ kind: 'error', message: controller?.signal.aborted ? '请求已取消。' : error.message });
+    emit({
+      kind: 'error',
+      message: controller?.signal.aborted ? '请求已取消。' : (networkError ?? error.message),
+    });
   } finally {
     if (payload?.id) requests.delete(payload.id);
   }

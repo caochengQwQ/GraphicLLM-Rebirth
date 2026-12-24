@@ -19,6 +19,10 @@ const server = createServer(async (request, response) => {
   assert.equal(request.headers.authorization, 'Bearer desktop-test-key');
   response.writeHead(200, { 'Content-Type': 'text/event-stream' });
   response.write('data: {"type":"response.output_text.delta","delta":"Desktop bridge verified."}\n\n');
+  if (data.includes('Drop the connection')) {
+    setTimeout(() => response.destroy(), 200);
+    return;
+  }
   response.end('data: {"type":"response.completed"}\n\n');
 });
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -91,9 +95,12 @@ try {
   await chatInput.fill('');
 
   await page.getByRole('button', { name: '配置模型', exact: true }).click();
-  await page.getByLabel('服务地址', { exact: true }).fill(`http://127.0.0.1:${server.address().port}/v1`);
+  await page.getByLabel('服务地址', { exact: true }).fill('http://127.0.0.1:9/v1');
   await page.getByLabel('模型', { exact: true }).fill('desktop-test-model');
   await page.getByLabel('API Key', { exact: true }).fill('desktop-test-key');
+  await page.getByRole('button', { name: '测试连接', exact: true }).click();
+  await expect(page.getByRole('dialog')).toContainText('无法连接模型服务，请检查网络和服务地址。');
+  await page.getByLabel('服务地址', { exact: true }).fill(`http://127.0.0.1:${server.address().port}/v1`);
   await page.getByRole('button', { name: '保存', exact: true }).click();
   const port = await page.getByRole('button', { name: '引用：desktop-notes', exact: true }).boundingBox();
   await page.mouse.move(port.x + port.width / 2, port.y + port.height / 2);
@@ -108,6 +115,13 @@ try {
   await expect(page.locator('[data-kind="dialog"]').last()).toContainText('Desktop bridge verified.');
   assert.equal(received.model, 'desktop-test-model');
   assert.ok(JSON.stringify(received).includes('Local desktop evidence.'));
+  await page.getByRole('button', { name: '继续追问', exact: true }).last().click();
+  const followUp = page.getByRole('textbox', { name: '继续追问…', exact: true }).last();
+  await followUp.fill('Drop the connection');
+  await followUp.press('Control+Enter');
+  await expect(page.locator('[data-kind="dialog"]').last()).toContainText(
+    '连接已断开，回答不完整，可以重试。',
+  );
 
   const stream = 'BT /F1 20 Tf 40 730 Td (Desktop PDFium works) Tj ET\n0.1 0.7 0.4 rg 40 450 180 120 re f';
   const objects = [

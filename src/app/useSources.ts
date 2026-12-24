@@ -94,7 +94,7 @@ export function useSources({
     if (readOnly || busy || !files.length) return;
     const canvasId = canvas.id;
     setBusy(true);
-    const failures = new Set<string>();
+    const failures: string[] = [];
     let added = 0;
     for (const file of files) {
       try {
@@ -129,7 +129,7 @@ export function useSources({
             try {
               parsed = JSON.parse(text);
             } catch {
-              throw new Error(`“${file.name}”不是有效的 JSON 文件，请检查内容是否完整。`);
+              throw new Error('不是有效的 JSON 文件，请检查内容是否完整。');
             }
             const messages = Array.isArray(parsed) ? parsed : parsed?.messages;
             if (!Array.isArray(messages) || !messages.length)
@@ -158,7 +158,7 @@ export function useSources({
         addNode(canvasId, node);
         added++;
       } catch (e) {
-        failures.add((e as Error).message);
+        failures.push(`“${file.name}”未导入：${(e as Error).message}`);
       }
     }
     setBusy(false);
@@ -166,7 +166,7 @@ export function useSources({
       setDialog(null);
       setPage('canvas');
     }
-    if (failures.size) showToast([...failures].join('\n'));
+    if (failures.length) showToast(failures.join('\n'));
   };
   captureHandler.current = async (input) => {
     const targetStore = store;

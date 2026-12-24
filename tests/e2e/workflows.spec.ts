@@ -106,7 +106,9 @@ test('导入对话框不会因取消选文件或拖动输入框而关闭，坏 J
     mimeType: 'application/json',
     buffer: Buffer.from('普通文字'),
   });
-  await expect(page.getByRole('status').filter({ hasText: '“笔记.json”不是有效的 JSON 文件' })).toBeVisible();
+  await expect(
+    page.getByRole('status').filter({ hasText: '“笔记.json”未导入：不是有效的 JSON 文件' }),
+  ).toBeVisible();
 
   await dialog.getByRole('button', { name: '粘贴内容', exact: true }).click();
   const editor = dialog.getByLabel('内容', { exact: true });

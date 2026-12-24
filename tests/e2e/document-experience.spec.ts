@@ -322,10 +322,17 @@ test('一个文件有问题时，其余文件照常导入', async ({ page }) => 
   const file = (name: string, text: string) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(text) });
   await page
     .locator('dialog input[type=file]')
-    .setInputFiles([file('first.md', 'one'), file('broken.json', '{'), file('last.md', 'two')]);
+    .setInputFiles([
+      file('first.md', 'one'),
+      file('broken.json', '{'),
+      file('table.csv', 'a,b'),
+      file('last.md', 'two'),
+    ]);
   await expect(page.locator('[data-kind=document]')).toHaveCount(2);
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(page.locator('.toast')).toContainText('“broken.json”不是有效的 JSON 文件');
+  await expect(page.locator('.toast')).toHaveText(
+    '“broken.json”未导入：不是有效的 JSON 文件，请检查内容是否完整。\n“table.csv”未导入：支持 PDF、Markdown、纯文本与对话 JSON 文件。',
+  );
 });
 
 test('PDF 跨行划词时词与词分开、断词相连，底色不重叠', async ({ page }) => {

@@ -159,7 +159,10 @@ export async function* sseEvents(
   let buffer = '';
   try {
     while (true) {
-      const { value, done } = await reader.read();
+      const { value, done } = await reader.read().catch((error: unknown) => {
+        // 浏览器用 TypeError 表示连接中途断开，取消和超时则是 DOMException。
+        throw error instanceof TypeError ? new Error('连接已断开，回答不完整，可以重试。') : error;
+      });
       if (value) onChunk?.();
       buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
       let match: RegExpExecArray | null;
@@ -378,7 +381,14 @@ async function requestRound(
   );
   let watchdog: ReturnType<typeof setTimeout> | undefined;
   try {
-    const response = await modelFetch(address, body, apiKey, AbortSignal.any([signal, roundAbort.signal]));
+    const response = await modelFetch(
+      address,
+      body,
+      apiKey,
+      AbortSignal.any([signal, roundAbort.signal]),
+    ).catch((error: unknown) => {
+      throw friendlyNetworkError(error);
+    });
     if (!response.ok) throw new ModelHttpError(response.status, await response.text());
     if (!response.body) throw new Error('服务没有返回响应流。');
     return await readRound(response.body, onDelta, () => {

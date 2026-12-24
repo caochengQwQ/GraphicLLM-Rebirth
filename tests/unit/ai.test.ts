@@ -59,6 +59,24 @@ describe('model protocol', () => {
     ])
       expect(() => endpoint({ ...settings, baseUrl })).toThrow();
   });
+  it('explains an unreachable service and a dropped connection in Chinese', async () => {
+    vi.stubGlobal('window', {});
+    const dropped = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.error(new TypeError('network error'));
+      },
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+        .mockResolvedValueOnce(new Response(dropped)),
+    );
+    const ask = () => generate(settings, 'key', plan(), new AbortController().signal, () => {});
+    await expect(ask()).rejects.toThrow('无法连接到服务地址');
+    await expect(ask()).rejects.toThrow('连接已断开，回答不完整，可以重试。');
+  });
   it('streams a completed response and rejects premature disconnections', async () => {
     vi.stubGlobal('window', {});
     vi.stubGlobal(
