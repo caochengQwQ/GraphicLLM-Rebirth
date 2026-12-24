@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-- 分支 `feat/wasd-pan`，HEAD `720a778`，与远端一致。**本文列出的修改全部未提交**，等用户决定。
+- 分支 `feat/wasd-pan`。报告对应的是 `a50a4f3` 之前的版本，本文列出的修改已在 `909111d` 提交。
 - 没有后台任务在运行。`stash@{0}` 是用户原有的，保留。
 - 用户要求：不要把活派给 GPT；测试低并发；新增界面文字先经用户确认（白名单见 `fix-plan.zh-CN.md` §7.2）。
 
@@ -41,7 +41,7 @@
 
 ## 测试
 
-- 新增 `tests/e2e/canvas-experience.spec.ts`、`tests/e2e/document-experience.spec.ts`，以及若干单元测试。`document-experience` 的 10 条在 `720a778` 上全部失败，在现有代码上全部通过。
+- 新增 `tests/e2e/canvas-experience.spec.ts`、`tests/e2e/document-experience.spec.ts`，以及若干单元测试。`document-experience` 的 10 条在 `a50a4f3` 上全部失败，在现有代码上全部通过。
 - 2026-12-24，全部修改完成后：类型检查通过，单元 260/260，Chromium 浏览器测试 146/146。
 
 ## 下一步
