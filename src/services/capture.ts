@@ -151,7 +151,9 @@ export function hasCapture(workspace: WorkspaceRecords, id: string) {
 }
 export async function imageFromFile(file: File): Promise<string> {
   if (file.size > 30 * 1024 * 1024) throw new Error('图片不能超过 30 MB。');
-  const bitmap = await createImageBitmap(file);
+  const bitmap = await createImageBitmap(file).catch(() => {
+    throw new Error('无法读取这张图片，文件可能已损坏，或格式不受支持。');
+  });
   try {
     const scale = Math.min(1, 2400 / Math.max(bitmap.width, bitmap.height));
     const canvas = document.createElement('canvas');

@@ -146,12 +146,15 @@
   mix-blend-mode: multiply;
 }
 
-.reading-highlights .reference-highlight {
-  fill: color-mix(in srgb, var(--reading-color) var(--reading-opacity), transparent);
+/* 透明度加在整组上，相邻两行的矩形重叠处才不会更深。 */
+.reading-highlight-fill {
+  fill: var(--reading-color);
+  opacity: var(--reading-opacity);
 }
 
-.reading-highlights [data-pinned='true'] {
-  fill: color-mix(in srgb, var(--reading-bg) 80%, transparent);
+.reading-highlights [data-pinned='true'] .reading-highlight-fill {
+  fill: var(--reading-bg);
+  opacity: 80%;
 }
 
 .reading-highlights line {
@@ -160,8 +163,9 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .reading-highlights [data-hover='true'] {
-    fill: color-mix(in srgb, var(--reading-color) min(100%, calc(var(--reading-opacity) + 16%)), transparent);
+  .reading-highlights [data-hover='true'] .reading-highlight-fill {
+    fill: var(--reading-color);
+    opacity: calc(var(--reading-opacity) + 16%);
   }
 }
 

@@ -1,5 +1,7 @@
 import {
   PdfActionType,
+  PdfErrorCode,
+  TaskRejectedError,
   type PdfBookmarkObject,
   type PdfDocumentObject,
   type PdfEngine,
@@ -24,9 +26,17 @@ export function pdfEngine(): Promise<PdfEngine<Blob>> {
   ));
 }
 export async function openPdf(id: string, data: Blob): Promise<PdfDocumentObject> {
-  return (await pdfEngine())
-    .openDocumentBuffer({ id, content: await data.arrayBuffer() }, { normalizeRotation: true })
-    .toPromise();
+  const engine = await pdfEngine();
+  const content = await data.arrayBuffer();
+  try {
+    return await engine.openDocumentBuffer({ id, content }, { normalizeRotation: true }).toPromise();
+  } catch (error) {
+    const code = error instanceof TaskRejectedError ? error.reason.code : undefined;
+    if (code === PdfErrorCode.Password || code === PdfErrorCode.Security)
+      throw new Error('PDF 已加密，请先解除密码保护再导入。');
+    if (code === PdfErrorCode.WrongFormat) throw new Error('PDF 已损坏或不完整，无法打开。');
+    throw error;
+  }
 }
 export type PdfTextFragment = Rect & { text: string; fontSize: number };
 

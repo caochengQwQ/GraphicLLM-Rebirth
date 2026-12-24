@@ -24,6 +24,7 @@ import { processDetachedCapture } from '../services/captureSession';
 import { pairedTurns, splitConversation } from '../services/migrations';
 import { ensurePdfManifest } from '../services/pdf';
 import { hasWorkspace, putAsset } from '../services/persistence';
+import { decodeText } from '../services/textFile';
 import { addNode } from './nodeActions';
 import type { CanvasNavigation } from './useCanvasNavigation';
 import type { useGeneration } from './useGeneration';
@@ -60,16 +61,13 @@ export function useSources({
     sourcePosition.current = at;
     setDialog('add');
   };
-  const positionForNewSource = (index = 0, size: { width: number; height: number } = NODE_SIZES.M) => {
+  const vacantPosition = (at: Point | undefined, index = 0, size = NODE_SIZES.M) => {
     const current = store.getCanvas(canvas.id) ?? canvas;
-    const preferred = sourcePosition.current
-      ? { x: sourcePosition.current.x + index * 36, y: sourcePosition.current.y + index * 36 }
-      : {
-          x: (-current.view.viewport.x + 80) / current.view.viewport.zoom + index * 36,
-          y: (-current.view.viewport.y + 115) / current.view.viewport.zoom + index * 36,
-        };
-    return vacantPositionNear(current, preferred, size);
+    const { x, y, zoom } = current.view.viewport;
+    const start = at ?? { x: (80 - x) / zoom, y: (115 - y) / zoom };
+    return vacantPositionNear(current, { x: start.x + index * 36, y: start.y + index * 36 }, size);
   };
+  const positionForNewSource = () => vacantPosition(sourcePosition.current);
   const turnsFromPairs = (pairs: ReturnType<typeof pairedTurns>, createdAt: string): Turn[] =>
     pairs.map((pair) => ({ ...pair, id: uid(), seq: 0, status: 'answered', createdAt }));
   const addText = (
@@ -90,32 +88,29 @@ export function useSources({
     setDialog(null);
     setPage('canvas');
   };
-  const addFiles = async (files: File[]) => {
+  /** 不传位置时放在当前视野的左上方。 */
+  const addFiles = async (files: File[], at?: Point) => {
     if (readOnly || busy || !files.length) return;
     const canvasId = canvas.id;
     setBusy(true);
     const failures: string[] = [];
-    let added = 0;
+    const added: string[] = [];
     for (const file of files) {
       try {
         if (file.size > 80 * 1024 * 1024) throw new Error('单份材料不能超过 80 MB。');
         const ext = file.name.split('.').at(-1)?.toLowerCase();
-        if (file.type.startsWith('image/') || ['png', 'jpg', 'jpeg', 'webp'].includes(ext ?? '')) {
-          await captureHandler.current({
-            id: uid(),
-            image: await imageFromFile(file),
-            mode: 'image',
-            question: '',
-          });
-          added++;
-          continue;
-        }
+        // 粘贴的截图没有自己的文件名，浏览器一律叫 image.png。
+        const title = file.name === 'image.png' ? '摘录图片' : file.name.replace(/\.[^.]+$/, '');
         const node = makeNode(
           'document',
-          positionForNewSource(added, ext === 'pdf' ? NODE_SIZES.L : NODE_SIZES.M),
-          file.name.replace(/\.[^.]+$/, ''),
+          vacantPosition(at, added.length, ext === 'pdf' ? NODE_SIZES.L : NODE_SIZES.M),
+          title,
         );
-        if (ext === 'pdf') {
+        if (file.type.startsWith('image/') || ['png', 'jpg', 'jpeg', 'webp'].includes(ext ?? '')) {
+          const asset = await makeAsset(parseDataUrl(await imageFromFile(file)), file.name);
+          await putAsset(asset);
+          node.imageAssetId = asset.hash;
+        } else if (ext === 'pdf') {
           const data = file.slice(0, file.size, 'application/pdf');
           const asset = await makeAsset(data, file.name);
           await putAsset(asset);
@@ -123,7 +118,7 @@ export function useSources({
           Object.assign(node, NODE_SIZES.L, { assetId: asset.hash, pageCount });
         } else if (['txt', 'md', 'markdown', 'json'].includes(ext ?? '')) {
           if (file.size > 5 * 1024 * 1024) throw new Error('文本材料不能超过 5 MB。');
-          const text = await file.text();
+          const text = decodeText(await file.arrayBuffer());
           if (ext === 'json') {
             let parsed;
             try {
@@ -155,16 +150,17 @@ export function useSources({
             node.documentFormat = ext === 'txt' ? 'text' : 'markdown';
           }
         } else throw new Error('支持 PDF、Markdown、纯文本与对话 JSON 文件。');
-        addNode(canvasId, node);
-        added++;
+        addNode(canvasId, node, false);
+        added.push(node.id);
       } catch (e) {
         failures.push(`“${file.name}”未导入：${(e as Error).message}`);
       }
     }
     setBusy(false);
-    if (added) {
+    if (added.length) {
       setDialog(null);
       setPage('canvas');
+      store.interact({ revealNodeIds: added });
     }
     if (failures.length) showToast(failures.join('\n'));
   };
@@ -204,7 +200,11 @@ export function useSources({
     if (targetStore !== store || targetStore.get().interaction.readOnly || !targetStore.getCanvas(canvasId))
       return false;
     node.captureId = item.id;
-    if (item.mode === 'image') node.imageAssetId = asset.hash;
+    if (item.mode === 'image') {
+      node.imageAssetId = asset.hash;
+      node.content = item.question.trim();
+      node.documentFormat = 'text';
+    }
     // 截图随时可能送达，不能打断正在看的位置。
     addNode(canvasId, node, false);
     if (item.mode !== 'image') store.draft(node.id, item.question, [asset.hash]);
@@ -263,11 +263,6 @@ export function useSources({
     addText([...firstLine.trim()].slice(0, 30).join(''), text, 'document', 'text');
     sourcePosition.current = undefined;
   };
-  const pasteFiles = (files: File[], at: Point) => {
-    sourcePosition.current = at;
-    void addFiles(files).finally(() => {
-      sourcePosition.current = undefined;
-    });
-  };
-  return { openAdd, positionForNewSource, addText, addFiles, pasteContent, pasteFiles };
+  const addDialogFiles = (files: File[]) => addFiles(files, sourcePosition.current);
+  return { openAdd, positionForNewSource, addText, addFiles, addDialogFiles, pasteContent };
 }

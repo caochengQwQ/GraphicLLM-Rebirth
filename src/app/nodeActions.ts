@@ -6,7 +6,7 @@ import type { PendingDelete } from './DeleteDialog';
 
 export const addNode = (canvasId: string, node: GraphNode, reveal = true) => {
   store.canvas(canvasId, (current) => ({ ...current, nodes: [...current.nodes, node] }), 'Add node');
-  if (reveal) store.interact({ revealNodeId: node.id });
+  if (reveal) store.interact({ revealNodeIds: [node.id] });
 };
 
 export function createNodeActions({

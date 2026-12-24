@@ -2907,6 +2907,8 @@ dialog.export-dialog {
 @media print {
   @page {
     margin: 16mm;
+    /* 不指定时，桌面版的页边会透出窗口背景色。 */
+    background: var(--bg-surface);
   }
 
   body:has(> .print-document) > :not(.print-document) {
@@ -2921,6 +2923,8 @@ dialog.export-dialog {
     position: static;
     width: auto;
     visibility: visible;
+    /* 占满宽度的表格，外框有半条线在内容区之外，会被裁掉。 */
+    padding-inline: 1px;
     background: var(--bg-surface);
     color: var(--text-primary);
     print-color-adjust: exact;

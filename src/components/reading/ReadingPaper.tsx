@@ -155,11 +155,13 @@ export function ReadingHighlights({
           data-hover={hover === dialogId}
           style={readingColor(pins[dialogId])}
         >
-          {polygon?.length ? (
-            <polygon points={polygon.map((p) => p.x + ',' + p.y).join(' ')} />
-          ) : (
-            rects.map((rect, i) => <rect key={i} {...rect} />)
-          )}
+          <g className="reading-highlight-fill">
+            {polygon?.length ? (
+              <polygon points={polygon.map((p) => p.x + ',' + p.y).join(' ')} />
+            ) : (
+              rects.map((rect, i) => <rect key={i} {...rect} />)
+            )}
+          </g>
           {pins[dialogId] !== undefined &&
             rects.map((r, i) => (
               <line key={i} x1={r.x} x2={r.x + r.width} y1={r.y + r.height} y2={r.y + r.height} />

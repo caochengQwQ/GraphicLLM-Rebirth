@@ -176,12 +176,12 @@ export function CanvasView(props: Props) {
     store.interact({ selectedNodeIds: [node.id], selectedInkIds: [], activeSelection: undefined });
   }, [props.searchTarget?.nonce]);
 
-  const { revealNodeId } = interaction;
+  const { revealNodeIds } = interaction;
   useEffect(() => {
-    if (!revealNodeId) return;
-    view.revealNode(revealNodeId);
-    store.interact({ revealNodeId: undefined });
-  }, [revealNodeId]);
+    if (!revealNodeIds) return;
+    view.revealNodes(revealNodeIds);
+    store.interact({ revealNodeIds: undefined });
+  }, [revealNodeIds]);
 
   const edges = useMemo(() => visibleEdges(canvas), [canvas.nodes]);
   const highlights = useRef(new Map<string, ReferenceHighlight[]>());

@@ -1,6 +1,7 @@
+import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import { makeNode, type GraphNode, type InkStroke } from '../../src/core/types';
-import { linesPdf, multipagePdf, samplePdf } from '../fixtures/pdf';
+import { linesPdf, lockedPdf, multipagePdf, samplePdf } from '../fixtures/pdf';
 import { workspaceFixture } from '../fixtures/workspace';
 import { configureModel } from '../helpers/model';
 import { loadReadingWorkspace, readingState } from '../helpers/reading';
@@ -398,4 +399,139 @@ test('模型设置里的模型输入框和下一项之间有间距', async ({ pa
       element.nextElementSibling!.getBoundingClientRect().top - element.getBoundingClientRect().bottom,
   );
   expect(gap).toBeGreaterThanOrEqual(8);
+});
+
+async function drop(
+  page: Page,
+  files: { name: string; type: string; base64: string }[],
+  at: { x: number; y: number },
+) {
+  const dataTransfer = await page.evaluateHandle((files) => {
+    const data = new DataTransfer();
+    for (const { name, type, base64 } of files)
+      data.items.add(new File([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))], name, { type }));
+    return data;
+  }, files);
+  await page.getByTestId('canvas').dispatchEvent('drop', { dataTransfer, clientX: at.x, clientY: at.y });
+}
+const textFile = (name: string) => ({ name, type: 'text/plain', base64: btoa(name) });
+const picture = (page: Page) =>
+  page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 300;
+    canvas.height = 200;
+    const context = canvas.getContext('2d')!;
+    context.fillStyle = '#ff0000';
+    context.fillRect(0, 0, 300, 200);
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+
+test('拖入的文件落在松手的位置，图片用文件名作标题', async ({ page }) => {
+  await page.goto('/');
+  const area = await box(page.getByTestId('canvas'));
+  const at = { x: area.x + 420, y: area.y + 160 };
+  await drop(page, [{ name: '实验结果.png', type: 'image/png', base64: await picture(page) }], at);
+  const card = page.locator('.node-window');
+  await expect(card).toHaveCount(1);
+  await expect(card.locator('.node-header')).toContainText('实验结果');
+  const placed = await box(card);
+  expect(Math.abs(placed.x - at.x)).toBeLessThan(2);
+  expect(Math.abs(placed.y - at.y)).toBeLessThan(2);
+});
+
+test('一次导入多个文件后，每张卡片都在视野内', async ({ page }) => {
+  await page.goto('/');
+  const area = await box(page.getByTestId('canvas'));
+  const files = ['a.txt', 'b.txt', 'c.txt', 'd.txt', 'e.txt'].map(textFile);
+  await drop(page, files, { x: area.x + 300, y: area.y + 300 });
+  const cards = page.locator('.node-window');
+  await expect(cards).toHaveCount(5);
+  await expect
+    .poll(async () => {
+      const boxes = await Promise.all((await cards.all()).map(box));
+      return boxes.every(
+        (card) =>
+          card.x >= area.x &&
+          card.y >= area.y &&
+          card.x + card.width <= area.x + area.width &&
+          card.y + card.height <= area.y + area.height,
+      );
+    })
+    .toBe(true);
+});
+
+test('损坏或加密的文件用中文说明原因，GBK 文本正常显示', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: '导入文档', exact: true }).click();
+  const file = (name: string, buffer: Buffer, mimeType = '') => ({ name, mimeType, buffer });
+  await page
+    .locator('dialog input[type=file]')
+    .setInputFiles([
+      file('cut.pdf', Buffer.from('%PDF-1.4 cut')),
+      file('locked.pdf', lockedPdf()),
+      file('bad.png', Buffer.from('not an image'), 'image/png'),
+      file('binary.txt', Buffer.from([0x81, 0xff, 0x00, 0x82])),
+      file('旧笔记.txt', Buffer.from('d6d0cec4b1cabcc7a3aca1b0bbbacbf4a1b1b2bbd5a6d3c3', 'hex')),
+    ]);
+  await expect(page.locator('.toast')).toHaveText(
+    [
+      '“cut.pdf”未导入：PDF 已损坏或不完整，无法打开。',
+      '“locked.pdf”未导入：PDF 已加密，请先解除密码保护再导入。',
+      '“bad.png”未导入：无法读取这张图片，文件可能已损坏，或格式不受支持。',
+      '“binary.txt”未导入：无法识别这个文件的文字编码，请另存为 UTF-8 后再导入。',
+    ].join('\n'),
+  );
+  await expect(page.locator('.node-window .node-content')).toContainText('中文笔记，');
+});
+
+test('相邻两行的引用底色重叠处不会更深', async ({ page }) => {
+  const source = doc('source', 60, 100, { content: 'unused' });
+  const rects = [
+    { x: 0.1, y: 0.1, width: 0.5, height: 0.1 },
+    { x: 0.1, y: 0.18, width: 0.5, height: 0.1 },
+  ];
+  const branch: GraphNode = {
+    ...makeNode('dialog', { x: 700, y: 100 }, 'branch'),
+    id: 'branch',
+    references: [{ id: 'ref', sourceId: 'source', selection: { kind: 'rect', quote: 'unused', rects } }],
+  };
+  await load(page, [source, branch]);
+  const group = page.locator('[data-reference-id="ref"].reference-highlight');
+  await expect(group.locator('rect')).toHaveCount(2);
+  // 透明度只能在整组上，单个矩形必须不透明。
+  const style = await group.evaluate((element) => ({
+    opacity: Number(getComputedStyle(element).opacity),
+    fill: getComputedStyle(element.querySelector('rect')!).fill,
+  }));
+  expect(style.opacity).toBeLessThan(1);
+  expect(style.fill).not.toMatch(/rgba|\//);
+});
+
+test('画布图像里能看到图片卡片的图片', async ({ page }) => {
+  await page.goto('/');
+  const area = await box(page.getByTestId('canvas'));
+  await drop(page, [{ name: 'red.png', type: 'image/png', base64: await picture(page) }], {
+    x: area.x + 420,
+    y: area.y + 160,
+  });
+  await expect(page.locator('.node-window')).toHaveCount(1);
+  await page.getByRole('button', { name: '导出', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '导出', exact: true });
+  await dialog.getByRole('button', { name: '画布图像 (.png)', exact: true }).click();
+  const downloaded = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: '导出', exact: true }).click();
+  const base64 = (await readFile((await (await downloaded).path())!)).toString('base64');
+  const red = await page.evaluate(async (base64) => {
+    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+    const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const context = canvas.getContext('2d')!;
+    context.drawImage(bitmap, 0, 0);
+    const { data } = context.getImageData(0, 0, bitmap.width, bitmap.height);
+    let count = 0;
+    for (let i = 0; i < data.length; i += 4) if (data[i] > 250 && data[i + 1] < 5) count++;
+    return count;
+  }, base64);
+  // 300×200 的图片按 2 倍导出。
+  expect(red).toBeGreaterThan(300 * 200 * 4 * 0.98);
 });

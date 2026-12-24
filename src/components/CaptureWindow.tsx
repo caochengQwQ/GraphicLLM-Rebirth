@@ -90,7 +90,7 @@ export function CaptureWindow() {
           ? node && (turn || receiptMode !== 'ask')
             ? {
                 id: receiptId,
-                question: turn?.question ?? draft?.text ?? '',
+                question: turn?.question ?? draft?.text ?? node.content,
                 answer: turn?.answer ?? '',
                 status: turn?.status ?? ('answered' as const),
                 error: turn?.error,

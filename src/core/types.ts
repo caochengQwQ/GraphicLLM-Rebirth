@@ -285,8 +285,8 @@ export interface InteractionState {
   cutState?: { clipboardId: string; canvasId: string; nodeIds: string[] };
   /** 从工具栏打开时没有明确落点，新建的卡片要避开已有卡片。 */
   contextMenu?: { screen: Point; world: Point; vacant?: boolean };
-  /** 刚创建或放大的卡片，画布会平移到能看见它的位置。 */
-  revealNodeId?: string;
+  /** 刚创建或放大的卡片，画布会移到能看见它们的位置。 */
+  revealNodeIds?: string[];
   focusScope: FocusScope;
   readOnly: boolean;
 }

@@ -130,7 +130,7 @@ export function App({
     setPendingDelete,
     showToast,
   });
-  const { openAdd, positionForNewSource, addText, addFiles, pasteContent, pasteFiles } = useSources({
+  const { openAdd, positionForNewSource, addText, addFiles, addDialogFiles, pasteContent } = useSources({
     canvas,
     readOnly,
     busy,
@@ -173,7 +173,14 @@ export function App({
       onDrop={(e) => {
         if (!readOnly && e.dataTransfer.files.length) {
           e.preventDefault();
-          void addFiles([...e.dataTransfer.files]);
+          const target = e.target as Element;
+          const stage = target.closest('.docked-node') ? null : target.closest('.canvas');
+          const area = stage?.getBoundingClientRect();
+          const { x, y, zoom } = canvas.view.viewport;
+          void addFiles(
+            [...e.dataTransfer.files],
+            area && { x: (e.clientX - area.x - x) / zoom, y: (e.clientY - area.y - y) / zoom },
+          );
         }
       }}
     >
@@ -282,7 +289,7 @@ export function App({
               onNewQuestion={newQuestion}
               onConfigure={() => setDialog('model')}
               onPasteContent={pasteContent}
-              onPasteFiles={pasteFiles}
+              onPasteFiles={(files, at) => void addFiles(files, at)}
               openWorkspaceDisabled={readOnly || generating || busy}
               onOpenWorkspace={openWorkspaceFile}
               locate={locate}
@@ -316,7 +323,7 @@ export function App({
       {dialog === 'add' && (
         <AddSourceDialog
           close={() => setDialog(null)}
-          onFiles={addFiles}
+          onFiles={addDialogFiles}
           onText={addText}
           onNewChat={() => {
             newQuestion(positionForNewSource());

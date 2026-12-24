@@ -146,7 +146,7 @@ export function usePlacement(
     const fromInk = ink || placementEdit.current;
     cancel();
     focus(fromInk ? undefined : result.node.id);
-    if (!fromInk && result.kind === 'created') store.interact({ revealNodeId: result.node.id });
+    if (!fromInk && result.kind === 'created') store.interact({ revealNodeIds: [result.node.id] });
   };
 
   /** 松手时差几像素没碰到空白对话，也算连到它，否则会新建一张盖住它的卡片。 */

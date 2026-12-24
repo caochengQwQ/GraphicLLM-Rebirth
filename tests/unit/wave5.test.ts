@@ -11,7 +11,11 @@ import {
   markdownExport,
   scopedWorkspace,
 } from '../../src/services/workspaceExport';
-import { planWorkspaceDeletion, recordsFromBackup } from '../../src/services/workspaceManagement';
+import {
+  distinctName,
+  planWorkspaceDeletion,
+  recordsFromBackup,
+} from '../../src/services/workspaceManagement';
 import { validateRecords } from '../../src/services/workspaceRecords';
 import { embeddedPng } from '../fixtures/markdown';
 import { workspaceFixture } from '../fixtures/workspace';
@@ -193,4 +197,25 @@ it('keeps line breaks and indentation of plain-text documents in Markdown export
     '````\n{\n  "a": {\n    "b": "```"\n  }\n}\n````',
   );
   expect(render('first\nsecond\n\nthird')).toMatch(/first(?: {2}|\\)\nsecond\n\nthird/);
+});
+
+it('未完成的回答导出后有标记，停在代码块里也不影响后面的内容', () => {
+  const records = workspaceFixture();
+  const branch = records.nodes[2];
+  const [turn] = branch.turns;
+  branch.turns = [
+    { ...turn, answer: 'Partial\n\n```js\nconst a = 1;', status: 'error', error: 'stopped' },
+    { ...turn, id: 'empty', answer: '', status: 'error', error: 'failed' },
+    { ...turn, id: 'done', answer: 'Finished' },
+  ];
+  const markdown = markdownExport(exportContent(records, 'canvas', []), new Map(), (hash) => hash);
+  expect(markdown).toContain('const a = 1;\n```\n\n（回答未完成）');
+  expect(markdown.match(/（回答未完成）/g)).toHaveLength(2);
+  expect(markdown).toMatch(/Finished\n\n> /);
+});
+
+it('工作区重名时取下一个没用过的编号', () => {
+  expect(distinctName('论文', ['工作区'])).toBe('论文');
+  expect(distinctName('工作区', ['工作区', '工作区 2'])).toBe('工作区 3');
+  expect(distinctName('工作区 2', ['工作区', '工作区 2'])).toBe('工作区 3');
 });

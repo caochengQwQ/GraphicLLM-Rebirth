@@ -149,7 +149,7 @@ test('reference overlays match their arrows, persist without active selection, a
   const source = node(page, 'left');
   const highlight = source.locator('.reference-highlights [data-reference-id="left-text"]');
   await expect(highlight.locator('rect')).toHaveCount(1);
-  await expect(highlight).toHaveAttribute('fill', 'color-mix(in srgb, var(--ref-1) 20%, transparent)');
+  await expect(highlight).toHaveCSS('opacity', '0.2');
   await expect(page.locator('.reference-edge[data-reference-id="left-text"] > .edge-line')).toHaveCSS(
     'stroke',
     'rgb(13, 148, 136)',
@@ -161,11 +161,11 @@ test('reference overlays match their arrows, persist without active selection, a
   await page.screenshot({ path: 'output/reading-0.4.4.png' });
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('slider', { name: '引用高亮透明度', exact: true }).press('Home');
-  await expect(highlight).toHaveAttribute('fill', 'color-mix(in srgb, var(--ref-1) 0%, transparent)');
+  await expect(highlight).toHaveCSS('opacity', '0');
   await page.keyboard.press('Escape');
   await expect.poll(async () => (await readingState(page)).canvases[0].view.referenceOpacity).toBe(0);
   await page.reload();
-  await expect(highlight).toHaveAttribute('fill', 'color-mix(in srgb, var(--ref-1) 0%, transparent)');
+  await expect(highlight).toHaveCSS('opacity', '0');
 });
 
 test('a side contains one source and replacing it returns the previous source to a floating window', async ({

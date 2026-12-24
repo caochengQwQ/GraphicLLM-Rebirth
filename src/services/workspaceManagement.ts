@@ -22,6 +22,13 @@ export function recordWrites(records: WorkspaceRecords): StoreWrite[] {
   ];
 }
 
+/** 列表里只有名称和时间，重名的工作区分不清，后来的加上编号。 */
+export function distinctName(name: string, taken: string[]) {
+  if (!taken.includes(name)) return name;
+  const base = name.replace(/ \d+$/, '');
+  for (let index = 2; ; index++) if (!taken.includes(`${base} ${index}`)) return `${base} ${index}`;
+}
+
 export function planWorkspaceDeletion(records: WorkspaceRecords, all: WorkspaceMeta[]) {
   const others = all.filter(({ id }) => id !== records.workspace.id);
   const replacement = others.length ? undefined : emptyWorkspace();

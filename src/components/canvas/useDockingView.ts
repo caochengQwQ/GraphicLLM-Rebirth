@@ -23,6 +23,7 @@ import {
   type DockSide,
   type InputSource,
   type Point,
+  type Rect,
   type Viewport,
 } from '../../core/types';
 import { readingPosition } from '../../services/readingPosition';
@@ -32,6 +33,9 @@ export const clientPoint = (event: { clientX: number; clientY: number }): Point 
   x: event.clientX,
   y: event.clientY,
 });
+
+const rectBounds = (rects: Rect[]) =>
+  bounds(rects.flatMap((rect) => [rect, { x: rect.x + rect.width, y: rect.y + rect.height }]));
 
 /** 停靠区、工具栏和缩放控件之外，能完整显示一张卡片的区域。 */
 export function cardArea({
@@ -149,10 +153,11 @@ export function useDockingView(
       .map((element) => element.closest<HTMLElement>('.node-window[data-node-id]'))
       .find((element) => element && root.current?.contains(element));
 
-  /** 卡片有一部分在画布外时才平移，完整可见的卡片保持原位。 */
-  const revealNode = (nodeId: string) => {
-    const rect = display.get(nodeId);
-    if (!rect || dock.rects.has(nodeId)) return;
+  /** 卡片有一部分在画布外时才平移，完整可见的卡片保持原位。多张卡片一屏放不下时才缩小。 */
+  const revealNodes = (ids: string[]) => {
+    const rects = ids.flatMap((id) => (dock.rects.has(id) ? [] : (display.get(id) ?? [])));
+    if (!rects.length) return;
+    const rect = rectBounds(rects);
     const { insets } = dock;
     const stage = {
       x: insets.left,
@@ -161,8 +166,11 @@ export function useDockingView(
       height: size.height - insets.top - insets.bottom,
     };
     const { viewport } = view();
-    if (revealInViewport(viewport, stage, rect) !== viewport)
-      updateViewport(revealInViewport(viewport, cardArea({ dock, size, toolbarHeight, root }), rect));
+    if (revealInViewport(viewport, stage, rect) === viewport) return;
+    const area = cardArea({ dock, size, toolbarHeight, root });
+    const fitted = Math.min(area.width / rect.width, area.height / rect.height);
+    const zoom = rects.length > 1 ? Math.min(viewport.zoom, Math.max(0.15, fitted)) : viewport.zoom;
+    updateViewport(revealInViewport({ ...viewport, zoom }, area, rect));
   };
 
   /** 焦点移到画布外的卡片时，浏览器会滚动画布容器本身。改为平移画布，工具栏和坐标才不会错位。 */
@@ -222,7 +230,7 @@ export function useDockingView(
     const after = store.getCanvas(canvas.id);
     const rects = after ? floatingRects(after) : [];
     if (!after || !rects.length) return;
-    const box = bounds(rects.flatMap((rect) => [rect, { x: rect.x + rect.width, y: rect.y + rect.height }]));
+    const box = rectBounds(rects);
     const { viewport } = after.view;
     const next = revealInViewport(viewport, cardArea({ dock, size, toolbarHeight, root }), box);
     if (next !== viewport) updateViewport(next);
@@ -412,7 +420,7 @@ export function useDockingView(
     nodeAt,
     panViewport,
     zoomAt,
-    revealNode,
+    revealNodes,
     absorbScroll,
     fit,
     arrange,

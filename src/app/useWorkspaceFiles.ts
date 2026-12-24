@@ -6,6 +6,7 @@ import {
   commitImport,
   createWorkspace,
   deleteWorkspace,
+  listWorkspaces,
   download,
   readWorkspaceRecords,
   repairWorkspace,
@@ -25,6 +26,7 @@ import {
   type ImportMode,
 } from '../services/workspaceFile';
 import { exportName } from '../services/workspaceExport';
+import { distinctName } from '../services/workspaceManagement';
 import type { PendingDelete } from './DeleteDialog';
 
 export function useWorkspaceFiles({
@@ -120,13 +122,23 @@ export function useWorkspaceFiles({
         });
     });
   };
+  const renamed = async <T extends { workspace: WorkspaceMeta }>(records: T): Promise<T> => {
+    const taken = (await listWorkspaces()).map(({ workspace }) => workspace.name);
+    const name = distinctName(records.workspace.name, taken);
+    return { ...records, workspace: { ...records.workspace, name } };
+  };
   const finishImport = async (mode: ImportMode) => {
     if (!pendingImport || busy || readOnly || generating) return;
     await changeWorkspace(
       async () => {
         const previous = store.records();
         const prepared = prepareImport(pendingImport.data, previous, mode);
-        return commitImport(prepared, session, previous, mode === 'replace');
+        return commitImport(
+          mode === 'open' ? await renamed(prepared) : prepared,
+          session,
+          previous,
+          mode === 'replace',
+        );
       },
       async ({ records }) => {
         if (mode !== 'merge' && (pendingImport.token || mode === 'replace'))
@@ -196,7 +208,8 @@ export function useWorkspaceFiles({
   const drawerActions = {
     revision: drawerRevision,
     onClose: () => setDrawer(false),
-    onCreate: () => void changeWorkspace(() => createWorkspace(emptyWorkspace(), session)),
+    onCreate: () =>
+      void changeWorkspace(async () => createWorkspace(await renamed(emptyWorkspace()), session)),
     onOpen: openWorkspaceFile,
     onSwitch: (id: string) => {
       if (id === workspace.id) setDrawer(false);
@@ -212,7 +225,9 @@ export function useWorkspaceFiles({
     },
     onRename: rename,
     onCopy: (id: string) =>
-      void changeWorkspace(async () => createWorkspace(duplicateWorkspace(await recordsFor(id)), session)),
+      void changeWorkspace(async () =>
+        createWorkspace(await renamed(duplicateWorkspace(await recordsFor(id))), session),
+      ),
     onExport: (id: string) =>
       void runWorkspaceJob(async () => {
         const records = await recordsFor(id);

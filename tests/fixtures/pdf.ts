@@ -62,3 +62,17 @@ export function linesPdf(lines: string[]): Buffer {
   ];
   return assemblePdf(objects);
 }
+
+/** 需要密码才能打开：加密字典里的口令校验值对不上空密码。 */
+export function lockedPdf(): Buffer {
+  const key = `<${'5a'.repeat(32)}>`;
+  return Buffer.from(
+    linesPdf(['Locked'])
+      .toString('latin1')
+      .replace(
+        '/Root 1 0 R',
+        `/Root 1 0 R /ID [<00> <00>] /Encrypt << /Filter /Standard /V 1 /R 2 /P -4 /O ${key} /U ${key} >>`,
+      ),
+    'latin1',
+  );
+}

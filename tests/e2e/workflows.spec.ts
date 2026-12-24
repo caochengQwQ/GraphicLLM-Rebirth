@@ -145,3 +145,32 @@ test('关闭摘录窗口后，未同步到画布的摘录仍能找回', async ({
   await expect(reopened.getByAltText('摘录预览')).toBeVisible();
   await expect(reopened.getByRole('textbox', { name: '输入问题…' })).toHaveValue('留着以后看');
 });
+
+test('摘录窗口同步保存图片时，写好的文字一起留在画布上', async ({ page }) => {
+  await page.goto('/');
+  const opened = page.waitForEvent('popup');
+  await page.getByRole('button', { name: '摘录窗口', exact: true }).click();
+  const popup = await opened;
+  await popup.getByRole('switch', { name: '同步到画布' }).check();
+  await popup
+    .locator('input[type=file]')
+    .setInputFiles({ name: 'screen.png', mimeType: 'image/png', buffer: pixel });
+  await popup.getByRole('textbox', { name: '输入问题…' }).fill('第三组数据偏高');
+  await popup.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(popup.getByLabel('摘录窗口')).toContainText('第三组数据偏高');
+  const card = page.locator('[data-kind="document"]');
+  await expect(card).toContainText('第三组数据偏高');
+  await expect(card.locator('img')).toHaveCount(1);
+});
+
+test('重名的工作区自动加编号', async ({ page }) => {
+  await page.goto('/');
+  for (const name of ['工作区 2', '工作区 3']) {
+    await openDrawer(page);
+    await drawer(page).getByRole('button', { name: '新建工作区', exact: true }).click();
+    await expect(drawer(page)).toHaveCount(0);
+    await openDrawer(page);
+    await expect(drawer(page).locator('[data-current=true] .workspace-name')).toHaveText(name);
+    await drawer(page).getByRole('button', { name: '关闭', exact: true }).click();
+  }
+});

@@ -128,7 +128,7 @@ it('PNG 按顶边和底边比例绘制两段曲线，箭头沿终点法向朝内
   vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '12px' }));
   vi.stubGlobal('Path2D', class {});
   const stage = { getBoundingClientRect: () => ({ x: 0, y: 0 }) } as HTMLElement;
-  await encodeCanvasImage(canvas, stage, new Map(), 'paper', []);
+  await encodeCanvasImage(canvas, stage, new Map(), new Map(), 'paper', []);
   const x = source.x + source.width / 4;
   const y = source.y - 2;
   const endX = target.x + target.width / 2;

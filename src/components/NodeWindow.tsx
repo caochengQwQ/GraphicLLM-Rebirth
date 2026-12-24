@@ -327,7 +327,7 @@ export const NodeWindow = memo(function NodeWindow(props: NodeWindowProps) {
                 onClick={() => {
                   keepReadingPosition(scrollRef.current, () => flushSync(() => update(NODE_SIZES[size])));
                   // 选中的卡片显示在最上层，放大后不会被邻近卡片盖住。
-                  store.interact({ selectedNodeIds: [nodeId], selectedInkIds: [], revealNodeId: nodeId });
+                  store.interact({ selectedNodeIds: [nodeId], selectedInkIds: [], revealNodeIds: [nodeId] });
                 }}
               >
                 {size}

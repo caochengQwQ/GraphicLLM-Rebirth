@@ -41,10 +41,13 @@ function previewLines(context: CanvasRenderingContext2D, text: string, width: nu
   return lines;
 }
 
+export type CanvasImages = ReadonlyMap<string, ImageBitmap>;
+
 export function encodeCanvasImage(
   canvas: Canvas,
   stage: HTMLElement,
   pages: ExportPages,
+  images: CanvasImages,
   background: CanvasBackground,
   drafts: Draft[],
   selected?: string[],
@@ -189,13 +192,21 @@ export function encodeCanvasImage(
     context.beginPath();
     context.rect(x + 16, y + 52, width - 32, height - 64);
     context.clip();
+    const image = node.imageAssetId ? images.get(node.imageAssetId) : undefined;
+    const rows = Math.floor((height - 64) / 24);
     const lines = previewLines(
       context,
       preview(node, pages, draftText.get(node.id)),
       width - 32,
-      Math.floor((height - 64) / 24),
+      image ? Math.floor(rows / 2) : rows,
     );
     for (const [i, line] of lines.entries()) context.fillText(line, x + 16, y + 72 + i * 24);
+    if (image) {
+      const top = 56 + lines.length * 24;
+      const fit = Math.min(1, (width - 32) / image.width, (height - 12 - top) / image.height);
+      const w = image.width * fit;
+      context.drawImage(image, x + (width - w) / 2, y + top, w, image.height * fit);
+    }
     context.restore();
   };
   for (const [id, rect] of rects) {

@@ -7,6 +7,7 @@ import {
   exportCitations,
   exportImageAsset,
   exportOrder,
+  UNFINISHED_ANSWER,
   type ExportContent,
   type ExportPages,
 } from '../services/workspaceExport';
@@ -42,6 +43,7 @@ function PrintDocument({
               <h3 className="question-text">{turn.question}</h3>
               {turn.imageAssetIds?.map(image)}
               <Markdown>{turn.answer}</Markdown>
+              {turn.status !== 'answered' && <p>{UNFINISHED_ANSWER}</p>}
             </section>
           ))}
           {exportCitations(node, content.sources).map(({ title, selection, imageAssetId }, index) => (

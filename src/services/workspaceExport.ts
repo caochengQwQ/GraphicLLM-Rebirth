@@ -123,6 +123,18 @@ function plainText(value: string) {
   const fence = '`'.repeat(longest + 1);
   return `${fence}\n${value}\n${fence}`;
 }
+export const UNFINISHED_ANSWER = '（回答未完成）';
+/** 中途停止的回答可能停在代码块里，不补上结尾，后面的内容都会变成代码。 */
+function closeFence(answer: string) {
+  let open = '';
+  for (const line of answer.split('\n')) {
+    const [, fence, rest] = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line) ?? [];
+    if (!fence) continue;
+    if (!open) open = fence;
+    else if (fence[0] === open[0] && fence.length >= open.length && !rest.trim()) open = '';
+  }
+  return open ? `${answer}\n${open}` : answer;
+}
 const heading = (value: string) => text(value.replace(/\s+/g, ' '));
 
 export function markdownExport(content: ExportContent, pages: ExportPages, image: (hash: string) => string) {
@@ -141,7 +153,9 @@ export function markdownExport(content: ExportContent, pages: ExportPages, image
         .join('  \n');
       output.push(question);
       turn.imageAssetIds?.forEach((hash) => output.push(attachment(hash)));
-      if (turn.answer) output.push(turn.answer);
+      if (turn.status === 'answered') {
+        if (turn.answer) output.push(turn.answer);
+      } else output.push(...(turn.answer ? [closeFence(turn.answer)] : []), UNFINISHED_ANSWER);
     }
     for (const { title, selection, imageAssetId } of exportCitations(node, content.sources)) {
       const quote = selection.quote.split(/\r?\n/).map((line) => `> ${text(line)}`);

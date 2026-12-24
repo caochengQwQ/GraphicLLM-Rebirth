@@ -16,7 +16,7 @@ import {
 import { getAsset } from '../services/persistence';
 import { pageAtOffset, useReadingPosition, transferredPdfTop } from '../services/readingPosition';
 import { uid, type GraphNode, type NodeViewState, type SourceSelection } from '../core/types';
-import { referenceFill, type ReferenceHighlight } from '../core/references';
+import type { ReferenceHighlight } from '../core/references';
 import { assetBlob } from '../services/assets';
 
 function pageGeometry(node: GraphNode, view: NodeViewState, page: PdfPageObject) {
@@ -186,7 +186,8 @@ export const PdfPage = memo(
                   key={ref.id}
                   className="reference-highlight"
                   data-reference-id={ref.id}
-                  fill={referenceFill(ref.color, opacity)}
+                  fill={ref.color}
+                  opacity={opacity}
                 >
                   {ref.selection.kind === 'lasso' && ref.selection.polygon?.length ? (
                     <polygon points={ref.selection.polygon.map((p) => `${p.x},${p.y}`).join(' ')} />
